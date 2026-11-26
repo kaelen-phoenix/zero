@@ -616,6 +616,7 @@ lines:
     issues: { label: zero }   # optional: takes as requests the GitHub issues with this label
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # optional: Jira issues with the "zero" label; credentials with zero secret set
     autoMerge: false          # with pull-request: the factory merges when all checks pass
+    # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # optional, with pull-request: the issue closes only once the deployment of the merge commit is confirmed
     commitAuthor: owner       # optional: this line's commit author, over the global one
     stations:                 # optional: skills an agent adds only on this line
       build: { skills: [nextjs, shadcn] }

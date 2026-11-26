@@ -2,9 +2,9 @@
 
 ## 1. Etapa 1: El pull request deja de cerrar el issue en líneas con despliegue
 
-- [ ] 1.1 Add the `deploy` schema and its validation in src/config.ts, with tests.
-- [ ] 1.2 In src/line/runner.ts, extract closingIssue and use `Refs #N` instead of `Closes #N` when the line has deploy, with tests in intake and proposal-issues.
-- [ ] 1.3 In automerge.ts, skip the 'ya está en la rama base' issue comment on deploy lines, add MergeOutcome.deploy and update the formatMerge text, with tests.
+- [x] 1.1 Add the `deploy` schema and its validation in src/config.ts, with tests.
+- [x] 1.2 In src/line/runner.ts, extract closingIssue and use `Refs #N` instead of `Closes #N` when the line has deploy, with tests in intake and proposal-issues.
+- [x] 1.3 In automerge.ts, skip the 'ya está en la rama base' issue comment on deploy lines, add MergeOutcome.deploy and update the formatMerge text, with tests.
 
 ## 2. Etapa 2: Pase de confirmación del despliegue
 
