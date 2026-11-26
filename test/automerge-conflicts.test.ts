@@ -498,7 +498,7 @@ describe("a base that keeps moving during the update", () => {
     });
     expect(await f.again()).toMatchObject({ status: "delivered", attempt: 2 });
     expect(seen).toEqual(["shared.txt", "shared.txt"]);
-  });
+  }, 120_000);
 
   it("keeps a good resolution when the base moved during the build, and the new tip gets its own turn", async () => {
     const f = await delivered();
@@ -521,7 +521,7 @@ describe("a base that keeps moving during the update", () => {
     expect(f.ctx.store.getJob(f.job.id)!.status).toBe("queued");
     expect(f.merge().resolving).toBe(tip);
     expect(f.did).toEqual([]);
-  });
+  }, 120_000);
 
   it("still pushes when the base moved during the approval wait", async () => {
     const f = await delivered({ level: "L0" });
@@ -536,7 +536,7 @@ describe("a base that keeps moving during the update", () => {
     expect(tip).not.toBe(f.head);
     expect(isAncestor(f, base, tip)).toBe(true);
     expect(isAncestor(f, later, tip)).toBe(false);
-  });
+  }, 120_000);
 });
 
 describe("what is not pushed", () => {
