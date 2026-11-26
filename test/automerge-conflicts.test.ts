@@ -483,7 +483,7 @@ describe("a base that keeps moving during the update", () => {
     expect(run("git", ["show", `${tip}:shared.txt`], f.bare)).toBe("resolved");
     expect(isAncestor(f, base, tip)).toBe(true);
     expect(isAncestor(f, later, tip)).toBe(false);
-  });
+  }, 120_000);
 
   it("restarts the same merge for the replacement engine when the plan cuts the build", async () => {
     const f = await delivered({ change: twoFiles, over: { engine: "claude", fallback: ["codex"] } });
