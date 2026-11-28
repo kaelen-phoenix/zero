@@ -51,6 +51,7 @@ header.top { padding:14px 20px; border-bottom:1px solid var(--rule); background:
 .side ul.links { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
 .side ul.links a { display:flex; align-items:center; gap:12px; padding:8px 10px; border-radius:8px; color:var(--muted); text-decoration:none; font-weight:500; white-space:nowrap; }
 .side ul.links a:hover { background:var(--surface-2); color:var(--fg); }
+.side ul.links form button { display:flex; align-items:center; gap:12px; width:100%; margin:0; padding:8px 10px; border:0; background:none; color:var(--muted); }
 .side ul.links a[aria-current="page"] { background:var(--surface-2); color:var(--accent); box-shadow:inset 3px 0 0 var(--accent); }
 .side svg, .ic svg { width:20px; height:20px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 #nav-toggle:checked ~ .side { width:var(--side-min); }
@@ -185,10 +186,27 @@ const TAB_ICON = `<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.
 export const tabLinks = (tabs: PackageTabLink[], active?: string) =>
   tabs.map((t) => `<li><a href="${esc(t.href)}"${t.href === active ? ` aria-current="page"` : ""} title="${esc(t.title)}">${icon(TAB_ICON)}<span class="lb">${esc(t.title)}</span></a></li>`).join("");
 
+/** What a guest of the panel sees in its menu: its own home and tabs, never the factory's sections. */
+export interface GuestMenu {
+  name: string;
+  tabs: PackageTabLink[];
+}
+
+const LOGOUT_ICON = `<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>`;
+
+/** A guest's side menu: its home, its tabs and a way to sign out; no TABS_MARK, so the other packages' tabs never get in. */
+function guestLinks(guest: GuestMenu, active?: string): string {
+  const home = `<li><a href="/"${active === "/" ? ` aria-current="page"` : ""} title="Inicio">${icon(NAV[0]![2])}<span class="lb">Inicio</span></a></li>`;
+  const out = `<li><form method="post" action="/logout"><button title="Salir">${icon(LOGOUT_ICON)}<span class="lb">Salir</span></button></form></li>`;
+  return home + tabLinks(guest.tabs, active) + out;
+}
+
 /** The side menu: a CSS-only checkbox collapses it to icons on a wide screen and opens it as a dropdown on a phone. */
-function sideMenu(active?: string): string {
-  const links = NAV.map(([href, label, paths]) => `<li><a href="${href}"${href === active ? ` aria-current="page"` : ""} title="${esc(label)}">${icon(paths)}<span class="lb">${esc(label)}</span></a></li>`).join("");
-  return `<input type="checkbox" id="nav-toggle" class="nav-toggle"><nav class="side" aria-label="Secciones"><div class="brand-row"><span class="brand">${LOGO}</span><label for="nav-toggle" class="toggle" aria-label="Mostrar u ocultar el menú" title="Mostrar u ocultar el menú">${icon(MENU_ICON)}</label></div><ul class="links">${links}${TABS_MARK}</ul></nav>`;
+function sideMenu(active?: string, guest?: GuestMenu): string {
+  const links = guest
+    ? guestLinks(guest, active)
+    : NAV.map(([href, label, paths]) => `<li><a href="${href}"${href === active ? ` aria-current="page"` : ""} title="${esc(label)}">${icon(paths)}<span class="lb">${esc(label)}</span></a></li>`).join("") + TABS_MARK;
+  return `<input type="checkbox" id="nav-toggle" class="nav-toggle"><nav class="side" aria-label="Secciones"><div class="brand-row"><span class="brand">${LOGO}</span><label for="nav-toggle" class="toggle" aria-label="Mostrar u ocultar el menú" title="Mostrar u ocultar el menú">${icon(MENU_ICON)}</label></div><ul class="links">${links}</ul></nav>`;
 }
 
 /** Reloads the page every 15 s while nobody is typing, so the phone shows live state without a framework. */
@@ -199,9 +217,9 @@ const REFRESH = `setInterval(() => {
   if (document.visibilityState === "visible" && !typing && !drafted) location.reload();
 }, 15000);`;
 
-/** `active` is the side menu's section of the page; `nav: false` is the login page, which shows only the logo. */
-export function page(title: string, body: string, opts: { nonce: string; flash?: string; refresh?: boolean; nav?: boolean; active?: string } = { nonce: "" }): string {
-  const chrome = opts.nav === false ? `<header class="top"><span class="brand">${LOGO}</span></header>` : sideMenu(opts.active);
+/** `active` is the side menu's section of the page; `nav: false` is the login page, which shows only the logo; `guest` gives a guest's menu instead of the owner's. */
+export function page(title: string, body: string, opts: { nonce: string; flash?: string; refresh?: boolean; nav?: boolean; active?: string; guest?: GuestMenu } = { nonce: "" }): string {
+  const chrome = opts.nav === false ? `<header class="top"><span class="brand">${LOGO}</span></header>` : sideMenu(opts.active, opts.guest);
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin"><title>${esc(title)} · zero</title><style>${STYLE}</style></head>
 <body class="${opts.nav === false ? "plain" : "shell"}">${chrome}<main>
@@ -226,7 +244,7 @@ export function reportPage(view: { report?: MonthlyReport; error?: string; names
 }
 
 /** A package's read-only tab: a third party's data, so every text is escaped, only http(s) links get an href and files are offered only through the panel's own download route. */
-export function packageTabPage(view: PackageTabView, nonce: string): string {
+export function packageTabPage(view: PackageTabView, nonce: string, guest?: GuestMenu): string {
   const options = view.categories.map((c) => `<option value="${esc(c)}"${c === view.category ? " selected" : ""}>${esc(c)}</option>`).join("");
   const filter = view.categories.length
     ? `<form method="get" action="${esc(view.href)}"><label for="t-cat">Categoría</label><select id="t-cat" name="categoria"><option value="">Todas</option>${options}</select><button>Filtrar</button></form>`
@@ -246,7 +264,7 @@ export function packageTabPage(view: PackageTabView, nonce: string): string {
         : view.items.length
           ? `<div class="card"><ul class="jobs">${view.items.map(item).join("")}</ul></div>`
           : `<div class="card muted">No hay elementos${view.category ? " en esa categoría" : ""}.</div>`;
-  return page(view.title, `<div class="card"><h1>${esc(view.title)}</h1><p class="muted">Datos del paquete ${esc(view.package)}, de solo lectura.</p>${filter}</div>${body}`, { nonce });
+  return page(view.title, `<div class="card"><h1>${esc(view.title)}</h1><p class="muted">Datos del paquete ${esc(view.package)}, de solo lectura.</p>${filter}</div>${body}`, { nonce, ...(guest && { guest, active: view.href }) });
 }
 
 /** What a station takes as uploads, by `<package>/<station>`. */
@@ -260,13 +278,24 @@ function packageStation(pkg: string, s: PackageList["packages"][number]["station
     ? `<p>Corrida a demanda pendiente desde ${esc(resetTime(s.onDemandPendingSince))}${s.onDemandRequest ? `, pedido: «${esc(s.onDemandRequest)}»` : ""}</p>`
     : "";
   const last = s.lastOnDemand ? `<p${s.lastOnDemand.outcome && s.lastOnDemand.outcome !== "done" ? ` class="bad"` : ""}>Última corrida a demanda: ${esc(describeStationRun(s.lastOnDemand))}</p>` : "";
-  const form = onDemand
-    ? `<form method="post" action="/packages/run"><input type="hidden" name="station" value="${esc(ref)}"><label for="p-${esc(ref)}">Pedido (opcional)</label><textarea id="p-${esc(ref)}" name="pedido" maxlength="4000"></textarea><button class="primary">Pedir ahora</button></form>`
-    : "";
-  const upload = uploads
-    ? `<form method="post" action="/packages/upload?station=${esc(encodeURIComponent(ref))}" enctype="multipart/form-data"><input type="hidden" name="station" value="${esc(ref)}"><label for="f-${esc(ref)}">Archivo (${esc(uploads.extensions.join(", "))}, hasta ${esc(String(uploads.maxMb))} MB)</label><input id="f-${esc(ref)}" type="file" name="file" accept="${esc(uploads.extensions.join(","))}" required><label for="u-${esc(ref)}">Pedido (opcional)</label><textarea id="u-${esc(ref)}" name="pedido" maxlength="4000"></textarea><button class="primary">Subir archivo</button></form>`
-    : "";
-  return `<div class="card"><h3>${esc(s.name)} <span class="muted">${esc(state)}</span></h3>${pending}${last}${form}${upload}</div>`;
+  return `<div class="card"><h3>${esc(s.name)} <span class="muted">${esc(state)}</span></h3>${pending}${last}${onDemand ? runForm(ref) : ""}${uploads ? uploadForm(ref, uploads) : ""}</div>`;
+}
+
+/** The form that asks for a run of a station (`<package>/<station>`). */
+const runForm = (ref: string) =>
+  `<form method="post" action="/packages/run"><input type="hidden" name="station" value="${esc(ref)}"><label for="p-${esc(ref)}">Pedido (opcional)</label><textarea id="p-${esc(ref)}" name="pedido" maxlength="4000"></textarea><button class="primary">Pedir ahora</button></form>`;
+
+/** The form that uploads a file to a station. */
+const uploadForm = (ref: string, uploads: StationUploads[string]) =>
+  `<form method="post" action="/packages/upload?station=${esc(encodeURIComponent(ref))}" enctype="multipart/form-data"><input type="hidden" name="station" value="${esc(ref)}"><label for="f-${esc(ref)}">Archivo (${esc(uploads.extensions.join(", "))}, hasta ${esc(String(uploads.maxMb))} MB)</label><input id="f-${esc(ref)}" type="file" name="file" accept="${esc(uploads.extensions.join(","))}" required><label for="u-${esc(ref)}">Pedido (opcional)</label><textarea id="u-${esc(ref)}" name="pedido" maxlength="4000"></textarea><button class="primary">Subir archivo</button></form>`;
+
+/** A guest's home: its tabs and the forms of its stations, nothing of the factory. `stations` are `<package>/<station>` refs. */
+export function guestHomePage(guest: GuestMenu, stations: string[], nonce: string, flash?: string, uploads: StationUploads = {}): string {
+  const tabs = guest.tabs.length ? `<div class="card"><h2>Pestañas</h2><ul>${guest.tabs.map((t) => `<li><a href="${esc(t.href)}">${esc(t.title)}</a></li>`).join("")}</ul></div>` : "";
+  const forms = stations
+    .map((ref) => `<div class="card"><h3>${esc(ref.slice(ref.indexOf("/") + 1))}</h3>${runForm(ref)}${Object.hasOwn(uploads, ref) ? uploadForm(ref, uploads[ref]!) : ""}</div>`)
+    .join("");
+  return page("Inicio", `<div class="card"><h1>Hola, ${esc(guest.name)}</h1><p class="muted">Lo que te compartieron de esta fábrica.</p></div>${tabs}${forms}`, { nonce, flash, guest, active: "/" });
 }
 
 /** The "Paquetes" tab: each loaded package's stations, their on-demand runs and a "Pedir ahora" form on those that take them. */

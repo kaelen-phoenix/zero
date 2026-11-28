@@ -9,10 +9,10 @@
 
 ## 2. Etapa 2: Server enforcement for guest sessions
 
-- [ ] 2.1 Login with guest keys; resolve owner/guest on every request, with no cache for guests.
-- [ ] 2.2 Allow-list for guests (home, in-scope tabs and downloads, logout); 403 for everything else including streams and owner POSTs; remote MCP sees guests as signed out.
-- [ ] 2.3 Guest menu and home page; part filtering in packageTabView/packageTabFile/tabFile.
-- [ ] 2.4 Log every guest request; test/panel-guests.test.ts for login, 403s, menu, part, revocation and log.
+- [x] 2.1 Login with guest keys; resolve owner/guest on every request, with no cache for guests.
+- [x] 2.2 Allow-list for guests (home, in-scope tabs and downloads, logout); 403 for everything else including streams and owner POSTs; remote MCP sees guests as signed out.
+- [x] 2.3 Guest menu and home page; part filtering in packageTabView/packageTabFile/tabFile.
+- [x] 2.4 Log every guest request; test/panel-guests.test.ts for login, 403s, menu, part, revocation and log.
 
 ## 3. Etapa 3: Guest station runs, owner's Invitados tab and docs
 

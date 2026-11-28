@@ -11,7 +11,8 @@ import { createRemoteMcp, isRemoteMcpPath } from "../mcp/http.js";
 import { downloadName, MAX_DOWNLOAD_BYTES } from "../package-tabs.js";
 import { reportFileName, reportHtml, reportMarkdown } from "../report.js";
 import { controlRoomFragment, controlRoomPage } from "./control-room.js";
-import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmMergePage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type StationUploads } from "./html.js";
+import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmMergePage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, guestHomePage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type GuestMenu, type StationUploads } from "./html.js";
+import { guestForKey, guestForSession, recordGuestActivity, type Guest } from "./guests.js";
 import { sessionFor } from "./key.js";
 
 const COOKIE = "zero_panel";
@@ -92,6 +93,22 @@ function limitedBody(req: IncomingMessage, max: number): { body: ReadableStream<
     },
   });
   return { body, over: () => over, drained };
+}
+
+const TAB_PATH = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/;
+const TAB_DOWNLOAD_PATH = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\/files\/(.+)$/;
+
+/**
+ * What a guest reaches now: the tabs and on-demand stations of its scope that its package still loads and still offers
+ * to guests, so a manifest that offers less narrows every guest at once.
+ */
+function guestReach(ctx: FactoryContext, guest: Guest): { menu: GuestMenu; stations: string[] } {
+  const offer = ctx.config.loadedPackages?.packages.find((p) => p.name === guest.package)?.guests;
+  if (!offer) return { menu: { name: guest.name, tabs: [] }, stations: [] };
+  const tabs = packageTabs(ctx).filter((t) => t.package === guest.package && guest.tabs.includes(t.name) && offer.tabs.includes(t.name));
+  const loaded = ctx.config.loadedPackages?.stations ?? [];
+  const stations = guest.stations.filter((name) => offer.stations.includes(name) && loaded.some((s) => s.package === guest.package && s.name === name && s.onDemand)).map((name) => `${guest.package}/${name}`);
+  return { menu: { name: guest.name, tabs }, stations };
 }
 
 /** Came through https (the tunnel), so the cookie can be marked Secure. */
@@ -186,14 +203,14 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
   };
 
   /** Hands out a file a package tab lists, as an attachment; false (nothing sent) for anything else. */
-  const sendTabFile = (res: ServerResponse, pkg: string, tab: string, encoded: string, nonce: string): boolean => {
+  const sendTabFile = (res: ServerResponse, pkg: string, tab: string, encoded: string, nonce: string, part?: string): boolean => {
     let file: string;
     try {
       file = encoded.split("/").map(decodeURIComponent).join("/");
     } catch {
       return false;
     }
-    const real = packageTabFile(ctx, pkg, tab, file);
+    const real = packageTabFile(ctx, pkg, tab, file, part);
     if (!real) return false;
     let fd: number;
     try {
@@ -288,7 +305,9 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
   };
 
   /** A file for a package station, read only up to that station's limit and stored through `uploadToStation`. */
-  async function upload(req: IncomingMessage, res: ServerResponse, url: URL, nonce: string) {
+  async function upload(req: IncomingMessage, res: ServerResponse, url: URL, nonce: string, guest?: GuestMenu) {
+    // A guest's answers go back to its home, the only page of the panel it has.
+    const to = guest ? "/" : "/packages";
     const uploads = stationUploads(ctx);
     const asked = url.searchParams.get("station") ?? "";
     const limits = Object.hasOwn(uploads, asked) ? [uploads[asked]!] : Object.values(uploads);
@@ -298,12 +317,12 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     const reading = limitedBody(req, declared > max ? 0 : max);
     if (!limits.length || declared > max) {
       await reading.drained;
-      if (!limits.length) return back(res, "/packages", "Ninguna estación acepta archivos.");
+      if (!limits.length) return back(res, to, "Ninguna estación acepta archivos.");
     }
     const tooLarge = async () => {
       await reading.drained;
       res.writeHead(413, { ...headers(nonce), "Content-Type": "text/html; charset=utf-8" });
-      res.end(page("Archivo demasiado grande", `<div class="card bad">El archivo pasa del máximo de la estación. <a href="/packages">Volver</a></div>`, { nonce }));
+      res.end(page("Archivo demasiado grande", `<div class="card bad">El archivo pasa del máximo de la estación. <a href="${to}">Volver</a></div>`, { nonce, ...(guest && { guest }) }));
     };
     if (declared > max) return tooLarge();
     let form: FormData;
@@ -312,14 +331,88 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     } catch {
       if (reading.over()) return tooLarge();
       await reading.drained;
-      return back(res, "/packages", "No se pudo leer el archivo subido.");
+      return back(res, to, "No se pudo leer el archivo subido.");
     }
     const file = form.get("file");
     const station = asked || String(form.get("station") ?? "");
-    if (typeof file === "string" || !file?.name) return back(res, "/packages", "Elegí un archivo para subir.");
+    if (typeof file === "string" || !file?.name) return back(res, to, "Elegí un archivo para subir.");
     const pedido = form.get("pedido");
     const r = await uploadToStation(ctx, station, { name: file.name, content: new Uint8Array(await file.arrayBuffer()), ...(typeof pedido === "string" && pedido && { request: pedido }) });
-    return back(res, "/packages", r.ok ? r.text : r.reason);
+    return back(res, to, r.ok ? r.text : r.reason);
+  }
+
+  const logout = (res: ServerResponse) => {
+    res.writeHead(303, { Location: "/", "Set-Cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
+    res.end();
+  };
+
+  /**
+   * A guest's request: only its home, the tabs and downloads of its scope (of its part only), its stations' runs and
+   * uploads, and signing out; everything else is 403 without running anything. Each request goes to the guest's log.
+   */
+  async function guestRequest(req: IncomingMessage, res: ServerResponse, url: URL, guest: Guest, nonce: string, flash?: string) {
+    const path = url.pathname;
+    const { menu, stations } = guestReach(ctx, guest);
+    const note = (allowed: boolean, station?: string) => recordGuestActivity(ctx.store, guest.id, { method: req.method ?? "GET", path, allowed, ...(station && { station }) }, ctx.now?.());
+    const refuse = (station?: string) => {
+      note(false, station);
+      send(res, 403, page("No permitido", `<div class="card">Esto no está entre lo que te compartieron. <a href="/">Volver</a></div>`, { nonce, guest: menu }), nonce);
+    };
+    const missing = () => {
+      note(false);
+      send(res, 404, page("No existe", `<div class="card">Esa página no existe. <a href="/">Volver</a></div>`, { nonce, guest: menu }), nonce);
+    };
+    const inScope = (pkg: string, tab: string) => menu.tabs.some((t) => t.package === pkg && t.name === tab);
+    try {
+      if (req.method === "GET") {
+        if (path === "/") {
+          note(true);
+          return send(res, 200, guestHomePage(menu, stations, nonce, flash, stationUploads(ctx)), nonce);
+        }
+        const tab = TAB_PATH.exec(path);
+        if (tab) {
+          if (!inScope(tab[1]!, tab[2]!)) return refuse();
+          const view = packageTabView(ctx, tab[1]!, tab[2]!, url.searchParams.get("categoria") || undefined, guest.part);
+          if (!view) return missing();
+          note(true);
+          return send(res, 200, packageTabPage(view, nonce, menu), nonce);
+        }
+        const download = TAB_DOWNLOAD_PATH.exec(path);
+        if (download) {
+          if (!inScope(download[1]!, download[2]!)) return refuse();
+          if (!sendTabFile(res, download[1]!, download[2]!, download[3]!, nonce, guest.part)) return missing();
+          return note(true);
+        }
+        return refuse();
+      }
+      if (req.method !== "POST" || !sameOrigin(req)) return refuse();
+      if (path === "/logout") {
+        note(true);
+        return logout(res);
+      }
+      if (path === "/packages/upload") {
+        const asked = url.searchParams.get("station") ?? "";
+        if (!stations.includes(asked)) return refuse(asked || undefined);
+        note(true, asked);
+        return await upload(req, res, url, nonce, menu);
+      }
+      if (path === "/packages/run") {
+        const form = await readForm(req);
+        const station = form.get("station") ?? "";
+        if (!stations.includes(station)) return refuse(station || undefined);
+        note(true, station);
+        const r = requestStationRun(ctx, station, new Date(), form.get("pedido") ?? undefined);
+        return back(res, "/", r.ok ? r.text : r.reason);
+      }
+      return refuse();
+    } catch (err) {
+      // Never through the owner's error pages, which carry the owner's menu.
+      const message = err instanceof Error ? err.message : String(err);
+      if (res.headersSent) return void res.end();
+      if (req.method === "POST") return back(res, "/", message);
+      log.warn("panel error", { path: req.url, error: message });
+      send(res, 500, page("Error", `<div class="card bad">${esc(message)}</div><p><a href="/">Volver</a></p>`, { nonce, guest: menu }), nonce);
+    }
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -328,23 +421,31 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     const path = url.pathname;
     const flash = url.searchParams.get("msg")?.slice(0, 500) || undefined;
     const key = currentKey();
-    const authed = same(cookies(req)[COOKIE] ?? "", sessionFor(key));
+    const session = cookies(req)[COOKIE] ?? "";
+    const authed = same(session, sessionFor(key));
+    // Read from the store on every request, never cached, so a revocation cuts the very next one.
+    const guest = authed ? undefined : guestForSession(ctx.store, session || undefined);
 
-    // The remote chat's routes answer machines with their own tokens; only its approval page looks at the session.
-    if (isRemoteMcpPath(path)) return remoteMcp(req, res, url, { authed, sameOrigin: sameOrigin(req), nonce, page: (status, html, targets) => send(res, status, html, nonce, {}, targets) });
+    // The remote chat's routes answer machines with their own tokens; only its approval page looks at the session, and a guest is not signed in there.
+    if (isRemoteMcpPath(path)) {
+      if (guest) recordGuestActivity(ctx.store, guest.id, { method: req.method ?? "GET", path, allowed: false }, ctx.now?.());
+      return remoteMcp(req, res, url, { authed, sameOrigin: sameOrigin(req), nonce, page: (status, html, targets) => send(res, status, html, nonce, {}, targets) });
+    }
 
     if (req.method === "POST" && path === "/login") {
       const form = await readForm(req);
       const given = form.get("k") ?? "";
       const to = safeBack(form.get("back"));
-      if (!same(given, key)) {
+      // The owner's key or an active guest's; each gets the session of its own key.
+      if (!same(given, key) && !(given && guestForKey(ctx.store, given))) {
         await new Promise((r) => setTimeout(r, 500));
         return send(res, 401, loginPage(nonce, true, to), nonce);
       }
-      const cookie = `${COOKIE}=${sessionFor(key)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86_400}${viaHttps(req) ? "; Secure" : ""}`;
+      const cookie = `${COOKIE}=${sessionFor(given)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86_400}${viaHttps(req) ? "; Secure" : ""}`;
       res.writeHead(303, { Location: to ?? "/", "Set-Cookie": cookie, "Cache-Control": "no-store" });
       return void res.end();
     }
+    if (guest) return guestRequest(req, res, url, guest, nonce, flash);
     if (!authed) return send(res, 401, loginPage(nonce), nonce);
 
     if (req.method === "GET") {
@@ -414,12 +515,12 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         const onDemand = (ctx.config.loadedPackages?.stations ?? []).filter((s) => s.onDemand).map((s) => `${s.package}/${s.name}`);
         return send(res, 200, packagesPage(packageList(ctx), onDemand, nonce, flash, stationUploads(ctx)), nonce);
       }
-      const tab = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/.exec(path);
+      const tab = TAB_PATH.exec(path);
       if (tab) {
         const view = packageTabView(ctx, tab[1]!, tab[2]!, url.searchParams.get("categoria") || undefined);
         if (view) return send(res, 200, packageTabPage(view, nonce), nonce);
       }
-      const tabDownload = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\/files\/(.+)$/.exec(path);
+      const tabDownload = TAB_DOWNLOAD_PATH.exec(path);
       if (tabDownload && sendTabFile(res, tabDownload[1]!, tabDownload[2]!, tabDownload[3]!, nonce)) return;
       return send(res, 404, page("No existe", `<div class="card">Esa página no existe. <a href="/">Volver</a></div>`, { nonce }), nonce);
     }
@@ -430,10 +531,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     if (path === "/packages/upload") return upload(req, res, url, nonce);
     const form = await readForm(req);
 
-    if (path === "/logout") {
-      res.writeHead(303, { Location: "/", "Set-Cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
-      return void res.end();
-    }
+    if (path === "/logout") return logout(res);
     if (path === "/request") {
       const r = requestWork(ctx, { text: form.get("text") ?? "", line: form.get("line") || undefined });
       return back(res, `/job/${r.job.id}`, `Pedido anotado. ${r.next}`);

@@ -2677,8 +2677,8 @@ export interface PackageTabView extends PackageTabLink {
   items: (TabItem & { download?: string })[];
 }
 
-/** A package tab's data, read only through its schema; undefined when the package did not load or does not declare it. */
-export function packageTabView(ctx: FactoryContext, pkg: string, tab: string, category?: string): PackageTabView | undefined {
+/** A package tab's data, read only through its schema; undefined when the package did not load or does not declare it. A `part` (a guest's) keeps only its own category, whatever `category` asks. */
+export function packageTabView(ctx: FactoryContext, pkg: string, tab: string, asked?: string, part?: string): PackageTabView | undefined {
   const p = ctx.config.loadedPackages?.packages.find((x) => x.name === pkg);
   const t = p?.tabs.find((x) => x.name === tab);
   if (!p || !t) return undefined;
@@ -2686,8 +2686,9 @@ export function packageTabView(ctx: FactoryContext, pkg: string, tab: string, ca
   const data = readTabData(dir, t);
   const href = `/packages/${encodeURIComponent(p.name)}/${encodeURIComponent(t.name)}`;
   const download = (file: string) => `${href}/files/${file.split("/").map(encodeURIComponent).join("/")}`;
+  const category = part ?? asked;
   const items = (category ? data.items.filter((i) => i.category === category) : data.items).map((i) => (i.file && dataFile(dir, i.file) ? { ...i, download: download(i.file) } : i));
-  const categories = t.categories ?? [...new Set(data.items.flatMap((i) => (i.category ? [i.category] : [])))];
+  const categories = part !== undefined ? [part] : (t.categories ?? [...new Set(data.items.flatMap((i) => (i.category ? [i.category] : [])))]);
   return {
     package: p.name,
     name: t.name,
@@ -2700,11 +2701,11 @@ export function packageTabView(ctx: FactoryContext, pkg: string, tab: string, ca
   };
 }
 
-/** The real path of a file a package tab offers, only when the tab's current data lists exactly that `file` and it stays a regular file inside the package's data folder. */
-export function packageTabFile(ctx: FactoryContext, pkg: string, tab: string, file: string): string | undefined {
+/** The real path of a file a package tab offers, only when the tab's current data lists exactly that `file` (on an item of the `part`, when given) and it stays a regular file inside the package's data folder. */
+export function packageTabFile(ctx: FactoryContext, pkg: string, tab: string, file: string, part?: string): string | undefined {
   const p = ctx.config.loadedPackages?.packages.find((x) => x.name === pkg);
   const t = p?.tabs.find((x) => x.name === tab);
-  return p && t ? tabFile(packageDataDir(ctx.home, p.name), t, file) : undefined;
+  return p && t ? tabFile(packageDataDir(ctx.home, p.name), t, file, part) : undefined;
 }
 
 export interface PackageView extends Pick<LoadedPackage, "name" | "version" | "dir" | "agents" | "skills"> {

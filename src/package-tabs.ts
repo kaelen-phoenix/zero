@@ -102,10 +102,10 @@ export function dataFile(dataDir: string, file: string): string | undefined {
   }
 }
 
-/** The real path of a file the tab's current data lists with that exact `file`, under the same rules as `dataFile`; it never throws. */
-export function tabFile(dataDir: string, tab: Pick<PackageTab, "data">, file: string): string | undefined {
+/** The real path of a file the tab's current data lists with that exact `file` (on an item of category `part`, when given), under the same rules as `dataFile`; it never throws. */
+export function tabFile(dataDir: string, tab: Pick<PackageTab, "data">, file: string, part?: string): string | undefined {
   const data = readTabData(dataDir, tab);
-  if (data.state !== "ok" || !data.items.some((i) => i.file === file)) return undefined;
+  if (data.state !== "ok" || !data.items.some((i) => i.file === file && (part === undefined || i.category === part))) return undefined;
   return dataFile(dataDir, file);
 }
 
