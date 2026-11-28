@@ -600,6 +600,14 @@ export interface PackageTab {
   categories?: string[];
 }
 
+/** What a package offers to a guest of the panel: some of its tabs and on-demand stations. */
+export interface PackageGuests {
+  tabs: string[];
+  stations: string[];
+  /** Whether a guest may be limited to one category of those tabs. */
+  parts: boolean;
+}
+
 export interface LoadedPackage {
   name: string;
   version: string;
@@ -613,6 +621,8 @@ export interface LoadedPackage {
   stations: string[];
   /** Its panel tabs; they show data only, so they need no `allowCode`. */
   tabs: PackageTab[];
+  /** What it offers to guests of the panel; absent: nothing. */
+  guests?: PackageGuests;
 }
 
 export interface PackageProblem {

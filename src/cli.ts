@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { inspectBox, saveBoxStatus, setupBox } from "./box/index.js";
 import { installedRuntimes, responds } from "./box/runtime.js";
 import { SecretStore } from "./keychain.js";
-import { addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answer, approveProposal, briefing, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, rejectProposal, reviveDaemon, removeAgent, requestStationRun, requestUnjam, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, getJob, joinFactory, openFactory, panelLinks, requestWork, resume, retryJob, setEgressMode, setEgressRule, setIssueIntake, setAutostart, setPriority, setRemotePanel, shutdownFactory, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
+import { addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answer, approveProposal, briefing, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, rejectProposal, reviveDaemon, removeAgent, requestStationRun, requestUnjam, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, getJob, joinFactory, openFactory, panelLinks, inviteGuest, listGuests, revokeGuest, guestLog, requestWork, resume, retryJob, setEgressMode, setEgressRule, setIssueIntake, setAutostart, setPriority, setRemotePanel, shutdownFactory, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
 import { syncAutostart } from "./autostart.js";
 import { onSubscription } from "./budget.js";
 import { findLine } from "./config.js";
@@ -15,7 +15,7 @@ import { githubIssues, lineRepository } from "./intake/github.js";
 import { discardJob } from "./line/discard.js";
 import { gitCredential, githubToken } from "./line/integrate.js";
 import { runDaemon } from "./daemon.js";
-import { formatAdoptions, formatTrain, formatDiscard, formatEgress, formatJob, formatMerge, formatPendingActions, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
+import { formatAdoptions, formatTrain, formatDiscard, formatEgress, formatGuestLog, formatGuests, guestScopeText, formatJob, formatMerge, formatPendingActions, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
 import { factoryHome } from "./home.js";
 import { addLine, initFactory } from "./init.js";
 import { install } from "./install.js";
@@ -97,6 +97,11 @@ Panel en el navegador:
   zero panel                     Muestra el link del panel (con tu clave) y enciende la fábrica si hace falta
   zero panel remote on|off       Abre o cierra el acceso desde afuera (celular) con un túnel temporal   [--yes]
   zero panel rotate              Cambia la clave: los links anteriores dejan de funcionar
+  zero panel invitar <nombre> --solo <paquete|paquete/pestaña,…> [--parte <parte>]
+                                 Le da a otra persona su propio link, solo a lo que ese paquete ofrece a invitados
+  zero panel invitados           Lista los invitados: alcance, estado y última actividad
+  zero panel revocar <id>        Le corta el acceso a un invitado al instante
+  zero panel registro <id>       Lo que hizo un invitado en el panel
 
 Fábrica:
   zero line add [ruta]           Agrega un repositorio como línea   [--name <nombre>]
@@ -171,6 +176,8 @@ async function main(argv: string[]): Promise<number> {
       label: { type: "string" },
       station: { type: "string" },
       pedido: { type: "string" },
+      solo: { type: "string" },
+      parte: { type: "string" },
       esperar: { type: "boolean" },
       detach: { type: "boolean" },
       yes: { type: "boolean", short: "y" },
@@ -517,6 +524,42 @@ Informe: ${r.report}`);
           const links = await waitFor(() => panelLinks(ctx).remote, 90_000);
           if (!links) console.log("El túnel todavía no respondió; probá `zero panel` en un minuto (mirá daemon.log si no aparece).");
           printPanel(panelLinks(ctx));
+          return 0;
+        }
+        if (action === "invitar") {
+          const name = rest.slice(1).join(" ");
+          if (!name || !values.solo) throw new Error("Indicá el nombre y el alcance: zero panel invitar <nombre> --solo <paquete o paquete/pestaña,…> [--parte <parte>]");
+          const r = inviteGuest(ctx, { name, solo: values.solo, part: values.parte });
+          if (!r.ok) {
+            console.log(r.reason);
+            return 1;
+          }
+          console.log(`Invitado ${r.guest.name} (${r.guest.id}) · ${guestScopeText(r.guest)}`);
+          console.log(r.links.local ? `En esta PC:   ${r.links.local}` : "El panel está desactivado (panel.port: 0).");
+          if (r.links.remote) console.log(`Desde afuera: ${r.links.remote}`);
+          console.log("\nEste link se muestra una sola vez: pasáselo a esa persona. Si se pierde, revocalo y creá otro.");
+          console.log(`Para cortarle el acceso: \`zero panel revocar ${r.guest.id}\`.`);
+          return 0;
+        }
+        if (action === "invitados" && !arg) {
+          console.log(formatGuests(listGuests(ctx)));
+          return 0;
+        }
+        if (action === "revocar" && arg) {
+          if (!revokeGuest(ctx, arg)) {
+            console.log(`No hay ningún invitado activo ${arg}: mirá la lista con \`zero panel invitados\`.`);
+            return 1;
+          }
+          console.log(`Invitado ${arg} revocado: su link y su sesión dejaron de servir.`);
+          return 0;
+        }
+        if (action === "registro" && arg) {
+          const found = guestLog(ctx, arg);
+          if (!found) {
+            console.log(`No hay ningún invitado ${arg}: mirá la lista con \`zero panel invitados\`.`);
+            return 1;
+          }
+          console.log(formatGuestLog(found.guest, found.entries));
           return 0;
         }
         if (action && action !== "rotate") break;

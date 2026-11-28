@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
-import { CustomAgentSchema, FIXED_STATIONS, instructionsProblem, loadFactory, type FactoryConfig, type LoadedPackages, type PackageAgent, type PackageEntry, type PackageStation, type PackageTab } from "./config.js";
+import { CustomAgentSchema, FIXED_STATIONS, instructionsProblem, loadFactory, type FactoryConfig, type LoadedPackages, type PackageAgent, type PackageEntry, type PackageGuests, type PackageStation, type PackageTab } from "./config.js";
 import type { FactoryHome } from "./home.js";
 import { SECRET_NAME } from "./keychain.js";
 import { log } from "./log.js";
@@ -92,6 +92,18 @@ const ManifestTabSchema = z
   })
   .strict();
 
+const unique = (names: string[]) => new Set(names).size === names.length;
+
+/** What the package offers to a guest of the panel; zero checks it against its own tabs and stations. */
+const ManifestGuestsSchema = z
+  .object({
+    tabs: z.array(z.string().regex(NAME, NAME_RULE)).refine(unique, "no puede repetir una pestaña").default([]),
+    stations: z.array(z.string().regex(NAME, NAME_RULE)).refine(unique, "no puede repetir una estación").default([]),
+    /** A guest may be limited to one category of those tabs. */
+    parts: z.boolean().default(false),
+  })
+  .strict();
+
 export const ManifestSchema = z
   .object({
     interface: z.literal(PACKAGE_INTERFACE),
@@ -103,6 +115,8 @@ export const ManifestSchema = z
     stations: z.array(ManifestStationSchema).default([]),
     /** Read-only panel tabs, each showing a JSON file of the package's data folder. */
     tabs: z.array(ManifestTabSchema).default([]),
+    /** Tabs and on-demand stations a guest of the panel may be given; absent: none. */
+    guests: ManifestGuestsSchema.optional(),
   })
   .strict();
 export type PackageManifest = z.output<typeof ManifestSchema>;
@@ -256,6 +270,18 @@ function packageTabs(manifest: PackageManifest): PackageTab[] {
   });
 }
 
+function packageGuests(manifest: PackageManifest): PackageGuests | undefined {
+  const g = manifest.guests;
+  if (!g) return undefined;
+  for (const tab of g.tabs) if (!manifest.tabs.some((t) => t.name === tab)) throw new Refused(`guests: la pestaña "${tab}" no está entre sus pestañas`);
+  for (const name of g.stations) {
+    const station = manifest.stations.find((s) => s.name === name);
+    if (!station) throw new Refused(`guests: la estación "${name}" no está entre sus estaciones`);
+    if (!station.onDemand) throw new Refused(`guests: la estación "${name}" necesita onDemand: true para ofrecerla a un invitado`);
+  }
+  return { tabs: g.tabs, stations: g.stations, parts: g.parts };
+}
+
 /** A package's own data folder in ZERO_HOME, where its stations write and its tabs read. */
 export const packageDataDir = (home: Pick<FactoryHome, "packageData">, name: string): string => join(home.packageData, name);
 
@@ -319,8 +345,9 @@ export function loadPackages(config: Pick<FactoryConfig, "packages" | "agents" |
       const agents = packageAgents(manifest, root, entry, skills, taken);
       const stations = packageStations(manifest, root, entry, skills);
       const tabs = packageTabs(manifest);
+      const guests = packageGuests(manifest);
       for (const a of agents) taken.add(a.name);
-      out.packages.push({ name: manifest.name, version: manifest.version, dir: root, index, entry, agents: agents.map((a) => a.name), skills: skills.map((s) => s.fullName), stations: stations.map((s) => s.name), tabs });
+      out.packages.push({ name: manifest.name, version: manifest.version, dir: root, index, entry, agents: agents.map((a) => a.name), skills: skills.map((s) => s.fullName), stations: stations.map((s) => s.name), tabs, ...(guests && { guests }) });
       out.agents.push(...agents);
       out.skills.push(...skills);
       if (!stations.length) continue;

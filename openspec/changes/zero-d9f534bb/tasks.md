@@ -2,10 +2,10 @@
 
 ## 1. Etapa 1: Guest model, manifest declaration and CLI
 
-- [ ] 1.1 Manifest `guests` schema and LoadedPackage.guests (src/packages.ts, src/config.ts).
-- [ ] 1.2 src/panel/guests.ts: records stored only as hashes, create/list/revoke, scope resolution, session lookup, capped activity log that never throws.
-- [ ] 1.3 app.ts wrappers, formatGuests/formatGuestLog, `zero panel invitar|invitados|revocar|registro` with --solo/--parte, help text.
-- [ ] 1.4 Tests for the manifest, the model and the formatting.
+- [x] 1.1 Manifest `guests` schema and LoadedPackage.guests (src/packages.ts, src/config.ts).
+- [x] 1.2 src/panel/guests.ts: records stored only as hashes, create/list/revoke, scope resolution, session lookup, capped activity log that never throws.
+- [x] 1.3 app.ts wrappers, formatGuests/formatGuestLog, `zero panel invitar|invitados|revocar|registro` with --solo/--parte, help text.
+- [x] 1.4 Tests for the manifest, the model and the formatting.
 
 ## 2. Etapa 2: Server enforcement for guest sessions
 

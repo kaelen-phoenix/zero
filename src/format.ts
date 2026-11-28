@@ -1,5 +1,6 @@
 import type { Adoption, DaemonInfo, EgressReport, FactoryStatus, SelfUpdateStatus, LineAgentList, OnDemandRun, PackageList, PendingRemoteAction, RemoteChatView, RequestResult, ShutdownResult, SkillList } from "./app.js";
 import type { PackageProblem } from "./config.js";
+import type { Guest, GuestLogEntry, GuestView } from "./panel/guests.js";
 import type { SkillProblem } from "./skills.js";
 import { pausedText, resetTime, type BudgetState } from "./budget.js";
 import type { GithubStatus } from "./github-quota.js";
@@ -142,6 +143,37 @@ No hay chats conectados.`;
       ` · ${c.lastUsedAt ? `último uso ${ageText(c.lastUsedAt, now)}` : "sin uso todavía"}`,
   );
   return [state, "Chats conectados (revocá uno con `zero mcp revoke <cliente>`):", ...rows].join("\n");
+}
+
+/** What a guest of the panel may reach: "hello: pestañas noticias · estaciones publicar · parte marca-a". */
+export function guestScopeText(g: Pick<Guest, "package" | "tabs" | "stations" | "part">): string {
+  const parts = [
+    ...(g.tabs.length ? [`pestañas ${g.tabs.join(", ")}`] : []),
+    ...(g.stations.length ? [`estaciones ${g.stations.join(", ")}`] : []),
+    ...(g.part ? [`parte ${g.part}`] : []),
+  ];
+  return `${g.package}: ${parts.join(" · ")}`;
+}
+
+/** The guests of the panel for `zero panel invitados`. */
+export function formatGuests(list: GuestView[], now = new Date()): string {
+  if (!list.length) return "No hay invitados del panel: invitá a alguien con `zero panel invitar <nombre> --solo <paquete>`.";
+  const rows = list.map(
+    (g) =>
+      `${g.id} · ${g.name} · ${guestScopeText(g)} · creado ${ageText(g.createdAt, now)}` +
+      ` · ${g.revokedAt ? `revocado ${ageText(g.revokedAt, now)}` : "activo"}` +
+      ` · ${g.lastActivityAt ? `última actividad ${ageText(g.lastActivityAt, now)}` : "sin actividad todavía"}`,
+  );
+  return ["Invitados del panel (revocá uno con `zero panel revocar <id>`, mirá lo que hizo con `zero panel registro <id>`):", ...rows].join("\n");
+}
+
+/** What a guest did, for `zero panel registro`. */
+export function formatGuestLog(guest: Guest, entries: GuestLogEntry[]): string {
+  const head = `${guest.name} (${guest.id}) · ${guestScopeText(guest)}${guest.revokedAt ? " · revocado" : ""}`;
+  if (!entries.length) return `${head}
+Todavía no hizo nada en el panel.`;
+  const rows = entries.map((e) => `${e.at.slice(0, 16).replace("T", " ")} UTC · ${e.method} ${e.path}${e.station ? ` (${e.station})` : ""} · ${e.allowed ? "permitido" : "sin acceso"}`);
+  return [head, ...rows].join("\n");
 }
 
 /** The remote chat's held actions for `zero mcp pendientes`. */

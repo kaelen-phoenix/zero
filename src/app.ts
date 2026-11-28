@@ -46,6 +46,7 @@ import { FINAL_STATUSES, Store, type Job, type JobSource, type JobStatus, type P
 import { ageText, billingLine, formatDiscard, formatEgressSites, formatJob, formatMerge, formatRequest, formatResearchNotes, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END } from "./format.js";
 import { log } from "./log.js";
 import { panelKey, panelLink, rotatePanelKey } from "./panel/key.js";
+import { createGuest, guestLog as storedGuestLog, listGuests as storedGuests, readGuest, revokeGuest as revokeStoredGuest, type Guest, type GuestLogEntry, type GuestView } from "./panel/guests.js";
 import { readTunnelState, REMOTE_KEY, REMOTE_URL_KEY, type TunnelState } from "./panel/tunnel.js";
 import { connectedClients, getClient, REMOTE_MCP_KEY, revokeClient, type ConnectedClient } from "./mcp/oauth.js";
 import { billingKey, lineServices, parseBillingRecord } from "./billing/records.js";
@@ -2118,13 +2119,35 @@ export interface PanelLinks {
 
 /** The panel's links, each carrying the key. Whoever has one gets into the factory. */
 export function panelLinks(ctx: FactoryContext, opts: { rotate?: boolean } = {}): PanelLinks {
-  const key = opts.rotate ? rotatePanelKey(ctx.secrets) : panelKey(ctx.secrets);
+  return linksFor(ctx, opts.rotate ? rotatePanelKey(ctx.secrets) : panelKey(ctx.secrets));
+}
+
+function linksFor(ctx: Pick<FactoryContext, "config" | "store">, key: string): PanelLinks {
   const remoteUrl = ctx.store.getKv(REMOTE_URL_KEY);
   return {
     local: ctx.config.panel.port ? panelLink(`http://127.0.0.1:${ctx.config.panel.port}`, key) : undefined,
     remote: remoteUrl ? panelLink(remoteUrl, key) : undefined,
     remoteOn: ctx.store.getKv(REMOTE_KEY) === "on",
   };
+}
+
+export type GuestInvite = { ok: true; guest: Guest; links: PanelLinks } | { ok: false; reason: string };
+
+/** A guest of the panel with its own key, limited to what a package offers to guests; its links are only in this result. */
+export function inviteGuest(ctx: Pick<FactoryContext, "config" | "store" | "now">, opts: { name: string; solo: string; part?: string }): GuestInvite {
+  const r = createGuest(ctx.store, ctx.config.loadedPackages?.packages ?? [], opts, ctx.now?.() ?? new Date());
+  return r.ok ? { ok: true, guest: r.guest, links: linksFor(ctx, r.key) } : r;
+}
+
+export const listGuests = (ctx: Pick<FactoryContext, "store">): GuestView[] => storedGuests(ctx.store);
+
+/** Cuts a guest's access at once; false when the id is unknown or already revoked. */
+export const revokeGuest = (ctx: Pick<FactoryContext, "store" | "now">, id: string): boolean => revokeStoredGuest(ctx.store, id, ctx.now?.() ?? new Date());
+
+/** A guest and what it did, oldest first; undefined when the id is unknown. */
+export function guestLog(ctx: Pick<FactoryContext, "store">, id: string): { guest: Guest; entries: GuestLogEntry[] } | undefined {
+  const guest = readGuest(ctx.store, id);
+  return guest && { guest, entries: storedGuestLog(ctx.store, id) };
 }
 
 /** Asks the daemon to open or close the tunnel to the panel. */
