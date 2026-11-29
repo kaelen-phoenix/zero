@@ -54,7 +54,18 @@ export interface SelfUpdateState {
   head?: string;
   /** When the switch process was launched (ISO). */
   switchingAt?: string;
+  /** With a channel, the channel's version newer than HEAD at the last check; absent when up to date. */
+  available?: SelfUpdateAvailable;
 }
+
+/** A version of the channel the install could move to: its commit and, on the stable channel, its release tag. */
+export interface SelfUpdateAvailable {
+  commit: string;
+  tag?: string;
+}
+
+/** The tags `zero liberar` publishes: the stable channel moves only to their commits. */
+export const RELEASE_PREFIX = "estable/";
 
 export interface SelfUpdateRetry {
   commit: string;
@@ -202,12 +213,36 @@ function due(ctx: FactoryContext, state: SelfUpdateState, install: string, at: D
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 500);
 
 /**
- * Looks at whether the install folder's branch moved on its remote and, when it is a clean fast-forward,
- * prepares that commit off to the side. Never touches the install folder's files; the switch happens later.
+ * The newest release (by tag creation date) whose commit fast-forwards from HEAD, among the fetched `estable/*` tags;
+ * undefined when there is none.
+ */
+async function newestRelease(git: (args: string[]) => Promise<string>, head: string): Promise<SelfUpdateAvailable | undefined> {
+  const listed = await git(["for-each-ref", "--sort=-creatordate", "--format=%(refname) %(objectname) %(*objectname)", `refs/tags/${RELEASE_PREFIX}`]);
+  for (const line of listed.split("\n")) {
+    const [ref, object, peeled] = line.trim().split(" ");
+    if (!ref || !object) continue;
+    // An annotated tag names its commit through the peeled object; a lightweight one is the commit itself.
+    const commit = peeled || object;
+    if (commit === head) continue;
+    const ahead = await git(["merge-base", "--is-ancestor", head, commit]).then(
+      () => true,
+      () => false,
+    );
+    if (ahead) return { commit, tag: ref.replace(/^refs\/tags\//, "") };
+  }
+  return undefined;
+}
+
+/**
+ * Looks at whether the install folder's channel moved on its remote (the branch tip, or the newest release on the
+ * stable channel) and, when it is a clean fast-forward, prepares that commit off to the side. With a channel and
+ * self-update off it only records the version available. Never touches the install folder's files; the switch
+ * happens later.
  */
 export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps): Promise<void> {
   const settings = ctx.config.selfUpdate;
-  if (!settings?.enabled) return;
+  if (!settings?.enabled && !settings?.channel) return;
+  const lookOnly = !settings.enabled;
   const at = (deps.now ?? ctx.now ?? (() => new Date()))();
   const { state } = readSelfUpdate(ctx.store);
   // A switch under way is the next daemon's to tell.
@@ -227,7 +262,7 @@ export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps)
     return;
   }
   if (!due(ctx, state, install, at, installed)) return;
-  const checked: SelfUpdateState = { ...state, checkedAt: at.toISOString(), ...(installed ? { head: installed } : {}) };
+  let checked: SelfUpdateState = { ...state, checkedAt: at.toISOString(), ...(installed ? { head: installed } : {}) };
   const save = (next: SelfUpdateState) => recordSelfUpdate(ctx.store, { state: next });
   // Each distinct problem is said once; the check time moves on either way.
   const problem = (text: string) => {
@@ -237,6 +272,7 @@ export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps)
 
   let head: string;
   let tip: string;
+  let release: SelfUpdateAvailable | undefined;
   const notRoot = `${install} no es la raíz de su propio repositorio de git`;
   try {
     if ((await git(["rev-parse", "--show-cdup"])) !== "") return problem(notRoot);
@@ -248,14 +284,21 @@ export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps)
     const branch = settings.branch ?? current;
     if (current === "HEAD" || current !== branch) return problem(`${install} no está en la rama ${branch === "HEAD" ? "de trabajo" : branch}`);
     if ((await git(["status", "--porcelain", "--untracked-files=no"])) !== "") return problem(`cambios locales en ${install}: no actualizo`);
-    await git(["fetch", settings.remote, branch]);
+    const stable = settings.channel === "estable";
+    await git(["fetch", settings.remote, branch, ...(stable ? [`+refs/tags/${RELEASE_PREFIX}*:refs/tags/${RELEASE_PREFIX}*`] : [])]);
     tip = await git(["rev-parse", "FETCH_HEAD"]);
     head = await git(["rev-parse", "HEAD"]);
+    if (stable) {
+      // The stable channel never takes the branch tip: only a release ahead of HEAD.
+      release = await newestRelease(git, head);
+      tip = release?.commit ?? head;
+    }
   } catch (err) {
     return problem(`no pude mirar ${settings.remote}: ${reason(err)}`);
   }
   // Up to date, by an update or by hand: nothing of earlier failures is left to tell.
   if (tip === head) return save(clean(head));
+  if (settings.channel) checked = { ...checked, available: release ?? { commit: tip } };
   // A commit that already failed is never prepared again; its failure was already told.
   if (state.failed?.includes(tip)) return save(checked);
   // A commit that failed for the machine waits for its retry.
@@ -265,6 +308,8 @@ export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps)
   } catch {
     return problem(`${tip.slice(0, 12)} no es un avance rápido desde ${head.slice(0, 12)}`);
   }
+  // Self-update off: the channel's version is only told, never prepared.
+  if (lookOnly) return save({ ...checked, problem: undefined });
 
   const dir = join(selfUpdateDir(ctx), tip.slice(0, 12));
   try {

@@ -480,6 +480,8 @@ export const FactorySchema = z
         remote: z.string().min(1).default("origin"),
         /** Absent: the install folder's checked-out branch. */
         branch: z.string().min(1).optional(),
+        /** Absent: the branch tip while enabled, as always. `estable` moves only to released versions, `ultimo` follows the branch. */
+        channel: z.enum(["estable", "ultimo"]).optional(),
         startTimeoutSeconds: z.number().int().min(10).default(120),
       })
       .strict()

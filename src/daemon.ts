@@ -485,7 +485,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
   let selfCheckedAt = 0;
   let selfChecking: Promise<void> | undefined;
   const checkSelfUpdate = () => {
-    if (selfChecking || (opts.once && !opts.selfUpdate) || !ctx.config.selfUpdate.enabled || Date.now() - selfCheckedAt < (opts.once ? 0 : INTAKE_MS)) return;
+    if (selfChecking || (opts.once && !opts.selfUpdate) || !(ctx.config.selfUpdate.enabled || ctx.config.selfUpdate.channel) || Date.now() - selfCheckedAt < (opts.once ? 0 : INTAKE_MS)) return;
     selfCheckedAt = Date.now();
     selfChecking = selfUpdateCheck(ctx, opts.selfUpdate ?? realSelfUpdateDeps())
       .catch((err) => log.warn("self-update check failed", { error: String(err) }))

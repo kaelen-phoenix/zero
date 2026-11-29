@@ -2,12 +2,12 @@
 
 ## 1. Etapa 1: Channel setting and target resolution
 
-- [ ] 1.1 Create openspec/changes/zero-39d7be87 with proposal.md, tasks.md and specs/factory-daemon/spec.md covering every requirement. Before naming requirements, grep the unarchived changes for duplicate names.
-- [ ] 1.2 src/config.ts: add `channel: z.enum(["estable", "ultimo"]).optional()` to the strict selfUpdate object.
-- [ ] 1.3 src/self-update.ts: export `RELEASE_PREFIX = "estable/"`. In selfUpdateCheck, `ultimo` or no channel keeps the FETCH_HEAD tip. For `estable`, fetch `+refs/tags/estable/*:refs/tags/estable/*` along with the branch, list tags with `for-each-ref --sort=-creatordate` (peeled commit) and pick the first whose commit has HEAD as an ancestor and differs from HEAD; with none, save idle without `available`.
-- [ ] 1.4 Add `available?: { commit, tag? }` to SelfUpdateState, recorded whenever the target differs from HEAD and cleared when up to date.
-- [ ] 1.5 When `channel` is set and `enabled` is false, run the daily check in look-only mode: record `available` and return before prepare. In src/daemon.ts checkSelfUpdate, allow the pass when `enabled || channel`, without changing anything when channel is absent.
-- [ ] 1.6 Tests in test/self-update.test.ts or a new test/self-update-channel.test.ts: no-channel unchanged; `ultimo` takes the tip; `estable` takes the newest descendant tag and ignores untagged commits and older tags; look-only records `available` without npm/build calls and without folders.
+- [x] 1.1 Create openspec/changes/zero-39d7be87 with proposal.md, tasks.md and specs/factory-daemon/spec.md covering every requirement. Before naming requirements, grep the unarchived changes for duplicate names.
+- [x] 1.2 src/config.ts: add `channel: z.enum(["estable", "ultimo"]).optional()` to the strict selfUpdate object.
+- [x] 1.3 src/self-update.ts: export `RELEASE_PREFIX = "estable/"`. In selfUpdateCheck, `ultimo` or no channel keeps the FETCH_HEAD tip. For `estable`, fetch `+refs/tags/estable/*:refs/tags/estable/*` along with the branch, list tags with `for-each-ref --sort=-creatordate` (peeled commit) and pick the first whose commit has HEAD as an ancestor and differs from HEAD; with none, save idle without `available`.
+- [x] 1.4 Add `available?: { commit, tag? }` to SelfUpdateState, recorded whenever the target differs from HEAD and cleared when up to date.
+- [x] 1.5 When `channel` is set and `enabled` is false, run the daily check in look-only mode: record `available` and return before prepare. In src/daemon.ts checkSelfUpdate, allow the pass when `enabled || channel`, without changing anything when channel is absent.
+- [x] 1.6 Tests in test/self-update.test.ts or a new test/self-update-channel.test.ts: no-channel unchanged; `ultimo` takes the tip; `estable` takes the newest descendant tag and ignores untagged commits and older tags; look-only records `available` without npm/build calls and without folders.
 
 ## 2. Etapa 2: zero liberar
 
