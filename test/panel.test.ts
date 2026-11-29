@@ -13,7 +13,6 @@ import { jobPage, markdown } from "../src/panel/html.js";
 import { panelKey, rotatePanelKey, sessionFor } from "../src/panel/key.js";
 import { createPanelServer } from "../src/panel/server.js";
 import { log } from "../src/log.js";
-import { SELF_UPDATE_DEMAND_KEY } from "../src/self-update.js";
 import type { Job } from "../src/state/store.js";
 import { downloadCloudflared, downloadPlan, readTunnelState, REMOTE_URL_KEY, TUNNEL_STATE_KEY, tunnelKeeper } from "../src/panel/tunnel.js";
 import { cleanup, gitRepo, testFactory } from "./helpers.js";
@@ -229,17 +228,6 @@ describe("panel pages and actions", () => {
     const egress = await (await p.get("/egress")).text();
     expect(egress).toContain("Bloqueados: pastebin.com");
     expect(egress).toContain("fuera de la caja");
-  });
-
-  it("asks for a self-update from the summary", async () => {
-    const p = await panel();
-    expect(await (await p.get("/")).text()).toContain('action="/self-update"');
-    expect((await p.post("/self-update", {}, {})).status).toBe(401);
-    expect(p.ctx.store.getKv(SELF_UPDATE_DEMAND_KEY)).toBeUndefined();
-    const r = await p.post("/self-update", {});
-    expect(r.status).toBe(303);
-    expect(decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " ")).toContain("Actualización pedida");
-    expect(JSON.parse(p.ctx.store.getKv(SELF_UPDATE_DEMAND_KEY)!)).toHaveProperty("requestedAt");
   });
 
   it("renders the briefing's markdown, escaping what it contains", () => {

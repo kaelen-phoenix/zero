@@ -3,13 +3,14 @@ import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { selfUpdateRequest, answer, approveProposal, holdRemoteAction, type RemoteAction, briefing, listProposals, listResearchNotes, requestFromResearchNote, requestInvestigation, rejectProposal, requestStationRun, requestUnjam, uploadToStation, type UploadContent, waitResearchStart, waitStationStart, waitUnjamStart, egressReport, ensureDaemon as startDaemon, factoryStatus, getJob, linesWithSkills, mergePullRequest, monthlyReport, openFactory, requestWork, resume, reviveDaemon, setEgressRule, stop, trace, type FactoryContext, type MergeApiFactory } from "../app.js";
+import { answerAnywhere, decideProposal, holdRemoteAction, type RemoteAction, briefing, listProposals, listResearchNotes, requestFromResearchNote, requestInvestigation, requestStationRun, requestUnjam, requestUpdate, uploadToStation, type UploadContent, waitResearchStart, waitStationStart, waitUnjamStart, waitUpdate, egressReport, ensureDaemon as startDaemon, factoryStatus, getJob, jobElsewhere, jobText, linesWithSkills, mergePullRequest, monthlyReport, openFactory, proposalsElsewhere, requestAnywhere, resume, reviveDaemon, setEgressRule, stop, trace, type FactoryContext, type MergeApiFactory } from "../app.js";
 import { onSubscription } from "../budget.js";
-import { formatDiscard, formatEgress, formatJob, formatMerge, formatProposals, formatRequest, formatResearchNotes, formatStatus, researchNotice } from "../format.js";
+import { formatDiscard, formatEgress, formatJob, formatMerge, formatProposalDecision, formatProposals, formatRequest, formatResearchNotes, formatStatus, researchNotice } from "../format.js";
 import type { FactoryHome } from "../home.js";
 import { discardJob, discardRefusal } from "../line/discard.js";
 import { takeUntoldResearch } from "../line/research.js";
 import { log } from "../log.js";
+import { invalidNameText, validRepositoryName } from "../project.js";
 import type { Scope } from "./oauth.js";
 import { monthlyMarkdown } from "../report.js";
 
@@ -121,7 +122,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
   const server = new McpServer({ name: "zero", version: "0.2.0" }, { instructions: INSTRUCTIONS });
   const autoStart = opts.autoStart ?? true;
   const ensureDaemon = opts.start ?? startDaemon;
-  // How long zero_package_run, zero_unjam and zero_investigate wait for the run to start; shorter than the CLI's, since a chat waits on it.
+  // How long zero_package_run, zero_unjam, zero_investigate and zero_update wait for the daemon to take what was asked; shorter than the CLI's, since a chat waits on it.
   const stationWaitMs = opts.stationWaitMs ?? 30_000;
   const remote = opts.remote;
   const canAct = !remote || remote.scope.includes("zero:act");
@@ -129,12 +130,13 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
   // A remote token without zero:act never gets the other tools registered, so it cannot even list them.
   const tool = ((name: string, ...rest: unknown[]) =>
     canAct || READ_TOOLS.has(name) ? (server.registerTool as (...a: unknown[]) => unknown).call(server, name, ...rest) : undefined) as typeof server.registerTool;
-  /** Over the remote server, holds a delicate action for the person in charge; elsewhere runs it. */
-  const delicate = (ctx: FactoryContext, action: RemoteAction, run: () => Promise<string> | string): Promise<string> | string => {
-    if (!remote) return run();
-    const held = holdRemoteAction(ctx, action, remote.client);
+  /** Holds an action for the person in charge, wherever the chat is. */
+  const hold = (ctx: FactoryContext, action: RemoteAction): string => {
+    const held = holdRemoteAction(ctx, action, remote?.client);
     return heldText(held.id, held.text);
   };
+  /** Over the remote server, holds a delicate action for the person in charge; elsewhere runs it. */
+  const delicate = (ctx: FactoryContext, action: RemoteAction, run: () => Promise<string> | string): Promise<string> | string => (remote ? hold(ctx, action) : run());
 
   tool(
     "zero_request",
@@ -153,7 +155,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     },
     ({ text: request, line, kind, priority }) =>
       withFactory(home, async (ctx) => {
-        const result = requestWork(ctx, { text: request, line, kind, priority });
+        const result = requestAnywhere(ctx, { text: request, line, kind, priority });
         const started = autoStart && (await ensureDaemon(ctx));
         return formatRequest(result) + (started ? "\nLa fábrica estaba apagada: la encendí." : "");
       }),
@@ -167,7 +169,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
       inputSchema: { job: z.string().optional().describe("Job id for details; omit for the factory overview.") },
       annotations: { readOnlyHint: true },
     },
-    ({ job }) => withFactory(home, (ctx) => (job ? formatJob(getJob(ctx, job), { subscription: onSubscription(ctx.store, ctx.config.engine) }) : formatStatus(factoryStatus(ctx)))),
+    ({ job }) => withFactory(home, (ctx) => (job ? jobText(ctx, job) : formatStatus(factoryStatus(ctx)))),
   );
 
   tool(
@@ -183,10 +185,17 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     },
     ({ job, decision, note }) =>
       withFactory(home, async (ctx) => {
-        const run = async () => formatJob(await answer(ctx, job, decision, note), { subscription: onSubscription(ctx.store, ctx.config.engine) });
-        // Approving changes to protected paths is the delicate answer; the others go through as on the terminal.
-        if (decision !== "approve" || getJob(ctx, job).question?.kind !== "protected-path") return run();
-        return delicate(ctx, { tool: "zero_answer", args: { job, decision, ...(note && { note }) } }, run);
+        const run = async () => {
+          const r = await answerAnywhere(ctx, job, decision, note);
+          if ("job" in r) return formatJob(r.job, { subscription: onSubscription(ctx.store, ctx.config.engine) });
+          const started = autoStart && (await ensureDaemon(ctx));
+          return `${r.sent}${started ? "\nLa fábrica estaba apagada: la encendí." : ""}`;
+        };
+        // Approving changes to protected paths is the delicate answer, wherever the job is; the others go through as on the terminal.
+        const away = jobElsewhere(ctx, job);
+        const { question } = away ?? getJob(ctx, job);
+        if (decision !== "approve" || question?.kind !== "protected-path") return run();
+        return delicate(ctx, { tool: "zero_answer", args: { job, decision, ...(note && { note }), ...(away && { askedAt: question.askedAt }) } }, run);
       }),
   );
 
@@ -208,7 +217,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    () => withFactory(home, (ctx) => formatProposals(listProposals(ctx), true)),
+    () => withFactory(home, (ctx) => formatProposals(listProposals(ctx), true, proposalsElsewhere(ctx))),
   );
 
   tool(
@@ -225,10 +234,10 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     ({ id, decision, note }) =>
       withFactory(home, (ctx) =>
         delicate(ctx, { tool: "zero_proposal_decide", args: { id, decision, ...(note && { note }) } }, async () => {
-          if (decision === "reject") return `Propuesta ${(await rejectProposal(ctx, id, note)).id} rechazada y archivada.`;
-          const r = approveProposal(ctx, id);
-          const started = await ensureDaemon(ctx);
-          return `Propuesta ${id} aprobada.\n${formatRequest(r)}${started ? "\nLa fábrica estaba apagada: la encendí." : ""}`;
+          const r = await decideProposal(ctx, id, decision, note);
+          // An approval opens a job, and a decision sent goes out with the daemon's pass.
+          const started = !("rejected" in r) && (await ensureDaemon(ctx));
+          return `${formatProposalDecision(id, r)}${started ? "\nLa fábrica estaba apagada: la encendí." : ""}`;
         }),
       ),
   );
@@ -346,6 +355,25 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
   );
 
   tool(
+    "zero_update",
+    {
+      title: "Actualizar zero",
+      description: "Ask the factory to update zero itself to the newest version of its update channel, now and whether or not automatic updates are on. It prepares that version apart and switches once no job is running, going back if it does not start. At most one pending update. Only when the owner asks for it.",
+      inputSchema: {},
+    },
+    () =>
+      withFactory(home, (ctx) =>
+        delicate(ctx, { tool: "zero_update", args: {} }, async () => {
+          const r = requestUpdate(ctx);
+          if (!r.ok) return r.reason;
+          const started = autoStart && (await ensureDaemon(ctx));
+          const wait = await waitUpdate(ctx, r.requestedAt, { timeoutMs: stationWaitMs });
+          return `${r.text}${started ? "\nLa fábrica estaba apagada: la encendí." : ""}\n${wait.text}`;
+        }),
+      ),
+  );
+
+  tool(
     "zero_stop",
     {
       title: "Detener (andon)",
@@ -361,17 +389,6 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
           return r.job!.stopRequested && r.job!.status === "running" ? `Deteniendo el trabajo ${r.job!.id}…` : formatJob(r.job!, { subscription: onSubscription(ctx.store, ctx.config.engine) });
         }),
       ),
-  );
-
-  tool(
-    "zero_self_update",
-    {
-      title: "Actualizar zero",
-      description:
-        "Asks the daemon to move zero itself to the latest version of its update channel now (the latest stable release, or the branch tip), with self-update off too. It prepares it off to the side, switches once no job runs and goes back if the new version does not start.",
-      inputSchema: {},
-    },
-    () => withFactory(home, (ctx) => delicate(ctx, { tool: "zero_self_update", args: {} }, () => selfUpdateRequest(ctx))),
   );
 
   tool(
@@ -470,6 +487,28 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
       inputSchema: { site: z.string().describe("Site name, e.g. example.com or example.com:8443.") },
     },
     ({ site }) => withFactory(home, (ctx) => delicate(ctx, { tool: "zero_egress_block", args: { site } }, () => setEgressRule(ctx, site, "block"))),
+  );
+
+  // Creating a repository is visible from outside and hard to undo, so it is held for the local chat too:
+  // only confirmRemoteAction runs it.
+  tool(
+    "zero_repo_create",
+    {
+      title: "Crear un proyecto nuevo en GitHub",
+      description: "Ask to start a new project from scratch: create a GitHub repository (private by default), add it to the factory as a line and, with `pedido`, open its first job. It creates nothing by itself: the action is held until the owner confirms it in the panel or on the terminal. Give the owner the pending id and how to confirm it; never confirm it yourself. Only when the owner asks for it.",
+      inputSchema: {
+        name: z.string().describe("The repository: name, or account/name."),
+        publico: z.boolean().optional().describe("True for a public repository, only when the owner explicitly asks for it; private by default."),
+        pedido: z.string().optional().describe("The first job's request on the new project, in the owner's words."),
+      },
+    },
+    ({ name, publico, pedido }) =>
+      withFactory(home, (ctx) => {
+        const repo = name.trim();
+        if (!validRepositoryName(repo)) return invalidNameText(repo);
+        const request = pedido?.trim();
+        return hold(ctx, { tool: "zero_repo_create", args: { name: repo, ...(publico && { publico }), ...(request && { pedido: request }) } });
+      }),
   );
 
   tool(

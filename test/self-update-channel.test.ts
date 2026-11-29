@@ -1,191 +1,356 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { requestWork, type FactoryContext } from "../src/app.js";
 import { parseFactory } from "../src/config.js";
 import { runDaemon } from "../src/daemon.js";
-import type { GitRunner } from "../src/package-install.js";
-import { readSelfUpdate, realSelfUpdateDeps, RELEASE_PREFIX, selfUpdateCheck, type SelfUpdateDeps } from "../src/self-update.js";
-import { cleanup, gitIn, gitRepo, tempDir, testFactory } from "./helpers.js";
+import { mergeKey } from "../src/line/automerge.js";
+import { resultPath } from "../src/self-update-switch.js";
+import {
+  CHECK_EVERY_MS,
+  importSwitchResult,
+  readSelfUpdate,
+  readSelfUpdateLook,
+  recordSelfUpdate,
+  RETRY_FIRST_MS,
+  SELF_UPDATE_LOOK_KEY,
+  SELF_UPDATE_STATE_KEY,
+  selfUpdateCheck,
+  STABLE_CHECK_EVERY_MS,
+} from "../src/self-update.js";
+import { cleanup, fakeAgents, gitIn } from "./helpers.js";
+import { configure, installation } from "./installation.js";
 
 afterEach(cleanup);
 
-describe("selfUpdate.channel in the factory file", () => {
-  it("takes estable or ultimo", () => {
-    expect(parseFactory("selfUpdate: { channel: estable }\n").selfUpdate.channel).toBe("estable");
-    expect(parseFactory("selfUpdate: { channel: ultimo }\n").selfUpdate.channel).toBe("ultimo");
-    expect(parseFactory("lines: []\n").selfUpdate.channel).toBeUndefined();
-  });
+const MINUTE = 60_000;
 
-  it("refuses any other channel", () => {
+describe("the channel in the factory file", () => {
+  it("is absent by default, takes estable and ultimo, and refuses anything else", () => {
+    expect(parseFactory("lines: []\n").selfUpdate).toEqual({ enabled: false, remote: "origin", startTimeoutSeconds: 120 });
+    expect(parseFactory("selfUpdate: { channel: estable }\n").selfUpdate).toMatchObject({ channel: "estable", enabled: false });
+    expect(parseFactory("selfUpdate: { channel: ultimo }\n").selfUpdate.channel).toBe("ultimo");
     expect(() => parseFactory("selfUpdate: { channel: beta }\n")).toThrow();
   });
 });
 
-describe("self-update channels", () => {
-  /** A development clone pushing to a bare remote, and zero's install folder cloned from that remote. */
-  function world() {
-    const dev = gitRepo({ "package.json": JSON.stringify({ version: "1.0.0" }) });
-    const bare = tempDir("zero-bare-");
-    spawnSync("git", ["clone", "-q", "--bare", dev, bare]);
-    gitIn(dev, "remote", "add", "origin", bare);
-    const install = join(tempDir(), "zero");
-    spawnSync("git", ["clone", "-q", bare, install]);
-    spawnSync("git", ["config", "core.autocrlf", "false"], { cwd: install });
-    let n = 0;
-    const commit = () => {
-      writeFileSync(join(dev, "change.txt"), String(++n));
-      gitIn(dev, "add", "-A");
-      gitIn(dev, "commit", "-q", "-m", `change ${n}`);
-      return gitIn(dev, "rev-parse", "HEAD").trim();
-    };
-    /** An annotated release tag with its own creation date, so the order never depends on the clock. */
-    const release = (name: string, sha: string, date: string) => {
-      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", name, `${RELEASE_PREFIX}${name}`, sha], { cwd: dev, env: { ...process.env, GIT_COMMITTER_DATE: date } });
-      expect(r.status).toBe(0);
-    };
-    const push = () => gitIn(dev, "push", "-q", "origin", "main", "--tags");
-    const head = () => gitIn(install, "rev-parse", "HEAD").trim();
-    const calls: { tool: string; args: string[]; cwd?: string }[] = [];
-    const real = realSelfUpdateDeps().git;
-    const git: GitRunner = (args, opts) => {
-      calls.push({ tool: "git", args, cwd: opts?.cwd });
-      return real(args, opts);
-    };
-    const deps: SelfUpdateDeps = {
-      install,
-      git,
-      npm: async (args, cwd) => (calls.push({ tool: "npm", args, cwd }), ""),
-      node: async (args, cwd) => (calls.push({ tool: "node", args, cwd }), "zero 1.0.1"),
-      now: () => new Date("2026-11-11T10:00:00Z"),
-    };
-    const factory = (selfUpdate: Record<string, unknown> | undefined) => testFactory({ ...(selfUpdate ? { selfUpdate } : {}), lines: [] });
-    const built = () => calls.filter((c) => c.tool !== "git");
-    return { dev, install, commit, release, push, head, calls, deps, factory, built };
+describe("without a channel", () => {
+  it("runs no git and records nothing while it is off", async () => {
+    const z = installation();
+    const ctx = z.factory();
+    z.release("1.1.0", z.merged("a"));
+    await selfUpdateCheck(ctx, z.deps);
+    await runDaemon(ctx, { once: true, pollMs: 10, selfUpdate: z.deps, launchSwitch: async () => undefined, agentRunner: () => fakeAgents({}).runner });
+    expect(z.calls).toEqual([]);
+    expect(ctx.store.getKv(SELF_UPDATE_STATE_KEY)).toBeUndefined();
+    expect(ctx.store.getKv(SELF_UPDATE_LOOK_KEY)).toBeUndefined();
+  });
+
+  it("prepares the branch tip without asking for releases or keeping a look", async () => {
+    const z = installation();
+    const from = z.head();
+    const tip = z.merged("a");
+    const ctx = z.factory({ enabled: true });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toEqual({ status: "ready", from, to: tip, dir: join(ctx.home.root, "self-update", tip.slice(0, 12)), checkedAt: z.clock.at.toISOString(), head: from });
+    expect(z.calls.some((c) => c.args[0] === "ls-remote")).toBe(false);
+    expect(ctx.store.getKv(SELF_UPDATE_LOOK_KEY)).toBeUndefined();
+  });
+});
+
+describe("the stable channel", () => {
+  it("ignores what was not released", async () => {
+    const z = installation();
+    z.release("1.0.0", z.head());
+    z.merged("a");
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toEqual({ status: "idle", checkedAt: z.clock.at.toISOString(), head: z.head(), channel: "estable" });
+    expect(readSelfUpdateLook(ctx.store)).toEqual({ channel: "estable", checkedAt: z.clock.at.toISOString(), head: z.head(), version: "1.0.0" });
+    expect(z.built()).toBe(0);
+  });
+
+  it("prepares the newest release, not the branch tip", async () => {
+    const z = installation();
+    z.release("1.0.0", z.head());
+    const released = z.merged("a");
+    z.release("1.1.0", released);
+    z.merged("b");
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    const dir = join(ctx.home.root, "self-update", released.slice(0, 12));
+    expect(readSelfUpdate(ctx.store).state).toMatchObject({ status: "ready", to: released, dir, channel: "estable" });
+    expect(gitIn(dir, "rev-parse", "HEAD")).toBe(released);
+    expect(readSelfUpdateLook(ctx.store)).toMatchObject({ version: "1.0.0", available: { commit: released, version: "1.1.0" } });
+  });
+
+  it("refuses a release that is not in the branch, naming it", async () => {
+    const z = installation();
+    z.release("1.0.0", z.head());
+    z.release("1.1.0", z.elsewhere("otra"));
+    for (const enabled of [true, false]) {
+      const ctx = z.factory({ enabled, channel: "estable" });
+      await selfUpdateCheck(ctx, z.deps);
+      const { state } = readSelfUpdate(ctx.store);
+      expect(state.status).toBe("idle");
+      expect(state.problem).toContain("v1.1.0");
+      expect(readSelfUpdateLook(ctx.store)?.available).toBeUndefined();
+    }
+    expect(z.built()).toBe(0);
+  });
+
+  it("refuses a release that is not a fast-forward", async () => {
+    const z = installation();
+    z.release("1.1.0", z.merged("a"));
+    gitIn(z.install, "commit", "-q", "--allow-empty", "-m", "local");
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state.problem).toMatch(/v1\.1\.0 .*no es un avance rápido/);
+    expect(readSelfUpdateLook(ctx.store)?.available).toBeUndefined();
+    expect(z.built()).toBe(0);
+  });
+
+  it("stays where it is when it is past the newest release, or there is none", async () => {
+    const z = installation();
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    z.merged("a");
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toEqual({ status: "idle", checkedAt: z.clock.at.toISOString(), head: z.head(), channel: "estable" });
+    z.release("1.0.0", z.head());
+    gitIn(z.install, "pull", "-q");
+    const other = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(other, z.deps);
+    expect(readSelfUpdate(other.store).state).toEqual({ status: "idle", checkedAt: z.clock.at.toISOString(), head: z.head(), channel: "estable" });
+    expect(readSelfUpdateLook(other.store)).toEqual({ channel: "estable", checkedAt: z.clock.at.toISOString(), head: z.head() });
+    expect(z.built()).toBe(0);
+  });
+
+  it("holds back an update over local changes, but not the look", async () => {
+    const z = installation();
+    const released = z.merged("a");
+    z.release("1.1.0", released);
+    writeFileSync(join(z.install, "package.json"), "{}\n");
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toMatchObject({ status: "idle", problem: expect.stringContaining("cambios locales") });
+    expect(readSelfUpdateLook(ctx.store)?.available).toEqual({ commit: released, version: "1.1.0" });
+    expect(z.built()).toBe(0);
+  });
+
+  it("keeps the last look when the remote does not answer", async () => {
+    const z = installation();
+    z.release("1.1.0", z.merged("a"));
+    const ctx = z.factory({ channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    const look = readSelfUpdateLook(ctx.store);
+    z.fail.remote = true;
+    z.later(STABLE_CHECK_EVERY_MS);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state.problem).toContain("sin red");
+    expect(readSelfUpdateLook(ctx.store)).toEqual(look);
+  });
+
+  it("never prepares a failed release again, and looks for the next one", async () => {
+    const z = installation();
+    z.release("1.1.0", z.merged("a"));
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    z.fail.npm = "npm run build: falló";
+    await selfUpdateCheck(ctx, z.deps);
+    const built = z.built();
+    z.fail.npm = undefined;
+    z.later(STABLE_CHECK_EVERY_MS);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(z.built()).toBe(built);
+    const next = z.merged("b");
+    z.release("1.2.0", next);
+    z.later(STABLE_CHECK_EVERY_MS);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toMatchObject({ status: "ready", to: next });
+  });
+
+  it("forgets the machine retry of a commit that is no longer the target", async () => {
+    const z = installation();
+    const released = z.merged("a");
+    z.release("1.1.0", released);
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    z.fail.npm = "EBUSY: resource busy";
+    recordSelfUpdate(ctx.store, { state: { status: "idle", retry: { commit: "f".repeat(40), at: z.clock.at.toISOString(), tries: 2 } } });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state.retry).toEqual({ commit: released, at: new Date(z.clock.at.getTime() + RETRY_FIRST_MS).toISOString(), tries: 1 });
+  });
+});
+
+describe("a channel without automatic updates", () => {
+  it("only looks, once an hour in estable", async () => {
+    const z = installation();
+    const released = z.merged("a");
+    z.release("1.1.0", released);
+    const ctx = z.factory({ channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdateLook(ctx.store)).toEqual({ channel: "estable", checkedAt: z.clock.at.toISOString(), head: z.head(), available: { commit: released, version: "1.1.0" } });
+    expect(readSelfUpdate(ctx.store)).toEqual({ state: { status: "idle", checkedAt: z.clock.at.toISOString(), head: z.head(), channel: "estable" }, history: [] });
+    z.later(30 * MINUTE);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(z.fetches()).toBe(1);
+    z.later(30 * MINUTE);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(z.fetches()).toBe(2);
+    expect(z.built()).toBe(0);
+  });
+
+  it("asks no sooner for a pending retry, a merge or a remote that fails", async () => {
+    const z = installation();
+    const ctx = z.factory({ channel: "estable" });
+    z.fail.remote = true;
+    recordSelfUpdate(ctx.store, { state: { status: "idle", retry: { commit: "f".repeat(40), at: "2026-11-11T09:00:00Z", tries: 1 } } });
+    await selfUpdateCheck(ctx, z.deps);
+    const asked = z.calls.filter((c) => c.args[0] === "ls-remote").length;
+    expect(asked).toBe(1);
+    const job = ctx.store.createJob({ line: "zero", kind: "request", request: "x", budgetUsd: 3 });
+    ctx.store.finishJob(job.id, "delivered");
+    z.later(MINUTE);
+    ctx.store.setKv(mergeKey(job.id), JSON.stringify({ status: "merged" }));
+    z.later(MINUTE);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(z.calls.filter((c) => c.args[0] === "ls-remote").length).toBe(asked);
+  });
+
+  it("looks at the branch tip at today's moments in ultimo", async () => {
+    const z = installation();
+    const tip = z.merged("a");
+    const ctx = z.factory({ channel: "ultimo" });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdateLook(ctx.store)).toEqual({ channel: "ultimo", checkedAt: z.clock.at.toISOString(), head: z.head(), available: { commit: tip } });
+    z.later(STABLE_CHECK_EVERY_MS);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(z.fetches()).toBe(1);
+    z.later(CHECK_EVERY_MS - STABLE_CHECK_EVERY_MS);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(z.fetches()).toBe(2);
+    expect(z.built()).toBe(0);
+  });
+
+  it("looks at once when the channel changes", async () => {
+    const z = installation();
+    z.release("1.0.0", z.head());
+    const tip = z.merged("a");
+    const ctx = z.factory({ channel: "ultimo" });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdateLook(ctx.store)?.available).toEqual({ commit: tip });
+    configure(ctx, { channel: "estable" });
+    z.later(MINUTE);
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdateLook(ctx.store)).toEqual({ channel: "estable", checkedAt: z.clock.at.toISOString(), head: z.head(), version: "1.0.0" });
+  });
+
+  it("drops a version left ready by automatic updates since turned off", async () => {
+    const z = installation();
+    const released = z.merged("a");
+    z.release("1.1.0", released);
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    const { dir } = readSelfUpdate(ctx.store).state;
+    expect(existsSync(dir!)).toBe(true);
+    configure(ctx, { enabled: false });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state.status).toBe("idle");
+    expect(existsSync(dir!)).toBe(false);
+    expect(readSelfUpdateLook(ctx.store)?.available?.commit).toBe(released);
+  });
+
+  it("runs as a pass of the daemon and never switches", async () => {
+    const z = installation();
+    z.release("1.1.0", z.merged("a"));
+    const ctx = z.factory({ channel: "estable" });
+    let switched = 0;
+    await runDaemon(ctx, { once: true, pollMs: 10, selfUpdate: z.deps, launchSwitch: async () => void switched++, agentRunner: () => fakeAgents({}).runner });
+    expect(readSelfUpdateLook(ctx.store)?.available?.version).toBe("1.1.0");
+    expect(readSelfUpdate(ctx.store).state.status).toBe("idle");
+    expect(switched).toBe(0);
+    expect(z.built()).toBe(0);
+  });
+});
+
+describe("a version prepared for another channel", () => {
+  it("is dropped without switching, and jobs start as usual", async () => {
+    const z = installation();
+    z.release("1.0.0", z.head());
+    const to = z.merged("a");
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    const dir = join(ctx.home.root, "self-update", to.slice(0, 12));
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    recordSelfUpdate(ctx.store, { state: { status: "ready", from: z.head(), to, dir, failed: ["f".repeat(40)] } });
+    const job = requestWork(ctx, { text: "algo", line: "zero" }).job;
+    const agents = fakeAgents({});
+    let switched = 0;
+    await runDaemon(ctx, { once: true, pollMs: 10, selfUpdate: z.deps, launchSwitch: async () => void switched++, agentRunner: () => agents.runner });
+    expect(switched).toBe(0);
+    expect(agents.calls.length).toBeGreaterThan(0);
+    expect(ctx.store.getJob(job.id)!.status).not.toBe("queued");
+    expect(readSelfUpdate(ctx.store).state.status).toBe("idle");
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("is kept when the channel only got its name", async () => {
+    const z = installation();
+    const ctx = z.factory({ enabled: true });
+    const to = z.merged("a");
+    await selfUpdateCheck(ctx, z.deps);
+    configure(ctx, { channel: "ultimo" });
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toMatchObject({ status: "ready", to });
+  });
+
+  it("keeps the failed commits", async () => {
+    const z = installation();
+    const ctx = z.factory({ enabled: true, channel: "ultimo" });
+    const failed = ["f".repeat(40)];
+    z.merged("a");
+    recordSelfUpdate(ctx.store, { state: { status: "ready", from: z.head(), to: "e".repeat(40), dir: join(ctx.home.root, "self-update", "e"), channel: "estable", failed } });
+    z.fail.remote = true;
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toMatchObject({ status: "idle", failed });
+  });
+});
+
+describe("the look after an installation", () => {
+  async function switched(outcome: "updated" | "rolled-back") {
+    const z = installation();
+    z.release("1.0.0", z.head());
+    const from = z.head();
+    const to = z.merged("a");
+    z.release("1.1.0", to);
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    const { state } = readSelfUpdate(ctx.store);
+    recordSelfUpdate(ctx.store, { state: { ...state, status: "switching", switchingAt: z.clock.at.toISOString() } });
+    mkdirSync(join(ctx.home.root, "self-update"), { recursive: true });
+    writeFileSync(resultPath(ctx.home.root), JSON.stringify({ from, to, at: z.clock.at.toISOString(), outcome }));
+    await importSwitchResult(ctx);
+    return { z, ctx, from, to };
   }
 
-  it("without a channel and enabled prepares the branch tip, as today", async () => {
-    const w = world();
-    const tip = w.commit();
-    w.push();
-    const ctx = w.factory({ enabled: true });
-    await selfUpdateCheck(ctx, w.deps);
-    const { state } = readSelfUpdate(ctx.store);
-    expect(state.status).toBe("ready");
-    expect(state.to).toBe(tip);
-    expect(state.available).toBeUndefined();
-    expect(w.calls.some((c) => c.args[0] === "for-each-ref")).toBe(false);
-  }, 60_000);
+  it("does not offer the version a switch just put in place", async () => {
+    const { ctx, to } = await switched("updated");
+    expect(readSelfUpdateLook(ctx.store)).toMatchObject({ head: to, version: "1.1.0" });
+    expect(readSelfUpdateLook(ctx.store)?.available).toBeUndefined();
+    expect(readSelfUpdate(ctx.store).state).toMatchObject({ status: "idle", channel: "estable" });
+  });
 
-  it("without a channel and off makes no git call", async () => {
-    const w = world();
-    w.commit();
-    w.push();
-    const ctx = w.factory(undefined);
-    await runDaemon(ctx, { once: true, pollMs: 10, selfUpdate: w.deps });
-    expect(w.calls).toEqual([]);
-    expect(readSelfUpdate(ctx.store).state).toEqual({ status: "idle" });
-  }, 60_000);
+  it("stays as it was after a rollback", async () => {
+    const { ctx, from, to } = await switched("rolled-back");
+    expect(readSelfUpdateLook(ctx.store)).toMatchObject({ head: from, version: "1.0.0", available: { commit: to, version: "1.1.0" } });
+  });
 
-  it("on ultimo takes the branch tip even ahead of a release", async () => {
-    const w = world();
-    const released = w.commit();
-    w.release("a", released, "2026-11-01T10:00:00Z");
-    const tip = w.commit();
-    w.push();
-    const ctx = w.factory({ enabled: true, channel: "ultimo" });
-    await selfUpdateCheck(ctx, w.deps);
-    const { state } = readSelfUpdate(ctx.store);
-    expect(state.status).toBe("ready");
-    expect(state.to).toBe(tip);
-    expect(state.available).toEqual({ commit: tip });
-  }, 60_000);
-
-  it("on estable takes the newest release ahead of HEAD, never untagged commits", async () => {
-    const w = world();
-    const a = w.commit();
-    w.release("a", a, "2026-11-01T10:00:00Z");
-    w.push();
-    gitIn(w.install, "pull", "-q", "--ff-only");
-    expect(w.head()).toBe(a);
-    const b = w.commit();
-    w.release("b", b, "2026-11-05T10:00:00Z");
-    const older = w.commit();
-    // Created before b: b is still the newest release.
-    w.release("older", older, "2026-11-03T10:00:00Z");
-    const tip = w.commit();
-    w.push();
-    const ctx = w.factory({ enabled: true, channel: "estable" });
-    await selfUpdateCheck(ctx, w.deps);
-    const { state } = readSelfUpdate(ctx.store);
-    expect(state.status).toBe("ready");
-    expect(state.to).toBe(b);
-    expect(state.to).not.toBe(tip);
-    expect(state.available).toEqual({ commit: b, tag: "estable/b" });
-    expect(state.dir && existsSync(state.dir)).toBe(true);
-  }, 60_000);
-
-  it("on estable prepares nothing while no release is ahead of HEAD", async () => {
-    const w = world();
-    w.commit();
-    w.commit();
-    w.push();
-    const ctx = w.factory({ enabled: true, channel: "estable" });
-    await selfUpdateCheck(ctx, w.deps);
-    const { state } = readSelfUpdate(ctx.store);
-    expect(state.status).toBe("idle");
-    expect(state.available).toBeUndefined();
-    expect(state.problem).toBeUndefined();
-    expect(w.built()).toEqual([]);
-  }, 60_000);
-
-  it("on estable ignores a release behind HEAD", async () => {
-    const w = world();
-    const old = w.commit();
-    w.release("old", old, "2026-11-01T10:00:00Z");
-    w.commit();
-    w.push();
-    gitIn(w.install, "pull", "-q", "--ff-only");
-    w.commit();
-    w.push();
-    const ctx = w.factory({ enabled: true, channel: "estable" });
-    await selfUpdateCheck(ctx, w.deps);
-    const { state } = readSelfUpdate(ctx.store);
-    expect(state.status).toBe("idle");
-    expect(state.to).toBeUndefined();
-    expect(w.built()).toEqual([]);
-  }, 60_000);
-
-  it("with a channel and self-update off only records the version available", async () => {
-    const w = world();
-    const b = w.commit();
-    w.release("b", b, "2026-11-05T10:00:00Z");
-    w.commit();
-    w.push();
-    const before = w.head();
-    const ctx = w.factory({ enabled: false, channel: "estable" });
-    await runDaemon(ctx, { once: true, pollMs: 10, selfUpdate: w.deps });
-    const { state } = readSelfUpdate(ctx.store);
-    expect(state.status).toBe("idle");
-    expect(state.available).toEqual({ commit: b, tag: "estable/b" });
-    expect(state.to).toBeUndefined();
-    expect(w.built()).toEqual([]);
-    expect(w.calls.some((c) => c.args[0] === "clone")).toBe(false);
-    expect(existsSync(join(ctx.home.root, "self-update"))).toBe(false);
-    expect(w.head()).toBe(before);
-    expect(gitIn(w.install, "status", "--porcelain")).toBe("");
-  }, 60_000);
-
-  it("drops what was available once the install is up to date", async () => {
-    const w = world();
-    const ctx = w.factory({ enabled: false, channel: "ultimo" });
-    const tip = w.commit();
-    w.push();
-    await selfUpdateCheck(ctx, w.deps);
-    expect(readSelfUpdate(ctx.store).state.available).toEqual({ commit: tip });
-    gitIn(w.install, "pull", "-q", "--ff-only");
-    // HEAD moved by hand: the check is due again.
-    await selfUpdateCheck(ctx, w.deps);
-    expect(readSelfUpdate(ctx.store).state.available).toBeUndefined();
-  }, 60_000);
+  it("follows a prepared version put in place by hand", async () => {
+    const z = installation();
+    const to = z.merged("a");
+    z.release("1.1.0", to);
+    const ctx = z.factory({ enabled: true, channel: "estable" });
+    await selfUpdateCheck(ctx, z.deps);
+    gitIn(z.install, "pull", "-q");
+    await selfUpdateCheck(ctx, z.deps);
+    expect(readSelfUpdate(ctx.store).state).toEqual({ status: "idle", checkedAt: z.clock.at.toISOString(), head: to, channel: "estable" });
+    expect(readSelfUpdateLook(ctx.store)).toEqual({ channel: "estable", checkedAt: z.clock.at.toISOString(), head: to, version: "1.1.0" });
+  });
 });
