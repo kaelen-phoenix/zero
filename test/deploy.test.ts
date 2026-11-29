@@ -54,11 +54,11 @@ function fakeGitHub() {
   return { api, did };
 }
 
-async function deliveredJob(deploy: boolean) {
+async function deliveredJob(deploy: boolean, opened = deploy) {
   const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo(), integrate: "pull-request", autoMerge: true, ...(deploy && { deploy: { workflows: ["deploy.yml"] } }) }] });
   const job = ctx.store.createJob({ line: "demo", kind: "request", request: "x", budgetUsd: 3, source: { kind: "github-issue", repository: "kaelen/demo", number: 7, url: "u" } });
   const url = "https://github.com/kaelen/demo/pull/10";
-  const done = await finalizeJob(ctx, job, "delivered", { delivery: { mode: "pull-request", branch: `zero/${job.id}`, url, autoMerge: true } });
+  const done = await finalizeJob(ctx, job, "delivered", { delivery: { mode: "pull-request", branch: `zero/${job.id}`, url, autoMerge: true, ...(opened && { deploy: true as const }) } });
   return { ctx, job: done };
 }
 
@@ -93,22 +93,30 @@ describe("merging on a line with deploy", () => {
     await pollMerges(auto.ctx, () => gh2.api);
     expect(gh2.did).toContain(`comment #7: La fábrica fundió https://github.com/kaelen/demo/pull/10: ${BASE}.`);
   });
+
+  it("keeps today's comment for a pull request opened before the line declared deploy", async () => {
+    const { ctx, job } = await deliveredJob(true, false);
+    const gh = fakeGitHub();
+    const r = await mergeRequested(ctx, job, gh.api, "cli");
+    expect(r.deploy).toBeUndefined();
+    expect(gh.did).toContain(`comment #7: La fábrica fundió https://github.com/kaelen/demo/pull/10: ${BASE}.`);
+  });
 });
 
 const START = Date.parse("2026-11-29T10:00:00Z");
 
-async function waitingJob(deploy: Record<string, unknown>, opts: { commit?: string; issue?: boolean } = {}) {
+async function waitingJob(deploy: Record<string, unknown>, opts: { commit?: string; issue?: boolean; deploy?: boolean } = {}) {
   const c = { at: START };
   const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo(), integrate: "pull-request", deploy }] }, () => new Date(c.at));
   const job = await delivered(ctx, 7, 10, opts);
   return { ctx, job, c };
 }
 
-async function delivered(ctx: ReturnType<typeof testFactory>, issue: number, pr: number, opts: { commit?: string; issue?: boolean } = {}) {
+async function delivered(ctx: ReturnType<typeof testFactory>, issue: number, pr: number, opts: { commit?: string; issue?: boolean; deploy?: boolean } = {}) {
   const source = opts.issue === false ? {} : { source: { kind: "github-issue" as const, repository: "kaelen/demo", number: issue, url: "u" } };
   const job = ctx.store.createJob({ line: "demo", kind: "request", request: `x${issue}`, budgetUsd: 3, ...source });
   const url = `https://github.com/kaelen/demo/pull/${pr}`;
-  return finalizeJob(ctx, job, "delivered", { delivery: { mode: "pull-request", branch: `zero/${job.id}`, url, ...(opts.commit && { commit: opts.commit }) } });
+  return finalizeJob(ctx, job, "delivered", { delivery: { mode: "pull-request", branch: `zero/${job.id}`, url, ...(opts.commit && { commit: opts.commit }), ...(opts.deploy !== false && { deploy: true as const }) } });
 }
 
 function fakeDeploys() {
@@ -199,6 +207,17 @@ describe("the deploy pass", () => {
     await deployPass(ctx, () => gh.api);
     await deployPass(ctx, () => gh.api);
     expect(gh.comments).toHaveLength(1);
+  });
+
+  it("leaves pull requests delivered before the line declared deploy alone", async () => {
+    for (const commit of ["abc", undefined]) {
+      const { ctx, job } = await waitingJob({ workflows: ["deploy.yml"] }, { ...(commit && { commit }), deploy: false });
+      const gh = fakeDeploys();
+      await deployPass(ctx, () => gh.api);
+      expect(readDeploy(ctx, job.id)).toBeUndefined();
+      expect(gh.calls).toEqual([]);
+      expect(gh.comments).toEqual([]);
+    }
   });
 
   it("leaves jobs without an issue alone", async () => {

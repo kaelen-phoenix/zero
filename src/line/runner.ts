@@ -322,7 +322,9 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
       return askOwner(deps, reload(), { kind: "integration-blocked", text: `${result.reason}\n\nCuando esté resuelto, aprobá para reintentar la integración, o rechazá para dejar la rama como está.` });
     }
     log.info("job delivered", { job: jobId, delivery: describeDelivery(result.delivery) });
-    return await finalizeJob(deps, reload(), "delivered", { delivery: result.delivery });
+    // A refresh keeps the pull request's body, so its delivery keeps the flag it was opened with.
+    const underDeploy = !refresh && line.deploy !== undefined && result.delivery.mode === "pull-request";
+    return await finalizeJob(deps, reload(), "delivered", { delivery: underDeploy ? { ...result.delivery, deploy: true } : result.delivery });
   } catch (err) {
     if (err instanceof Interrupted || signal.aborted) {
       const why = err instanceof Interrupted ? err.why : reasonOf(signal);

@@ -108,14 +108,18 @@ export function githubDeploys(token: string, repository: string, client?: Octoki
 
 const runCommand: DeployCommand = (command, cwd, timeoutMs) => sh(command, cwd, { timeoutMs });
 
-/** Delivered pull-request jobs of lines with `deploy` that have an issue to close and no final deploy record. */
+/**
+ * Delivered pull-request jobs of lines with `deploy` that have an issue to close and no final deploy record. Only
+ * pull requests opened under `deploy` count: older ones said `Closes #N`, so GitHub closed their issue on merge.
+ */
 export function deployJobs(ctx: FactoryContext): { job: Job; line: LineConfig; issue: number }[] {
   const lines = new Map(ctx.config.lines.filter((l) => l.deploy).map((l) => [l.name, l]));
   if (!lines.size) return [];
   return ctx.store.listJobs({ status: ["delivered"], limit: -1 }).flatMap((job) => {
     const line = lines.get(job.line);
+    if (!line || job.delivery?.mode !== "pull-request" || !job.delivery.deploy || !job.delivery.url) return [];
     const issue = closingIssue(job, ctx.store);
-    if (!line || issue === undefined || job.delivery?.mode !== "pull-request" || !job.delivery.url) return [];
+    if (issue === undefined) return [];
     const record = readDeploy(ctx, job.id);
     return record && DEPLOY_FINAL.has(record.status) ? [] : [{ job, line, issue }];
   });

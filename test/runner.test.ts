@@ -675,14 +675,14 @@ describe("a passing network cut", () => {
 describe("a pull request that may already exist", () => {
   const collision = () => Object.assign(new Error("Validation Failed: A pull request already exists for kaelen:zero/x."), { status: 422 });
 
-  function pullRequestLine() {
+  function pullRequestLine(extra: Record<string, unknown> = {}) {
     const repo = gitRepo();
     const bare = gitRepo();
     gitIn(bare, "config", "receive.denyCurrentBranch", "ignore");
     gitIn(repo, "remote", "add", "origin", "https://github.com/kaelen/demo.git");
     gitIn(repo, "remote", "set-url", "--push", "origin", bare);
     vi.stubEnv("GH_TOKEN", "test-token");
-    const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo, integrate: "pull-request", verify: [passes] }] });
+    const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo, integrate: "pull-request", verify: [passes], ...extra }] });
     const { job } = requestWork(ctx, { text: "health" });
     // A fixed base keeps the job from fetching the remote's.
     ctx.store.updateJob(job.id, { base: "main" });
@@ -721,6 +721,16 @@ describe("a pull request that may already exist", () => {
     expect(done).toMatchObject({ status: "delivered", delivery: { mode: "pull-request", url } });
     expect(created).toEqual([url]);
     expect(agents.count).toEqual({ spec: 1, build: 1, review: 1, security: 1 });
+  });
+
+  it("marks a pull request opened under the line's deploy, and only then", async () => {
+    for (const deploy of [true, false]) {
+      const { ctx, job } = pullRequestLine(deploy ? { deploy: { workflows: ["deploy.yml"], timeoutMinutes: 60 } } : {});
+      const url = "https://github.com/kaelen/demo/pull/7";
+      const done = await runJob(job.id, deps(ctx, fakeAgents({ build: writeHealth() }).runner, { pullRequests: adapter(url).pullRequests }));
+      expect(done).toMatchObject({ status: "delivered", delivery: { mode: "pull-request", url } });
+      expect(done.delivery!.deploy).toBe(deploy ? true : undefined);
+    }
   });
 
   it("lets any other error from GitHub through", async () => {

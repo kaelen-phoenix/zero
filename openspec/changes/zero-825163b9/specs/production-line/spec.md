@@ -48,11 +48,15 @@ When the factory merges a pull request of a line with `deploy` (automatic merge 
 - **THEN** the issue receives 'La fábrica fundió <url>: el cambio ya está en la rama base.' as today
 
 ### Requirement: Inicio de la espera del despliegue
-The deploy pass SHALL take every delivered pull-request job of a line with `deploy` whose job has an issue to close and no final deploy record. It MUST learn the merge commit from `delivery.commit` or, when missing, from the pull request. Once the pull request is merged, it SHALL store a kv record `deploy:<job>` with the commit, the start time and the deadline (start + timeoutMinutes), and comment once on the issue that the change is in the base branch and that the issue closes when the deployment is confirmed.
+The runner SHALL mark `delivery.deploy: true` on a pull request it opens on a line with `deploy`. The deploy pass SHALL take every delivered pull-request job of a line with `deploy` whose delivery carries that mark and whose job has an issue to close and no final deploy record. It MUST learn the merge commit from `delivery.commit` or, when missing, from the pull request. Once the pull request is merged, it SHALL store a kv record `deploy:<job>` with the commit, the start time and the deadline (start + timeoutMinutes), and comment once on the issue that the change is in the base branch and that the issue closes when the deployment is confirmed.
 
 #### Scenario: fundido por la fábrica
 - **WHEN** the deploy pass runs for a job whose delivery.commit is set
 - **THEN** kv deploy:<job> holds status waiting, that commit and a deadline 60 minutes later, and the issue received one comment naming what is awaited
+
+#### Scenario: entregado antes del deploy
+- **WHEN** a line gains deploy while a job it delivered before, without the mark, exists
+- **THEN** the deploy pass neither calls GitHub for it, writes a record nor comments, and merging it keeps today's comment
 
 #### Scenario: fundido por otra persona
 - **WHEN** the job has no delivery.commit and the fake pullRequest says merged with mergeCommitSha abc

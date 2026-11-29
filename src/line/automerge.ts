@@ -952,9 +952,12 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
   }
 }
 
-/** Whether the job's line declares `deploy`: its issue stays open, untold, until the deployment is confirmed. */
+/**
+ * Whether the pull request was opened under its line's `deploy`, which the line still declares: its issue stays open,
+ * untold, until the deployment is confirmed. Older pull requests say `Closes #N` and keep today's comment.
+ */
 function deploysAfterMerge(ctx: FactoryContext, job: Job): boolean {
-  return ctx.config.lines.find((l) => l.name === job.line)?.deploy !== undefined;
+  return job.delivery?.deploy === true && ctx.config.lines.find((l) => l.name === job.line)?.deploy !== undefined;
 }
 
 /**
