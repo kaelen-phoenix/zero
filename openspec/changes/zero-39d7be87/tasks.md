@@ -11,9 +11,9 @@
 
 ## 2. Etapa 2: zero liberar
 
-- [ ] 2.1 app.ts: `releaseVersion(ctx, target, deps?: { git, install })` returns `{ ok, text, tag? }`. Fetch `<remote>/<branch>` (branch from the config or the checked-out one). Resolve the target with `rev-parse --verify <t>^{commit}`, or for a version name `v?\d+\.\d+\.\d+[\w.-]*` that is not a ref, use FETCH_HEAD and name the tag `estable/v<x.y.z>`; a commit gets `estable/<short sha>`. Refuse a target that is not `merge-base --is-ancestor` of FETCH_HEAD, and a tag that exists locally or via `ls-remote --tags`. Then `git tag -a <name> <sha> -m "zero liberar"` and `git push <remote> refs/tags/<name>`. Every message is in Spanish.
-- [ ] 2.2 cli.ts: `case "liberar"` calls releaseVersion on the install folder, prints the text and exits 1 on refusal. Add it to the help text if one exists.
-- [ ] 2.3 Tests with a temp repo plus a bare remote: releasing a merged commit pushes the annotated tag; a version name tags the tip; an unmerged commit and an existing tag are refused with nothing pushed.
+- [x] 2.1 app.ts: `releaseVersion(ctx, target, deps?: { git, install })` returns `{ ok, text, tag? }`. Fetch `<remote>/<branch>` (branch from the config or the checked-out one). Resolve the target with `rev-parse --verify <t>^{commit}`, or for a version name `v?\d+\.\d+\.\d+[\w.-]*` that is not a ref, use FETCH_HEAD and name the tag `estable/v<x.y.z>`; a commit gets `estable/<short sha>`. Refuse a target that is not `merge-base --is-ancestor` of FETCH_HEAD, and a tag that exists locally or via `ls-remote --tags`. Then `git tag -a <name> <sha> -m "zero liberar"` and `git push <remote> refs/tags/<name>`. Every message is in Spanish.
+- [x] 2.2 cli.ts: `case "liberar"` calls releaseVersion on the install folder, prints the text and exits 1 on refusal. Add it to the help text if one exists.
+- [x] 2.3 Tests with a temp repo plus a bare remote: releasing a merged commit pushes the annotated tag; a version name tags the tip; an unmerged commit and an existing tag are refused with nothing pushed.
 
 ## 3. Etapa 3: Update on request: CLI, daemon, chat and panel
 

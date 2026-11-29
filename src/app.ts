@@ -26,7 +26,7 @@ import { dataFile, readTabData, tabFile, type TabData, type TabItem } from "./pa
 import { answerJob, approveJob, type Decision } from "./line/answer.js";
 import { decide, type PolicyDecision, type PolicyEvent } from "./line/policy.js";
 import { cleanupKey, pendingCleanups } from "./line/cleanup.js";
-import { entryProblem, readSelfUpdate, type SelfUpdateEntry, type SelfUpdateRetry } from "./self-update.js";
+import { entryProblem, installFolder, readSelfUpdate, realSelfUpdateDeps, RELEASE_PREFIX, type SelfUpdateEntry, type SelfUpdateRetry } from "./self-update.js";
 import { describeDelivery, finalizeJob, prRefreshKey, rejectedByYou, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./line/finish.js";
 import { lineRepository } from "./intake/github.js";
 import { allTrains, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
@@ -697,6 +697,77 @@ export function selfUpdateStatus(ctx: FactoryContext): SelfUpdateStatus | undefi
     ...(state.status === "ready" && state.from && state.to && { ready: { from: state.from, to: state.to } }),
     ...(state.retry && { retry: { commit: state.retry.commit, at: state.retry.at, tries: state.retry.tries } }),
   };
+}
+
+export interface ReleaseResult {
+  ok: boolean;
+  text: string;
+  tag?: string;
+}
+
+/** A version name (`1.2.0`, `v1.2.0-rc.1`) rather than a commit. */
+const VERSION_NAME = /^v?(\d+\.\d+\.\d+[\w.-]*)$/;
+
+/**
+ * `zero liberar`: marks a commit already merged into `<remote>/<branch>` as a release of the stable channel, with an
+ * annotated tag `estable/<short sha>` (or `estable/v<x.y.z>` for a version name, on the branch tip) pushed alone.
+ */
+export async function releaseVersion(ctx: FactoryContext, target: string, deps: { git?: GitRunner; install?: string } = {}): Promise<ReleaseResult> {
+  const install = deps.install ?? installFolder();
+  const run = deps.git ?? realSelfUpdateDeps().git;
+  const git = (args: string[]) => run(args, { cwd: install });
+  const ok = (args: string[]) =>
+    git(args).then(
+      () => true,
+      () => false,
+    );
+  const refuse = (text: string): ReleaseResult => ({ ok: false, text });
+  const wanted = target.trim();
+  if (!wanted) return refuse("Indicá el commit o la versión: zero liberar <commit | versión>");
+  if (wanted.startsWith("-")) return refuse(`${wanted} no es un commit ni una versión.`);
+  const { remote } = ctx.config.selfUpdate;
+  let branch: string;
+  let tip: string;
+  try {
+    branch = ctx.config.selfUpdate.branch ?? (await git(["rev-parse", "--abbrev-ref", "HEAD"]));
+    if (branch === "HEAD") return refuse(`${install} no está en una rama: indicá selfUpdate.branch en el archivo de la fábrica.`);
+    await git(["fetch", "--quiet", remote, branch]);
+    tip = await git(["rev-parse", "FETCH_HEAD"]);
+  } catch (err) {
+    return refuse(`No pude traer ${remote}/${ctx.config.selfUpdate.branch ?? "la rama"}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  let sha = await git(["rev-parse", "--verify", "--quiet", `${wanted}^{commit}`]).catch(() => "");
+  let name: string;
+  if (sha) name = `${RELEASE_PREFIX}${(await git(["rev-parse", "--short", sha])) || sha.slice(0, 7)}`;
+  else {
+    const version = VERSION_NAME.exec(wanted);
+    if (!version) return refuse(`No encontré el commit ni la versión ${wanted} en ${install}.`);
+    sha = tip;
+    name = `${RELEASE_PREFIX}v${version[1]}`;
+  }
+  if (!(await ok(["merge-base", "--is-ancestor", sha, tip]))) return refuse(`${wanted} no está fundido en ${remote}/${branch}: solo se libera lo que ya entró en la rama.`);
+  if (!(await ok(["check-ref-format", `refs/tags/${name}`]))) return refuse(`${name} no es un nombre de etiqueta válido.`);
+  if (await ok(["rev-parse", "--verify", "--quiet", `refs/tags/${name}`])) return refuse(`La etiqueta ${name} ya existe: esa versión ya está liberada.`);
+  let remoteTags: string;
+  try {
+    remoteTags = await git(["ls-remote", "--tags", remote, `refs/tags/${name}`]);
+  } catch (err) {
+    return refuse(`No pude mirar las etiquetas de ${remote}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (remoteTags.trim()) return refuse(`La etiqueta ${name} ya existe en ${remote}: esa versión ya está liberada.`);
+  try {
+    await git(["tag", "-a", name, sha, "-m", "zero liberar"]);
+  } catch (err) {
+    return refuse(`No pude crear la etiqueta ${name}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    await git(["push", "--quiet", remote, `refs/tags/${name}`]);
+  } catch (err) {
+    // An unpushed tag would make a retry look already released.
+    await git(["tag", "-d", name]).catch(() => undefined);
+    return refuse(`No pude publicar la etiqueta ${name} en ${remote}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return { ok: true, tag: name, text: `Versión liberada en el canal estable: ${name} (${sha.slice(0, 12)}). Las instalaciones en el canal estable pasan a ella en su próxima revisión.` };
 }
 
 export function factoryStatus(ctx: FactoryContext): FactoryStatus {
