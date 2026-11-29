@@ -8,8 +8,8 @@
 
 ## 2. Etapa 2: Pase de confirmación del despliegue
 
-- [ ] 2.1 Create src/line/deploy.ts with DeployState, DeployApi, githubDeploys and deployPass (start, confirmation by workflows/deployments/command, failure and deadline comments, closing the issue as completed, command throttling, no command output published).
-- [ ] 2.2 Add test/deploy.test.ts covering all scenarios with fakes.
+- [x] 2.1 Create src/line/deploy.ts with DeployState, DeployApi, githubDeploys and deployPass (start, confirmation by workflows/deployments/command, failure and deadline comments, closing the issue as completed, command throttling, no command output published).
+- [x] 2.2 Add test/deploy.test.ts covering all scenarios with fakes.
 
 ## 3. Etapa 3: Daemon, estado, traba y documentación
 
