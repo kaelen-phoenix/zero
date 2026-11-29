@@ -91,6 +91,7 @@ zero actualizar                # moves zero to the newest version of its channel
 zero liberar [<commit>] [<version>] [--line <line>]   # publishes a release for the installations on the stable channel
 zero tren <line> [<number>...]   # merges the line's stuck pull requests one at a time, oldest first
 zero investigar "<topic>" [--line <line>]   # web research now on a topic, without waiting for the night
+zero rendimiento <line>        # performance audit of the line's code now: proposals ordered by impact, nothing built
 zero stop [id]                 # andon: stops a job or the whole factory · zero resume
 zero line add <path>           # add another project
 zero start [--detach] · zero shutdown
@@ -433,6 +434,24 @@ With `checkDependencies: true` on a line, after verify and before review zero lo
 - **Without network.** If a service does not answer within 10 seconds or answers with an error, the packages stay as not verified (in the trace, the log and the security prompt) and the line goes on.
 - **What is not asked about.** What the lock resolves outside the public npm registry (git, local files, links, other registries) and `package.json` specs that are not registry ranges. For now it covers only npm.
 
+### Performance review (`performance`)
+
+Apps built with AI tend to be slow for known reasons: queries without pagination or indexes, queries repeated in a loop (N+1), no caching, static files without a CDN, unoptimized images, all the JavaScript in a single bundle, heavy work inside the request instead of a background queue. zero ships a checklist of those problems, the `zero:performance` skill, built from official documentation (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), with how to detect each one in the code and how to fix it. `build` always has the rule not to introduce them.
+
+With `performance: true` on a line:
+
+- **`build` gets the checklist.** The `zero:performance` skill is added to its skills on that line, with any engine.
+- **A performance reviewer reads every change.** zero's own `performance` agent runs after `security` and before the line's other reviewers, read-only, with the checklist, and points out the problems the change adds with the file, the line and the concrete fix. Its instructions are zero's (`agents/performance.md` of its installation), never the repository's.
+- **Only serious problems stop the change.** Like `review`, only a verified high or critical finding with confidence 8 or more sends the change back to `build`; everything else is recorded and the change goes on.
+
+On a line with the option on (or globally, when some line has it on), no other agent may be named `performance`.
+
+**Audit on demand.** `zero rendimiento <line>` reviews the line's code as it is now with the same checklist, on any line that is not a package's, with or without the option. It runs once as soon as it can, with jobs queued or running, without taking a job's place: one read-only agent with the `zero:performance` skill reads the repository and zero keeps at most 5 proposals, ordered from high to low impact, each with its impact, the control, the files and the concrete fix (without repeating the titles of other proposals and without touching protected paths). They wait for you in `zero proposals`, whatever the line's autonomy: the audit never builds anything without your approval. Only one audit can be pending in the factory; with the andon on or the budget reached it is refused.
+
+```sh
+zero rendimiento tienda      # audit the line now; then zero proposals
+```
+
 ## Browser panel
 
 With the factory running, the panel shows:
@@ -463,6 +482,30 @@ zero panel rotate              # new key: previous links stop working
 - The key lives in the system keychain (in Docker, in `secrets.enc`).
 - Remote access uses `cloudflared` (Apache-2.0). zero downloads it with your permission from its official releases and, on Windows, verifies Cloudflare's signature.
 - While the tunnel is open, Cloudflare carries the panel's traffic. Close it when you are not using it.
+
+### Guests (`zero panel invitar`)
+
+You can give another person access to a part of the panel, with a link and a key of their own, independent of yours. What can be offered is declared by each package (see [Agent packages](#agent-packages)), and zero enforces it on the server.
+
+```sh
+zero panel invitar "Ana" --solo hello                        # everything that package offers to guests
+zero panel invitar "Ana" --solo hello/news --alcance north   # one tab, and only the data of that scope value
+zero panel invitados           # who has access, to what and when they last used it
+zero panel revocar "Ana"       # cuts the access at once
+zero panel registro "Ana"      # what they did; without a name, every guest
+```
+
+The "Invitados" tab of your panel does the same: a form with what the packages offer, the list with a button to revoke (it asks for confirmation first) and the log.
+
+- **What a guest sees.** A panel apart, whose menu has only their tabs and, in its home page, the forms they were given and the state of their own requests. Every other page or action answers that it does not exist: the lines, the factory's status, other packages, merging, the andon, approvals, internet egress and these accesses. They never read why the factory refused something.
+- **The scope.** When a package divides its data by a scope, the invitation needs `--alcance <value>` (one or more) or `--todo`. A guest limited to some values sees only the elements and files marked with exactly those values, and can ask for runs or send files only for them.
+- **It never grows on its own.** The access is the list of what the package offered when you invited. If the package later offers more, the guest does not get it; if it offers less or changes its scope, that part stops.
+- **The link is shown once**, because zero keeps only a hash of the key. If it is lost, revoke and invite again. `zero panel rotate` does not change the guests' keys.
+- **From outside.** It works through the same tunnel as your panel. With a quick tunnel the address changes every time it restarts: the same key works at the new one (the part after `#k=`). With `panel.tunnel.hostname` the address stays.
+- **Revoking** counts from the next request, also for an upload still being received. It does not cancel what was already accepted, such as a run already asked for, and a download already being sent may finish.
+- **The log** has each invitation, sign-in, tab, download, run or file asked for, denied access and revocation, and stays after revoking. Of sign-ins, tabs, downloads and denials, the newest 500 of each guest are kept.
+- Guests' runs spend the same caps as yours, and a pending one blocks another of that station until it starts.
+- It is managed only from the terminal and your panel: the chat has no tool for it.
 
 ### Remote chat (phone)
 
@@ -543,8 +586,8 @@ zero simulacro tienda pagos --archivos "src/pagos/**" --conservar # keeps the co
 
 - It works in a separate copy in `ZERO_HOME/drills/<id>/copy`, cloned from the line's base branch. The line's repository is only read: same branches, worktrees, HEAD and working state. The copy gets a fresh history with a single commit, so the agent cannot find the removed files in it.
 - Tests and everything under `openspec/` are never removed, even if the pattern names them: they are what the rebuilt code is measured against.
-- The line's `setup` runs in the copy, then a single call to the build agent rebuilds the files from the spec, capped at `--usd` or, without it, `limits.usdPerJob` (it cannot be higher). Then the line's `verify` commands run in the copy, up to 20 minutes each.
-- The result is `alcanzan` (every removed file came back, every verify command passed and the agent finished well), `no alcanzan` (anything else, including an agent that failed or hit its cap) or `inválido` (the agent changed or deleted a test or a specification).
+- The line's `setup` runs in the copy, then a single call to the build agent rebuilds the files from the spec, capped at `--usd` or, without it, `limits.usdPerJob` (it cannot be higher). Then the line's `verify` commands run in the copy. Each `setup` command gets 20 minutes; each `verify` command gets the same time limit as in a job: the line's `verifyTimeoutMinutes`, or more if its recent passing runs took longer. The report says the limit of every command that was cut.
+- The result is `alcanzan` (every removed file came back, every verify command passed and the agent finished well), `sin medir` (the same, except that some verify command ran out of time and nothing else failed, which says nothing about the specifications), `no alcanzan` (anything else, including an agent that failed or hit its cap) or `inválido` (the agent changed or deleted a test or a specification).
 - The report, in Spanish, is `ZERO_HOME/drills/<id>/informe.md`, next to `resultado.json` with the same data: line, capability, base commit, removed and rebuilt files, result, cost, each command with its exit code and the end of its output, and what the spec did not say and had to be guessed. The command prints its path. If `ZERO_HOME/drills` falls inside a line's repository or the current folder's, zero refuses, as with saved reports.
 - When the drill ends, the copy is deleted (even if the agent failed) and only `informe.md` and `resultado.json` stay; the report says so. With `--conservar` the copy stays whole in `ZERO_HOME/drills/<id>/copy` so you can look at it, and the report names its path. If the deletion fails, the result does not change: it is only logged as a warning.
 - It refuses before spending anything when the andon is on or the budget ran out, and when the line has no `verify` commands. In this version it only runs on this machine: with `isolation: container` it refuses.
@@ -609,6 +652,7 @@ lines:
     signature: off            # optional: this line's own signature, replaces the global one
     allowedArtifacts: ["media/**"]   # optional: paths this line versions though they look like operation output
     checkDependencies: false  # optional: ask OSV and deps.dev about new npm dependencies before review
+    performance: false        # optional: zero's performance reviewer after security, and its checklist for build
 ```
 
 Skills are also assigned with `zero skill add <skill> --station <agent> [--line <line>]`, `zero skill remove …` and `zero skill list` (the chat does not change them). With Claude they load natively and the agent sees only those; with other engines, zero appends the SKILL.md text to their instructions. They never change an agent's tools: read-only agents read the skill but do not run its scripts, and in the box they are mounted read-only. If a skill is not installed, `zero status` says so and the agent works without it.
@@ -908,7 +952,7 @@ export async function scheduled(ctx, { at }) {
 
 **On-demand runs.** A station whose manifest declares `onDemand: true` (false by default) can be asked to run once without waiting for its `everyMinutes`: `zero package run <package>/<station>`, or the chat's `zero_package_run` tool. zero calls its `pass(ctx, { onDemand: true })`, with the same `ctx` as always, so a station can tell your request from its regular turn, which gets no second argument. The daemon runs it in its own pass, every few minutes, whatever the line is doing: it does not wait for queued or running jobs, nor for scout or research, and it never starts a job or takes a job's place. It still waits for the andon off, budget left and its declared secrets saved; until then it stays pending. `ctx.runAgent` still shares the `limits.usdPerNight` cap. A station never runs two turns at once: if its regular or scheduled turn is under way, the request waits for the next pass. An on-demand run does not move the station's period, and the station does not run its regular turn while a request is pending. `zero status`, the panel's summary and the briefing show the pending runs and the last run of each station: running, ended fine, failed, over its time, cut by a shutdown, could not run, or with no result when it never ended. There is at most one pending run per station: asking again before it runs is refused. You also get the reason, and nothing is recorded, when the station is not `<package>/<station>`, the package or the station does not exist, the station cannot run (for example, without `allowCode`), it does not declare `onDemand: true`, the andon is on or the budget is used up. A module that cannot be imported, has no `pass` or whose `parseConfig` throws drops the request, and the reason goes to the log; the run shows as could not run. The command exits 1 when refused, and starts the factory if it was off.
 
-**A request for the run.** `zero package run <package>/<station> --pedido "..."` (the chat's `zero_package_run` takes the same as `request`, and the panel's "Paquetes" tab has a "Pedir ahora" button with an optional text field on every station that takes on-demand runs) sends a text with that run. The station gets it as `run.request` in `pass(ctx, run)`, that is `{ onDemand: true, request }`, as a request from the person in charge; with no text, or one that is empty once cleaned, it still gets exactly `{ onDemand: true }`. zero cleans it before keeping it: the values of the station's declared secrets and the paths of your lines' repositories are taken out, and it is cut to 4000 characters. Only you can ask for one, from the terminal, the chat or the panel with your session; a station's `ctx`, issues, comments and packages' `requestJob` have no way to. The command answers once the run started, or, after 2 minutes (30 seconds from the chat), that it is still pending and will run on the daemon's next pass. `zero status` shows the pending request with its text (`Corridas a demanda pendientes:`), the run while it is going (`Corrida a demanda de <package>/<station>: en curso`) and how the last one ended: it finished, failed (with its error, without secrets or local paths, at most 600 characters), ran past its `timeoutMinutes` or was cut by a shutdown. `zero package list` and the panel's "Paquetes" tab show the same.
+**A request for the run.** `zero package run <package>/<station> --pedido "..."` (the chat's `zero_package_run` takes the same as `request`, and the panel's "Paquetes" tab has a "Pedir ahora" button with an optional text field on every station that takes on-demand runs) sends a text with that run. The station gets it as `run.request` in `pass(ctx, run)`, that is `{ onDemand: true, request }`, as a request from the person in charge; with no text, or one that is empty once cleaned, it still gets exactly `{ onDemand: true }`. zero cleans it before keeping it: the values of the station's declared secrets and the paths of your lines' repositories are taken out, and it is cut to 4000 characters. Only you can ask for one, from the terminal, the chat or the panel with your session, or a guest you gave that station to (see **Guests** below); a station's `ctx`, issues, comments and packages' `requestJob` have no way to. The command answers once the run started, or, after 2 minutes (30 seconds from the chat), that it is still pending and will run on the daemon's next pass. `zero status` shows the pending request with its text (`Corridas a demanda pendientes:`), the run while it is going (`Corrida a demanda de <package>/<station>: en curso`) and how the last one ended: it finished, failed (with its error, without secrets or local paths, at most 600 characters), ran past its `timeoutMinutes` or was cut by a shutdown. `zero package list` and the panel's "Paquetes" tab show the same.
 
 **Sending a file to a station.** A station with `onDemand: true` may also declare `uploads`: `maxMb` (above zero and at most 100, 20 by default) and `extensions` (`[".zip"]` by default); a manifest with `uploads` and without `onDemand: true` stays out. You send the file with `zero package upload <package>/<station> <file>` (it takes `--pedido` like `zero package run`) or from the panel's "Paquetes" tab, which shows an upload form on those stations. From the chat, `zero_package_upload` takes the station, an absolute `path` to a file on this machine, or `content` in base64 plus `name`, and an optional `request`; the remote chat takes only `content`, never a path of this machine, with a request body of about 1 MiB. zero keeps it in `~/.zero/package-data/<package>/uploads/<station>/`, under the time and a cleaned base name, and asks for an on-demand run of that station, which gets it as `ctx.upload` (`{ name, path, sizeBytes, at }`, with `path` inside its data folder); no other turn has `ctx.upload`. It is a third party's content, so zero checks everything before keeping it and leaves nothing behind when it refuses: the station does not declare `uploads`, the extension is not one of its own, the file goes past `maxMb` (the panel stops reading there too), a `.zip` does not start like a zip, or the run would be refused (another one pending, the andon on, the budget used up). The panel's form asks for your session and refuses a request coming from another site.
 
@@ -948,6 +992,18 @@ export async function scheduled(ctx) {
 Each tab appears in the menu of every panel page and has its own address, `/packages/<package>/<tab>`, which asks for the panel's session like the other pages. To share it, add the panel key to that address (`/packages/hello/news#k=…`): after signing in the panel stays on that tab instead of the overview. The filter uses the `categoria` parameter, with the manifest's `categories` as options or, without them, those the elements use. Since this is a third party's data, all its text is escaped, and a `url` only becomes a link when it is an absolute `http` or `https` address, opened in a new tab; any other one (`javascript:`, `data:`, relative) shows the element without a link. A missing file shows that there is no data yet; one over 1 MiB, that is not JSON, does not pass the schema or whose real path leaves the data folder (through a link, for example) shows a warning and none of its elements.
 
 **Downloads.** An element's `file` offers a file of the data folder for download: a relative path such as `out/d1.zip`, without `..` or a drive (one that has them makes the whole file invalid). The tab shows a "Descargar" link only when that file exists as a regular file whose real path stays inside the data folder; otherwise the element shows without it. The link points to `/packages/<package>/<tab>/files/<path>`, which asks for the panel's session and hands the file out as an attachment (`application/octet-stream`, never opened in the browser) only when the tab's current data lists exactly that file, it is still a regular file inside the data folder, links resolved, and it weighs at most 512 MiB. Any other request gets 404, and no package code runs to answer it.
+
+**Guests.** With `guests`, a package says what you may offer to guests of the panel (see [Guests](#guests-zero-panel-invitar)): `tabs`, names of its tabs; `run`, stations with `onDemand: true`; `upload`, stations with `uploads`; and, if its data is divided among guests, `scope`, with a name and the title people read. Without `guests` it offers nothing. A name that does not exist, does not accept that action or repeats, an unknown key or a `guests` that offers nothing leaves the whole package out.
+
+```yaml
+guests:
+  scope: { name: account, title: Account } # optional: what tells one guest's part from another's
+  tabs: [news]
+  run: [note]
+  upload: [note]
+```
+
+With a `scope`, each element of the tabs' JSON says whose it is in its optional `scope` text (`"scope": "north"`). zero shows a guest limited to some values only the elements whose `scope` is exactly one of them, without the categories and files of the others; the elements without `scope` are hidden from them. You and a guest invited with `--todo` see everything. A run or file asked for by a guest reaches the station as `pass(ctx, { onDemand: true, request?, guest: { name, scope? } })`, with the name and the scope set by zero; `scope` is absent when the guest is not limited. Your own runs carry no `guest`. zero checks which value reaches the station, but what it does with it is up to its code, so offer only stations that keep to it, and treat the request as a third party's.
 
 **Local repositories.** A station whose manifest declares `repositories: { perDay: N }` can build on a local git repository of its own, without GitHub and without you editing your file. `ctx.repos.create(name, { from, setup, verify })` creates `~/.zero/package-repos/<package>/<name>` with one commit on `main`, with the files of a zip of the data folder when `from` names one (unpacked the same way as `ctx.unzip`), and adds to your file the line `<package>-<name>` with `integrate: merge`, `package: <package>` and the `setup` and `verify` commands it gave. The name takes lowercase letters, digits and dashes, up to 40 characters. It refuses, changing neither the file nor any folder, when the station does not declare `repositories`, it already created N today, the name is not valid or the line name is taken. With `requests`, `ctx.requestJob({ repo: name, text, maxUsd })` opens a normal job there: spec, build, verify and review as on any line, and the delivery is the merge commit on that repository's `main`, with no remote and no pull request. `ctx.repos.archive(name, file)` writes a zip of `main` to a `.zip` path of the data folder, ready to offer as a tab's `file`, and `ctx.repos.remove(name)` takes out the line and the folder, except while the line has a job that has not ended. Every call refuses another package's repositories, a station never sees another package's lines in `ctx.lines` nor can ask for jobs on them, and scout, unjam and research leave these lines alone.
 
