@@ -12,6 +12,9 @@ import { runJob, type RunnerDeps } from "../src/line/runner.js";
 import { conflictMarkers, workCopyAt } from "../src/workspace.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, run, simulatedBox, tempDir, testFactory, writeTree } from "./helpers.js";
 
+// These suites drive many real git clones and merges, and passed the 60 s limit when the whole suite ran in parallel on Windows.
+vi.setConfig({ testTimeout: 180_000 });
+
 afterEach(() => {
   vi.unstubAllEnvs();
   return cleanup();
@@ -483,7 +486,7 @@ describe("a base that keeps moving during the update", () => {
     expect(run("git", ["show", `${tip}:shared.txt`], f.bare)).toBe("resolved");
     expect(isAncestor(f, base, tip)).toBe(true);
     expect(isAncestor(f, later, tip)).toBe(false);
-  }, 120_000);
+  });
 
   it("restarts the same merge for the replacement engine when the plan cuts the build", async () => {
     const f = await delivered({ change: twoFiles, over: { engine: "claude", fallback: ["codex"] } });
@@ -498,7 +501,7 @@ describe("a base that keeps moving during the update", () => {
     });
     expect(await f.again()).toMatchObject({ status: "delivered", attempt: 2 });
     expect(seen).toEqual(["shared.txt", "shared.txt"]);
-  }, 120_000);
+  });
 
   it("keeps a good resolution when the base moved during the build, and the new tip gets its own turn", async () => {
     const f = await delivered();
@@ -521,7 +524,7 @@ describe("a base that keeps moving during the update", () => {
     expect(f.ctx.store.getJob(f.job.id)!.status).toBe("queued");
     expect(f.merge().resolving).toBe(tip);
     expect(f.did).toEqual([]);
-  }, 120_000);
+  });
 
   it("still pushes when the base moved during the approval wait", async () => {
     const f = await delivered({ level: "L0" });
@@ -536,7 +539,7 @@ describe("a base that keeps moving during the update", () => {
     expect(tip).not.toBe(f.head);
     expect(isAncestor(f, base, tip)).toBe(true);
     expect(isAncestor(f, later, tip)).toBe(false);
-  }, 120_000);
+  });
 });
 
 describe("what is not pushed", () => {
