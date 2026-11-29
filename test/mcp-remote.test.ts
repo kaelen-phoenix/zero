@@ -13,6 +13,7 @@ import { createZeroMcpServer, READ_TOOLS } from "../src/mcp/server.js";
 import { panelKey, sessionFor } from "../src/panel/key.js";
 import { createPanelServer } from "../src/panel/server.js";
 import { REMOTE_URL_KEY } from "../src/panel/tunnel.js";
+import { SELF_UPDATE_DEMAND_KEY } from "../src/self-update.js";
 import { cleanup, gitRepo, testFactory } from "./helpers.js";
 
 const TUNNEL = "https://ab-cd.trycloudflare.com";
@@ -413,6 +414,32 @@ describe("delicate actions from the remote chat", () => {
     clients.push(client);
     expect(textOf(await client.callTool({ name: "zero_discard", arguments: { job: job.id } }))).toContain("quedó detenido");
     expect(p.ctx.store.getJob(job.id)).toMatchObject({ status: "stopped", reason: "Lo descartaste vos." });
+    expect(pendingRemoteActions(p.ctx)).toEqual([]);
+  });
+
+  it("holds a self-update request until it is confirmed", async () => {
+    const p = await panel();
+    const c = await connect(p);
+    await (await mcpClient(p, c.access)).callTool({ name: "zero_self_update", arguments: {} });
+    expect(p.ctx.store.getKv(SELF_UPDATE_DEMAND_KEY)).toBeUndefined();
+    const [held] = pendingRemoteActions(p.ctx);
+    expect(held).toMatchObject({ tool: "zero_self_update", text: "actualizar zero a la última versión del canal" });
+    const done = await confirmRemoteAction(p.ctx, held!.id);
+    expect(done.ok).toBe(true);
+    expect(done.text).toContain("Actualización pedida");
+    expect(JSON.parse(p.ctx.store.getKv(SELF_UPDATE_DEMAND_KEY)!)).toHaveProperty("requestedAt");
+  });
+
+  it("records a self-update request at once over stdio", async () => {
+    const p = await panel();
+    const server = createZeroMcpServer(p.ctx.home, { autoStart: false });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b);
+    const client = new Client({ name: "test", version: "1" });
+    await client.connect(a);
+    clients.push(client);
+    await client.callTool({ name: "zero_self_update", arguments: {} });
+    expect(JSON.parse(p.ctx.store.getKv(SELF_UPDATE_DEMAND_KEY)!)).toHaveProperty("requestedAt");
     expect(pendingRemoteActions(p.ctx)).toEqual([]);
   });
 

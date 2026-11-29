@@ -17,13 +17,13 @@
 
 ## 3. Etapa 3: Update on request: CLI, daemon, chat and panel
 
-- [ ] 3.1 src/self-update.ts: `SELF_UPDATE_DEMAND_KEY = "self-update:demand"` holding `{ requestedAt, outcome?, answeredAt? }`, plus `requestSelfUpdate(store, at)` and a reader. Store failures are logged, never thrown.
-- [ ] 3.2 selfUpdateCheck: a pending request (no `answeredAt`) makes the check due, bypasses the `enabled` gate and the look-only mode, and records `onDemand: true` on a `ready` state. Every return path (up to date, failed commit, problem, prepared) writes `answeredAt` plus a Spanish outcome.
-- [ ] 3.3 src/daemon.ts: run checkSelfUpdate when a request is pending even with `enabled: false`. `selfReady` also accepts a ready state with `onDemand` (keep the once/launchSwitch rule).
-- [ ] 3.4 app.ts `selfUpdateRequest(ctx)` wraps requestSelfUpdate with a Spanish text. cli.ts gets `case "actualizar"`.
-- [ ] 3.5 src/mcp/server.ts: add a `zero_self_update` tool (not in READ_TOOLS) that goes through `delicate`. Add `{ tool: "zero_self_update"; args: {} }` to RemoteAction with a describeRemoteAction text (`actualizar zero a la última versión del canal`) and its case in confirmRemoteAction.
-- [ ] 3.6 src/panel/server.ts: POST `/self-update` records the request and goes back with a flash. src/panel/html.ts gets an `Actualizar ahora` form in the summary next to the Autoactualización lines (escaped, with the existing CSRF/form pattern).
-- [ ] 3.7 Tests: a request with `enabled: false` prepares, marks ready and is answered; up to date and failed commit are answered without preparing; daemon selfReady honours onDemand (with the existing fake launchSwitch); the remote MCP holds the action and the local one records it; panel POST records it.
+- [x] 3.1 src/self-update.ts: `SELF_UPDATE_DEMAND_KEY = "self-update:demand"` holding `{ requestedAt, outcome?, answeredAt? }`, plus `requestSelfUpdate(store, at)` and a reader. Store failures are logged, never thrown.
+- [x] 3.2 selfUpdateCheck: a pending request (no `answeredAt`) makes the check due, bypasses the `enabled` gate and the look-only mode, and records `onDemand: true` on a `ready` state. Every return path (up to date, failed commit, problem, prepared) writes `answeredAt` plus a Spanish outcome.
+- [x] 3.3 src/daemon.ts: run checkSelfUpdate when a request is pending even with `enabled: false`. `selfReady` also accepts a ready state with `onDemand` (keep the once/launchSwitch rule).
+- [x] 3.4 app.ts `selfUpdateRequest(ctx)` wraps requestSelfUpdate with a Spanish text. cli.ts gets `case "actualizar"`.
+- [x] 3.5 src/mcp/server.ts: add a `zero_self_update` tool (not in READ_TOOLS) that goes through `delicate`. Add `{ tool: "zero_self_update"; args: {} }` to RemoteAction with a describeRemoteAction text (`actualizar zero a la última versión del canal`) and its case in confirmRemoteAction.
+- [x] 3.6 src/panel/server.ts: POST `/self-update` records the request and goes back with a flash. src/panel/html.ts gets an `Actualizar ahora` form in the summary next to the Autoactualización lines (escaped, with the existing CSRF/form pattern).
+- [x] 3.7 Tests: a request with `enabled: false` prepares, marks ready and is answered; up to date and failed commit are answered without preparing; daemon selfReady honours onDemand (with the existing fake launchSwitch); the remote MCP holds the action and the local one records it; panel POST records it.
 
 ## 4. Etapa 4: Status, freshness and documentation
 

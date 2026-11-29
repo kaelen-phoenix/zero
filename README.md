@@ -86,6 +86,7 @@ zero briefing                  # report: production, cost, lessons, what needs y
 zero informe [line] [--mes AAAA-MM] [--html]   # monthly report per line, to share with its client
 zero descartar <job> [--motivo "<text>"]   # closes a job you no longer need, with its pull request and its branch
 zero fusionar <job | url>      # merges a pull request the factory delivered, once GitHub says it is ready
+zero actualizar                         # moves zero itself to the latest version of its channel now, once no job runs
 zero actualizar-pr <line> <number>...   # updates open pull requests of the line with its base, in that order
 zero tren <line> [<number>...]   # merges the line's stuck pull requests one at a time, oldest first
 zero investigar "<topic>" [--line <line>]   # web research now on a topic, without waiting for the night
@@ -101,6 +102,7 @@ The chat does the same with these tools:
 - `zero_answer`: answers a job's question
 - `zero_stop`: andon, stops a job or the whole factory
 - `zero_discard`: closes a job you no longer need, with its pull request and its branch
+- `zero_self_update`: moves zero itself to the latest version of its update channel now (held for confirmation over the remote chat)
 - `zero_resume`: resumes after the andon
 - `zero_briefing`: the briefing
 - `zero_monthly_report`: the monthly report

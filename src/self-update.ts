@@ -56,6 +56,8 @@ export interface SelfUpdateState {
   switchingAt?: string;
   /** With a channel, the channel's version newer than HEAD at the last check; absent when up to date. */
   available?: SelfUpdateAvailable;
+  /** A version prepared because the person in charge asked for it: it switches in even with self-update off. */
+  onDemand?: boolean;
 }
 
 /** A version of the channel the install could move to: its commit and, on the stable channel, its release tag. */
@@ -122,6 +124,57 @@ export interface SelfUpdateEntry {
 }
 
 const IDLE: SelfUpdateState = { status: "idle" };
+
+export const SELF_UPDATE_DEMAND_KEY = "self-update:demand";
+
+/** An update asked for (`zero actualizar`, the chat, the panel): pending until a check answers it. */
+export interface SelfUpdateDemand {
+  /** When it was asked for (ISO). */
+  requestedAt: string;
+  /** What the check made of it, in Spanish. */
+  outcome?: string;
+  /** When a check answered it (ISO); absent while pending. */
+  answeredAt?: string;
+}
+
+/** Records a request to update now; store failures are logged, never thrown. */
+export function requestSelfUpdate(store: Store, at: Date): SelfUpdateDemand {
+  const demand: SelfUpdateDemand = { requestedAt: at.toISOString() };
+  try {
+    store.setKv(SELF_UPDATE_DEMAND_KEY, JSON.stringify(demand));
+  } catch (err) {
+    log.warn("cannot record the self-update request", { error: String(err) });
+  }
+  return demand;
+}
+
+/** The last request on record; a store failure or a broken record reads as none. */
+export function readSelfUpdateDemand(store: Store): SelfUpdateDemand | undefined {
+  try {
+    const raw = store.getKv(SELF_UPDATE_DEMAND_KEY);
+    const parsed = raw ? (JSON.parse(raw) as SelfUpdateDemand) : undefined;
+    return parsed && typeof parsed.requestedAt === "string" ? parsed : undefined;
+  } catch (err) {
+    log.warn("cannot read the self-update request", { error: String(err) });
+    return undefined;
+  }
+}
+
+/** Whether a request waits for a check. */
+export const selfUpdateDemanded = (store: Store): boolean => {
+  const demand = readSelfUpdateDemand(store);
+  return Boolean(demand && !demand.answeredAt);
+};
+
+function answerDemand(store: Store, demand: SelfUpdateDemand, outcome: string, at: Date): void {
+  try {
+    // A newer request that arrived during the check waits for the next one.
+    if (readSelfUpdateDemand(store)?.requestedAt !== demand.requestedAt) return;
+    store.setKv(SELF_UPDATE_DEMAND_KEY, JSON.stringify({ ...demand, outcome, answeredAt: at.toISOString() } satisfies SelfUpdateDemand));
+  } catch (err) {
+    log.warn("cannot answer the self-update request", { error: String(err) });
+  }
+}
 
 /** The state and history on record; a store failure or a broken record reads as nothing. */
 export function readSelfUpdate(store: Store): { state: SelfUpdateState; history: SelfUpdateEntry[] } {
@@ -241,9 +294,15 @@ async function newestRelease(git: (args: string[]) => Promise<string>, head: str
  */
 export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps): Promise<void> {
   const settings = ctx.config.selfUpdate;
-  if (!settings?.enabled && !settings?.channel) return;
-  const lookOnly = !settings.enabled;
+  // A request of the person in charge runs the check now, with self-update off too, and prepares what it finds.
+  const pending = readSelfUpdateDemand(ctx.store);
+  const demand = pending && !pending.answeredAt ? pending : undefined;
+  if (!settings?.enabled && !settings?.channel && !demand) return;
+  const lookOnly = !settings.enabled && !demand;
   const at = (deps.now ?? ctx.now ?? (() => new Date()))();
+  const answer = (outcome: string) => {
+    if (demand) answerDemand(ctx.store, demand, outcome, at);
+  };
   const { state } = readSelfUpdate(ctx.store);
   // A switch under way is the next daemon's to tell.
   if (state.status === "switching") return;
@@ -253,21 +312,33 @@ export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps)
   const git = (args: string[]) => deps.git(args, { cwd: install });
   const installed = await git(["rev-parse", "HEAD"]).catch(() => undefined);
   const clean = (head: string): SelfUpdateState => ({ status: "idle", checkedAt: at.toISOString(), head });
+  const upToDate = settings.channel ? `ya está en la última versión del canal ${settings.channel === "estable" ? "estable" : "último"}` : "ya está en la última versión";
   if (state.status === "ready") {
     // A prepared version waits for its switch, unless that commit was already put in place by hand.
-    if (!installed || installed !== state.to) return;
+    if (!installed || installed !== state.to) {
+      if (demand) {
+        recordSelfUpdate(ctx.store, { state: { ...state, onDemand: true } });
+        answer(`${(state.to ?? "").slice(0, 12)} ya está preparada: cambio en cuanto no haya trabajos corriendo`);
+      }
+      return;
+    }
     log.info("self-update target already installed; dropping the prepared version", { to: state.to, dir: state.dir });
     recordSelfUpdate(ctx.store, { state: clean(installed) });
+    answer(upToDate);
     if (state.dir) await rm(state.dir, { recursive: true, force: true, maxRetries: 3 }).catch((err) => log.warn("cannot remove the prepared self-update folder", { dir: state.dir, error: String(err) }));
     return;
   }
-  if (!due(ctx, state, install, at, installed)) return;
+  if (!demand && !due(ctx, state, install, at, installed)) return;
   let checked: SelfUpdateState = { ...state, checkedAt: at.toISOString(), ...(installed ? { head: installed } : {}) };
-  const save = (next: SelfUpdateState) => recordSelfUpdate(ctx.store, { state: next });
+  delete checked.onDemand;
+  const save = (next: SelfUpdateState, outcome: string) => {
+    recordSelfUpdate(ctx.store, { state: next });
+    answer(outcome);
+  };
   // Each distinct problem is said once; the check time moves on either way.
   const problem = (text: string) => {
     if (text !== state.problem) log.warn("self-update held back", { problem: text });
-    save({ ...checked, problem: text });
+    save({ ...checked, problem: text }, `no pude actualizar: ${text}`);
   };
 
   let head: string;
@@ -297,19 +368,20 @@ export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps)
     return problem(`no pude mirar ${settings.remote}: ${reason(err)}`);
   }
   // Up to date, by an update or by hand: nothing of earlier failures is left to tell.
-  if (tip === head) return save(clean(head));
+  if (tip === head) return save(clean(head), upToDate);
   if (settings.channel) checked = { ...checked, available: release ?? { commit: tip } };
+  const name = release?.tag ?? tip.slice(0, 12);
   // A commit that already failed is never prepared again; its failure was already told.
-  if (state.failed?.includes(tip)) return save(checked);
+  if (state.failed?.includes(tip)) return save(checked, `${name} ya falló antes: no la vuelvo a probar`);
   // A commit that failed for the machine waits for its retry.
-  if (state.retry?.commit === tip && at.getTime() < Date.parse(state.retry.at)) return save(checked);
+  if (state.retry?.commit === tip && at.getTime() < Date.parse(state.retry.at)) return save(checked, `${name} falló por la máquina: la vuelvo a probar a partir de ${state.retry.at}`);
   try {
     await git(["merge-base", "--is-ancestor", "HEAD", tip]);
   } catch {
     return problem(`${tip.slice(0, 12)} no es un avance rápido desde ${head.slice(0, 12)}`);
   }
   // Self-update off: the channel's version is only told, never prepared.
-  if (lookOnly) return save({ ...checked, problem: undefined });
+  if (lookOnly) return save({ ...checked, problem: undefined }, "");
 
   const dir = join(selfUpdateDir(ctx), tip.slice(0, 12));
   try {
@@ -323,10 +395,14 @@ export async function selfUpdateCheck(ctx: FactoryContext, deps: SelfUpdateDeps)
       state: { ...checked, problem: why, ...afterFailure(state, tip, machine, at) },
       entry: { from: head, to: tip, at: at.toISOString(), outcome: "failed", reason: why },
     });
+    answer(why);
     return;
   }
-  log.info("self-update ready; switching once the factory is free", { from: head, to: tip, dir });
-  save({ ...checked, status: "ready", from: head, to: tip, dir, problem: undefined, retry: state.retry?.commit === tip ? undefined : state.retry });
+  log.info("self-update ready; switching once the factory is free", { from: head, to: tip, dir, onDemand: Boolean(demand) });
+  save(
+    { ...checked, status: "ready", from: head, to: tip, dir, problem: undefined, retry: state.retry?.commit === tip ? undefined : state.retry, ...(demand ? { onDemand: true } : {}) },
+    `${name} preparada: cambio en cuanto no haya trabajos corriendo`,
+  );
 }
 
 /** The target commit in a fresh folder of its own, built and tried; throws on the first step that fails. */

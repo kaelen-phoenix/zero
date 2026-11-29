@@ -26,7 +26,7 @@ import { dataFile, readTabData, tabFile, type TabData, type TabItem } from "./pa
 import { answerJob, approveJob, type Decision } from "./line/answer.js";
 import { decide, type PolicyDecision, type PolicyEvent } from "./line/policy.js";
 import { cleanupKey, pendingCleanups } from "./line/cleanup.js";
-import { entryProblem, installFolder, readSelfUpdate, realSelfUpdateDeps, RELEASE_PREFIX, type SelfUpdateEntry, type SelfUpdateRetry } from "./self-update.js";
+import { entryProblem, installFolder, readSelfUpdate, realSelfUpdateDeps, RELEASE_PREFIX, requestSelfUpdate, type SelfUpdateEntry, type SelfUpdateRetry } from "./self-update.js";
 import { describeDelivery, finalizeJob, prRefreshKey, rejectedByYou, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./line/finish.js";
 import { lineRepository } from "./intake/github.js";
 import { allTrains, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
@@ -768,6 +768,14 @@ export async function releaseVersion(ctx: FactoryContext, target: string, deps: 
     return refuse(`No pude publicar la etiqueta ${name} en ${remote}: ${err instanceof Error ? err.message : String(err)}`);
   }
   return { ok: true, tag: name, text: `Versión liberada en el canal estable: ${name} (${sha.slice(0, 12)}). Las instalaciones en el canal estable pasan a ella en su próxima revisión.` };
+}
+
+/** `zero actualizar` (and the chat and the panel): asks the daemon to move to the channel's latest version now. */
+export function selfUpdateRequest(ctx: Pick<FactoryContext, "store" | "config" | "now">, at: Date = (ctx.now ?? (() => new Date()))()): string {
+  requestSelfUpdate(ctx.store, at);
+  const channel = ctx.config.selfUpdate.channel;
+  const target = channel ? `la última versión del canal ${channel === "estable" ? "estable" : "último"}` : "la última versión de la rama";
+  return `Actualización pedida: el daemon busca ${target} en su próxima pasada, la prepara y cambia en cuanto no haya trabajos corriendo (si falla, vuelve a la versión actual).`;
 }
 
 export function factoryStatus(ctx: FactoryContext): FactoryStatus {
@@ -2257,7 +2265,8 @@ export type RemoteAction =
   | { tool: "zero_discard"; args: { job: string; reason?: string } }
   | { tool: "zero_proposal_decide"; args: { id: string; decision: "approve" | "reject"; note?: string } }
   | { tool: "zero_egress_block"; args: { site: string } }
-  | { tool: "zero_answer"; args: { job: string; decision: "approve" | "reject"; note?: string } };
+  | { tool: "zero_answer"; args: { job: string; decision: "approve" | "reject"; note?: string } }
+  | { tool: "zero_self_update"; args: Record<string, never> };
 
 export type PendingRemoteAction = RemoteAction & { id: string; client?: string; clientName?: string; createdAt: string; expiresAt: string; text: string };
 
@@ -2279,6 +2288,8 @@ export function describeRemoteAction(a: RemoteAction): string {
       return `bloquear ${a.args.site} para la caja`;
     case "zero_answer":
       return `aprobar los archivos protegidos del trabajo ${a.args.job}`;
+    case "zero_self_update":
+      return "actualizar zero a la última versión del canal";
   }
 }
 
@@ -2344,6 +2355,8 @@ export async function confirmRemoteAction(ctx: FactoryContext, id: string, opts:
       return { ok: true, text: await setEgressRule(ctx, held.args.site, "block") };
     case "zero_answer":
       return { ok: true, text: formatJob(await answer(ctx, held.args.job, held.args.decision, held.args.note), { subscription: subscription() }) };
+    case "zero_self_update":
+      return { ok: true, text: selfUpdateRequest(ctx, now) };
   }
 }
 

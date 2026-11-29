@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { inspectBox, saveBoxStatus, setupBox } from "./box/index.js";
 import { installedRuntimes, responds } from "./box/runtime.js";
 import { SecretStore } from "./keychain.js";
-import { releaseVersion, addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answer, approveProposal, briefing, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, rejectProposal, reviveDaemon, removeAgent, requestStationRun, requestUnjam, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, getJob, joinFactory, openFactory, panelLinks, requestWork, resume, retryJob, setEgressMode, setEgressRule, setIssueIntake, setAutostart, setPriority, setRemotePanel, shutdownFactory, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
+import { releaseVersion, selfUpdateRequest, addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answer, approveProposal, briefing, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, rejectProposal, reviveDaemon, removeAgent, requestStationRun, requestUnjam, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, getJob, joinFactory, openFactory, panelLinks, requestWork, resume, retryJob, setEgressMode, setEgressRule, setIssueIntake, setAutostart, setPriority, setRemotePanel, shutdownFactory, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
 import { syncAutostart } from "./autostart.js";
 import { onSubscription } from "./budget.js";
 import { findLine } from "./config.js";
@@ -52,6 +52,8 @@ Uso diario (también desde el chat):
                                  solo si GitHub dice que está listo (checks verdes, sin conflictos); si no, dice por qué
   zero liberar <commit | versión>   Libera en el canal estable un commit ya fundido (o la punta de la rama con un
                                  nombre de versión): publica la etiqueta estable/… en GitHub
+  zero actualizar                Pide pasar ya a la última versión del canal: el daemon la prepara y cambia en cuanto no
+                                 haya trabajos corriendo, y vuelve atrás si falla
   zero actualizar-pr <línea> <número>...
                                  Toma pull requests abiertos de la línea (de quien sea, no de un fork), en ese orden: deja
                                  un respaldo local respaldo/pr<N>, mezcla la rama base, resuelve los conflictos y sube a la
@@ -362,6 +364,9 @@ async function main(argv: string[]): Promise<number> {
         console.log(r.text);
         return r.ok ? 0 : 1;
       }
+      case "actualizar":
+        console.log(selfUpdateRequest(ctx));
+        return 0;
       case "actualizar-pr": {
         const [line, ...numbers] = rest;
         if (!line || !numbers.length) throw new Error("Indicá la línea y los pull requests: zero actualizar-pr <línea> <número>...");

@@ -86,6 +86,7 @@ zero briefing                  # informe: producción, costo, aprendizajes, lo q
 zero informe [line] [--mes AAAA-MM] [--html]   # informe mensual por línea, para compartir con su cliente
 zero descartar <job> [--motivo "<text>"]   # cierra un trabajo que ya no hace falta, con su pull request y su rama
 zero fusionar <job | url>      # funde un pull request que entregó la fábrica, cuando GitHub dice que está listo
+zero actualizar                         # pasa zero a la última versión de su canal ya, en cuanto no haya trabajos corriendo
 zero actualizar-pr <line> <number>...   # actualiza con su base pull requests abiertos de la línea, en ese orden
 zero tren <line> [<number>...]   # funde de a uno los pull requests trabados de la línea, el más viejo primero
 zero investigar "<topic>" [--line <line>]   # una investigación en la web ahora sobre un tema, sin esperar a la noche
@@ -101,6 +102,7 @@ Desde el chat se hace lo mismo con estas herramientas:
 - `zero_answer`: responde la pregunta de un trabajo
 - `zero_stop`: andon, para un trabajo o toda la fábrica
 - `zero_discard`: cierra un trabajo que ya no hace falta, con su pull request y su rama
+- `zero_self_update`: pasa zero a la última versión de su canal de actualización ya (en el chat remoto espera tu confirmación)
 - `zero_resume`: reanuda después del andon
 - `zero_briefing`: el informe diario
 - `zero_monthly_report`: el informe mensual

@@ -47,7 +47,7 @@ import { recruitPass } from "./line/recruit.js";
 import { discardResolved } from "./line/discard.js";
 import { closeInterruptedUnjam, resendAfterCapability, unjamOnDemandPass, unjamOnDemandReady, unjamPass, urgentUnjamPass } from "./line/unjam.js";
 import { switchLockHeldAt } from "./self-update-switch.js";
-import { afterFailure, importSwitchResult, isMachineFailure, launchSwitch, readSelfUpdate, realSelfUpdateDeps, recordSelfUpdate, selfUpdateCheck, type SelfUpdateDeps, type SwitchLauncher } from "./self-update.js";
+import { afterFailure, importSwitchResult, isMachineFailure, launchSwitch, readSelfUpdate, realSelfUpdateDeps, recordSelfUpdate, selfUpdateCheck, selfUpdateDemanded, type SelfUpdateDeps, type SwitchLauncher } from "./self-update.js";
 import { signedIssues, signedMerges } from "./signature.js";
 import { guardLogStreams, log } from "./log.js";
 import { exportPass } from "./telemetry/otlp.js";
@@ -485,7 +485,9 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
   let selfCheckedAt = 0;
   let selfChecking: Promise<void> | undefined;
   const checkSelfUpdate = () => {
-    if (selfChecking || (opts.once && !opts.selfUpdate) || !(ctx.config.selfUpdate.enabled || ctx.config.selfUpdate.channel) || Date.now() - selfCheckedAt < (opts.once ? 0 : INTAKE_MS)) return;
+    // A request of the person in charge runs it right away, with self-update off too.
+    const demanded = selfUpdateDemanded(store);
+    if (selfChecking || (opts.once && !opts.selfUpdate) || !(ctx.config.selfUpdate.enabled || ctx.config.selfUpdate.channel || demanded) || (!demanded && Date.now() - selfCheckedAt < (opts.once ? 0 : INTAKE_MS))) return;
     selfCheckedAt = Date.now();
     selfChecking = selfUpdateCheck(ctx, opts.selfUpdate ?? realSelfUpdateDeps())
       .catch((err) => log.warn("self-update check failed", { error: String(err) }))
@@ -504,8 +506,9 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       const why = `no pude iniciar el cambio a ${(state.to ?? "").slice(0, 12)}: ${String(err).slice(0, 300)}`;
       const machine = isMachineFailure(err);
       log.warn("self-update switch not started; staying on the current version", { error: why, machine });
+      const { onDemand: _asked, ...rest } = state;
       recordSelfUpdate(store, {
-        state: { ...state, status: "idle", problem: why, ...afterFailure(state, state.to ?? "", machine, now()) },
+        state: { ...rest, status: "idle", problem: why, ...afterFailure(state, state.to ?? "", machine, now()) },
         entry: { from: state.from ?? "", to: state.to ?? "", at: now().toISOString(), outcome: "failed", reason: why },
       });
       return;
@@ -698,7 +701,9 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       if (boxWait && !boxWaitLogged) log.warn("waiting for the box: not starting jobs", { problems: currentBox(ctx).availability.problems.join("; ") });
       boxWaitLogged = boxWait;
 
-      const selfReady = ctx.config.selfUpdate.enabled && (!opts.once || Boolean(opts.launchSwitch)) && readSelfUpdate(store).state.status === "ready";
+      const selfState = readSelfUpdate(store).state;
+      // A version prepared on request switches in like one of an enabled self-update.
+      const selfReady = (ctx.config.selfUpdate.enabled || selfState.onDemand === true) && (!opts.once || Boolean(opts.launchSwitch)) && selfState.status === "ready";
       if (selfReady && !selfReadyLogged) log.info("self-update ready: not starting new jobs until the switch", { running: running.size });
       selfReadyLogged = selfReady;
       // A switch still at work (an earlier one taken for dead) is never doubled: the ready version waits for it to end.
