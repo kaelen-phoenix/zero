@@ -348,6 +348,22 @@ export const LineSchema = z.object({
   /** With `pull-request`: merge it once every GitHub check passed and it has no conflicts. */
   autoMerge: z.boolean().default(false),
   /**
+   * With `pull-request`: how zero confirms a merged change reached production. The issue stays open until every
+   * declared check passes on the merge commit, or `timeoutMinutes` pass. Off when absent.
+   */
+  deploy: z
+    .object({
+      /** GitHub Actions workflows (name or file name) whose run on the merge commit must succeed. */
+      workflows: z.array(z.string().min(1)).optional(),
+      /** GitHub deployment environments whose deployment of the merge commit must succeed. */
+      deployments: z.array(z.string().min(1)).optional(),
+      /** A shell command run in the line's repository that must exit 0. */
+      command: z.string().min(1).optional(),
+      timeoutMinutes: z.number().positive().default(60),
+    })
+    .strict()
+    .optional(),
+  /**
    * Dependabot alerts of the line's GitHub repository: `off`, `notify` (only shown) or `jobs` (one job per package
    * for open alerts at or above `minSeverity`; the rest are only shown).
    */
@@ -585,6 +601,12 @@ export const FactorySchema = z
       seen.add(line.name);
       if (line.autoMerge && line.integrate !== "pull-request") {
         ctx.addIssue({ code: "custom", path: ["lines", i, "autoMerge"], message: `autoMerge needs integrate: pull-request (line "${line.name}")` });
+      }
+      if (line.deploy && line.integrate !== "pull-request") {
+        ctx.addIssue({ code: "custom", path: ["lines", i, "deploy"], message: `deploy needs integrate: pull-request (line "${line.name}")` });
+      }
+      if (line.deploy && !line.deploy.workflows?.length && !line.deploy.deployments?.length && !line.deploy.command) {
+        ctx.addIssue({ code: "custom", path: ["lines", i, "deploy"], message: `deploy needs workflows, deployments or command (line "${line.name}")` });
       }
     }
   });

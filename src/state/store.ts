@@ -94,6 +94,8 @@ export interface Delivery {
   commit?: string;
   /** The factory merges this pull request itself once GitHub says it is ready. */
   autoMerge?: boolean;
+  /** The pull request was opened under its line's `deploy`: it only references the issue, which zero closes once the deployment is confirmed. */
+  deploy?: true;
 }
 
 export interface Job {

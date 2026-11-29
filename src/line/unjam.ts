@@ -13,6 +13,7 @@ import { FINAL_STATUSES, type Job, type Proposal, type Store } from "../state/st
 import { startOfDay } from "../telemetry/metrics.js";
 import { checksBillingKey, checksOutageKey, mergeKey, pullRequestOf, type ChecksBilling, type ChecksOutage, type MergeState } from "./automerge.js";
 import { pendingCleanups } from "./cleanup.js";
+import { deployKey, readDeploy } from "./deploy.js";
 import { discardResolved, type ResolvedClosure } from "./discard.js";
 import { scrubLocal } from "./research.js";
 import { SPEC_REFUSAL } from "./runner.js";
@@ -30,7 +31,7 @@ export const FEEDBACK_CHARS = 1500;
 export const LOG_CHARS = 3000;
 const DAY = 86_400_000;
 
-export type JamKind = "failed-job" | "waiting-job" | "pull-request" | "checks-outage" | "checks-billing" | "intake" | "cleanup" | "box" | "install";
+export type JamKind = "failed-job" | "waiting-job" | "pull-request" | "checks-outage" | "checks-billing" | "intake" | "cleanup" | "box" | "install" | "deploy";
 
 /** Something that holds a line up, computed by zero from its own records. */
 export interface Jam {
@@ -187,7 +188,8 @@ function lineRepositories(own: string | undefined, jobs: Job[]): string[] {
 
 /**
  * What holds one line up, from its own records and without a model: failed jobs of the last days with their last
- * problem, waiting jobs, auto-merge pull requests blocked, the checks' outages and billing refusals of its
+ * problem, waiting jobs, auto-merge pull requests blocked, merged pull requests whose deployment failed or was not
+ * confirmed in time, the checks' outages and billing refusals of its
  * repositories, its intake problems, its pending cleanups, an installed copy of zero behind its own repository's
  * merged work and, on the first line that is not a package's, a box that is not ready.
  */
@@ -196,6 +198,12 @@ export function collectJams(ctx: FactoryContext, line: LineConfig, now: Date): J
   const jobs = ctx.store.listJobs({ line: line.name, limit: -1 });
   const since = new Date(now.getTime() - FAILED_DAYS * DAY).toISOString();
   for (const j of jobs) {
+    const deploy = j.status === "delivered" ? readDeploy(ctx, j.id) : undefined;
+    if (deploy && (deploy.status === "failed" || (deploy.status === "expired" && (deploy.deadline ?? "") >= since))) {
+      const missing = deploy.missing?.join("; ") || "no detail";
+      const text = deploy.status === "expired" ? `the deployment of ${j.delivery?.url ?? jobName(j)} was not confirmed before its deadline (${deploy.deadline}): missing ${missing}` : `the deployment of ${j.delivery?.url ?? jobName(j)} failed: missing ${missing}`;
+      jams.push({ id: deployKey(j.id), line: line.name, kind: "deploy", job: j.id, ...(j.delivery?.url && { url: j.delivery.url }), text, detail: `merge commit ${deploy.commit ?? "unknown"}; the issue stays open` });
+    }
     if (j.status === "failed" && (j.finishedAt ?? j.updatedAt) >= since) {
       const detail = [`checkpoint ${j.checkpoint}, ${j.attempt} attempt${j.attempt === 1 ? "" : "s"}${j.spec ? "" : ", no spec"}`, j.feedback ? `last feedback:\n${j.feedback.slice(0, FEEDBACK_CHARS)}` : ""].filter(Boolean).join("\n");
       jams.push({ id: `job:${j.id}`, line: line.name, kind: "failed-job", job: j.id, text: `${jobName(j)} failed: ${j.reason ?? "no reason"}`, detail });

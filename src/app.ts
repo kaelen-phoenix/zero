@@ -45,7 +45,8 @@ import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLast
 import { drillFiles, runDrill, specPath, type DrillDeps, type DrillResult } from "./line/drill.js";
 import { discardJob } from "./line/discard.js";
 import { jobStage, type Spec } from "./line/spec.js";
-import { closedCause, onDemandProblem, readDiagnosis, readUnjamRequest, readUnjamRun, UNJAM_REQUEST_KEY, type Cause, type UnjamRequest, type UnjamRunRecord } from "./line/unjam.js";
+import type { DeployState } from "./line/deploy.js";
+import { closedCause, FAILED_DAYS, onDemandProblem, readDiagnosis, readUnjamRequest, readUnjamRun, UNJAM_REQUEST_KEY, type Cause, type UnjamRequest, type UnjamRunRecord } from "./line/unjam.js";
 import { auditProblem, PERFORMANCE_AUDIT_REQUEST_KEY, readPerformanceAuditRequest, readPerformanceAuditRun, type PerformanceAuditRequest } from "./line/performance.js";
 import { readResearchRequest, readResearchRuns, RESEARCH_REQUEST_KEY, researchBudgetReached, researchOnDemandProblem, scrubLocal, type ResearchRequest, type ResearchRunRecord } from "./line/research.js";
 import { isPriority, PRIORITIES, storedPriority, type JobPriority } from "./priority.js";
@@ -532,6 +533,8 @@ export interface FactoryStatus {
   securityAlerts: LineAlerts[];
   /** Pull requests the factory will merge once GitHub says they are ready. */
   merges: { job: string; url: string; status: "waiting" | "blocked"; why?: string }[];
+  /** Merged pull requests of lines with `deploy` whose issue waits for the deployment, failed ones and those that expired in the last `FAILED_DAYS`. */
+  deploys: DeployView[];
   /** Environment outages under way, one per repository; the pull requests they hold are left out of `merges`. */
   outages: Outage[];
   /** Repositories whose checks GitHub does not start over the account's billing; the pull requests they hold are left out of `merges`. */
@@ -764,6 +767,24 @@ export function trainViews(ctx: FactoryContext): TrainView[] {
   });
 }
 
+export interface DeployView {
+  job: string;
+  url: string;
+  status: "waiting" | "failed" | "expired";
+  missing: string[];
+}
+
+function deployViews(ctx: FactoryContext, now: Date): DeployView[] {
+  const since = new Date(now.getTime() - FAILED_DAYS * 86_400_000).toISOString();
+  return ctx.store.kvWithPrefix("deploy:").flatMap(([key, raw]) => {
+    const state = JSON.parse(raw) as DeployState;
+    if (state.status !== "waiting" && state.status !== "failed" && !(state.status === "expired" && (state.deadline ?? "") >= since)) return [];
+    const job = ctx.store.getJob(key.slice("deploy:".length));
+    if (!job?.delivery?.url || job.status !== "delivered") return [];
+    return [{ job: job.id, url: job.delivery.url, status: state.status, missing: state.missing ?? [] }];
+  });
+}
+
 /** The watched pull requests, each with the outage that holds it, and the outages under way (see `ChecksOutage`). */
 function mergeViews(ctx: FactoryContext) {
   const known = new Map(ctx.store.kvWithPrefix("checks-outage:").map(([key, raw]) => [key.slice("checks-outage:".length), JSON.parse(raw) as ChecksOutage]));
@@ -990,6 +1011,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     jira: ctx.config.lines.flatMap((l) => (l.jira ? [{ line: l.name, site: l.jira.site, project: l.jira.project, label: l.jira.label, problem: ctx.store.getKv(jiraProblemKey(l.name)) }] : [])),
     securityAlerts: securityAlerts(ctx),
     merges: merges.flatMap((m) => (m.heldBy ? [] : [{ job: m.job, url: m.url, status: m.status, why: m.why }])),
+    deploys: deployViews(ctx, now),
     outages,
     billing,
     jams: jamViews(ctx),

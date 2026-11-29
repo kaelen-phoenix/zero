@@ -23,6 +23,7 @@ import { syncProposalIssues } from "./intake/proposals.js";
 import { syncResearchIssues } from "./intake/research.js";
 import { githubAlerts, pollSecurityAlerts, type AlertApi } from "./intake/security-alerts.js";
 import { githubMerges, pollMerges, type MergeApi } from "./line/automerge.js";
+import { deployPass, githubDeploys, type DeployApi, type DeployCommand } from "./line/deploy.js";
 import { githubToken } from "./line/integrate.js";
 import { createGateHost, type GateHost } from "./box/network.js";
 import { inspectBox, saveBoxStatus, type BoxStatus } from "./box/status.js";
@@ -51,7 +52,7 @@ import { discardResolved } from "./line/discard.js";
 import { closeInterruptedUnjam, resendAfterCapability, unjamOnDemandPass, unjamOnDemandReady, unjamPass, urgentUnjamPass } from "./line/unjam.js";
 import { switchLockHeldAt } from "./self-update-switch.js";
 import { afterFailure, closeInterruptedUpdate, importSwitchResult, isMachineFailure, launchSwitch, ofChannel, readSelfUpdate, readUpdateRequest, realSelfUpdateDeps, recordSelfUpdate, retriesAlone, selfUpdateCheck, selfUpdateWanted, type SelfUpdateDeps, type SwitchLauncher } from "./self-update.js";
-import { signedIssues, signedMerges } from "./signature.js";
+import { signedDeploys, signedIssues, signedMerges } from "./signature.js";
 import { guardLogStreams, log } from "./log.js";
 import { exportPass } from "./telemetry/otlp.js";
 import { FINAL_STATUSES, type Job } from "./state/store.js";
@@ -84,6 +85,10 @@ export interface DaemonOptions {
   billing?: Partial<Record<BillingService, BillingReader>>;
   /** GitHub for automatic merging; tests inject a fake. */
   merges?: (repository: string, line?: LineConfig) => MergeApi | undefined;
+  /** GitHub for confirming the deployments of merged pull requests; tests inject a fake. */
+  deploys?: (repository: string, line: LineConfig) => DeployApi | undefined;
+  /** Runs the lines' deploy check commands; tests inject a fake. */
+  deployCommand?: DeployCommand;
   /** Serve the control panel (and its tunnel when the owner turned it on). Defaults to on, except in `once` runs. */
   panel?: boolean;
   /** Run the night shift (scout) while the factory is idle. Defaults to on, except in `once` runs. */
@@ -137,6 +142,11 @@ const realIssues = (ctx: FactoryContext, meter: GithubMeter, pass: GithubPass) =
 const realMerges = (ctx: FactoryContext, meter: GithubMeter, pass: GithubPass) => (repository: string, line?: LineConfig) => {
   const token = githubToken();
   return token ? signedMerges(githubMerges(token, repository, meter.client(token, pass)), lineSignature(ctx.config, line ?? {})) : undefined;
+};
+
+const realDeploys = (ctx: FactoryContext, meter: GithubMeter) => (repository: string, line: LineConfig) => {
+  const token = githubToken();
+  return token ? signedDeploys(githubDeploys(token, repository, meter.client(token, "deploys")), lineSignature(ctx.config, line)) : undefined;
 };
 
 const realAlerts = (meter: GithubMeter) => (repository: string) => {
@@ -353,6 +363,19 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       .finally(() => {
         meter.endRun("merges");
         merging = undefined;
+      });
+  };
+  // Merged pull requests of lines with `deploy`, whose issue closes only once the deployment is confirmed, polled the same way.
+  let deploysAt = 0;
+  let confirming: Promise<void> | undefined;
+  const confirmDeploys = () => {
+    if (confirming || !ctx.config.lines.some((l) => l.deploy) || Date.now() - deploysAt < (opts.once ? 0 : INTAKE_MS)) return;
+    deploysAt = Date.now();
+    confirming = deployPass(ctx, opts.deploys ?? realDeploys(ctx, meter), opts.deployCommand)
+      .catch((err) => log.warn("deploy pass failed", { error: String(err) }))
+      .finally(() => {
+        meter.endRun("deploys");
+        confirming = undefined;
       });
   };
   // Dependabot alerts of the lines on GitHub, read the same way; they become urgent security jobs.
@@ -726,6 +749,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         takeIssues();
         syncProposals();
         mergeReady();
+        confirmDeploys();
         findReverts();
         readAlerts();
         coordinate();
@@ -878,6 +902,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     await jiraIntake;
     await publishing;
     await merging;
+    await confirming;
     await checkingReverts;
     await readingAlerts;
     await coordinating;

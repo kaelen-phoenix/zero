@@ -303,7 +303,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
       return integrate(line, copy, {
         jobId,
         title: spec.title,
-        body: deliveryBody(spec, job!, store, lineSignature(config, line), config.lines.map((l) => l.repo)),
+        body: deliveryBody(spec, job!, store, lineSignature(config, line), line.deploy !== undefined, config.lines.map((l) => l.repo)),
         signature: lineSignature(config, line),
         scratchDir: join(deps.home.worktrees, line.name),
         author: commitAuthor(config, line),
@@ -323,7 +323,9 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
       return askOwner(deps, reload(), { kind: "integration-blocked", text: `${result.reason}\n\nCuando esté resuelto, aprobá para reintentar la integración, o rechazá para dejar la rama como está.` });
     }
     log.info("job delivered", { job: jobId, delivery: describeDelivery(result.delivery) });
-    return await finalizeJob(deps, reload(), "delivered", { delivery: result.delivery });
+    // A refresh keeps the pull request's body, so its delivery keeps the flag it was opened with.
+    const underDeploy = !refresh && line.deploy !== undefined && result.delivery.mode === "pull-request";
+    return await finalizeJob(deps, reload(), "delivered", { delivery: underDeploy ? { ...result.delivery, deploy: true } : result.delivery });
   } catch (err) {
     if (err instanceof Interrupted || signal.aborted) {
       const why = err instanceof Interrupted ? err.why : reasonOf(signal);
@@ -705,10 +707,18 @@ function heldBy(ofLine: Autonomy, researchBorn: boolean): string {
   return `La propuesta tiene autonomía \`build\` y la línea ahora tiene \`${ofLine}\``;
 }
 
-/** What the pull request says:the plain spec, what the performance reviewer noted without blocking, the issue it closes (its own, or its proposal's), and what the job cost. */
-export function deliveryBody(spec: Spec, job: Job, store?: Pick<Store, "getProposal" | "getKv">, signature?: Signature, repos: string[] = []): string {
-  const issue = job.source?.kind === "github-issue" ? job.source.number : job.source?.kind === "night-shift" ? store?.getProposal(job.source.proposal)?.issueNumber : undefined;
-  const closes = issue !== undefined ? `\n\nCloses #${issue}` : "";
+/** The GitHub issue a job resolves: its own, or its proposal's. */
+export function closingIssue(job: Job, store?: Pick<Store, "getProposal">): number | undefined {
+  return job.source?.kind === "github-issue" ? job.source.number : job.source?.kind === "night-shift" ? store?.getProposal(job.source.proposal)?.issueNumber : undefined;
+}
+
+/**
+ * What the pull request says: the plain spec, what the performance reviewer noted without blocking, the issue it closes (its own, or its proposal's), and what the job cost.
+ * On a line with `deploy` the issue is only referenced: zero closes it once the deployment is confirmed.
+ */
+export function deliveryBody(spec: Spec, job: Job, store?: Pick<Store, "getProposal" | "getKv">, signature?: Signature, deploy = false, repos: string[] = []): string {
+  const issue = closingIssue(job, store);
+  const closes = issue !== undefined ? `\n\n${deploy ? "Refs" : "Closes"} #${issue}` : "";
   return signText(`${plainSpec(spec)}${performanceSection(store, job.id, repos)}${closes}\n\n---\nGenerado por zero · trabajo ${job.id} · costo estimado $${job.costUsd.toFixed(2)}`, signature);
 }
 

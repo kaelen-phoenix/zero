@@ -183,6 +183,15 @@ describe("GitHub issues as requests", () => {
     expect(signed).toBe(`${deliveryBody(validSpec(), job)}\n\n— Hecho con [zero in the loop](https://zerointheloop.com)`);
   });
 
+  it("only refers to the issue on a line with deploy, so the merge does not close it", () => {
+    const ctx = issueFactory();
+    const job = ctx.store.createJob({ line: "demo", kind: "request", request: "x", budgetUsd: 3, source: { kind: "github-issue", repository: "kaelen/demo", number: 7, url: "u" } });
+    const body = deliveryBody(validSpec(), job, undefined, undefined, true);
+    expect(body).toContain("\n\nRefs #7\n");
+    expect(body).not.toMatch(/Closes|Fixes|Resolves/i);
+    expect(deliveryBody(validSpec(), job, undefined, undefined, false)).toContain("\n\nCloses #7\n");
+  });
+
   it("does not take issues written or labeled by someone without write access, and says why once", async () => {
     const ctx = issueFactory();
     const gh = fakeGitHub({ permissions: { owner: "write", triager: "read" } });

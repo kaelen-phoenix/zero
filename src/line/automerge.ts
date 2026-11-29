@@ -947,9 +947,17 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
   save({ status: "merged", why: "fundido por la fábrica" });
   log.info("pull request merged", { job: job.id, url: job.delivery!.url });
   await gh.deleteBranch(job.delivery!.branch).catch((err) => log.warn("could not delete merged branch", { job: job.id, error: String(err) }));
-  if (job.source?.kind === "github-issue") {
+  if (job.source?.kind === "github-issue" && !deploysAfterMerge(ctx, job)) {
     await gh.comment(job.source.number, `La fábrica fundió ${job.delivery!.url}: el cambio ya está en la rama base.`);
   }
+}
+
+/**
+ * Whether the pull request was opened under its line's `deploy`, which the line still declares: its issue stays open,
+ * untold, until the deployment is confirmed. Older pull requests say `Closes #N` and keep today's comment.
+ */
+function deploysAfterMerge(ctx: FactoryContext, job: Job): boolean {
+  return job.delivery?.deploy === true && ctx.config.lines.find((l) => l.name === job.line)?.deploy !== undefined;
 }
 
 /**
@@ -992,6 +1000,8 @@ export interface MergeOutcome {
   commit?: string;
   /** Why it was not merged. */
   why?: string;
+  /** The line declares `deploy`: the issue stays open until the deployment is confirmed. */
+  deploy?: true;
 }
 
 const ON_REQUEST = "fundido a pedido de quien está a cargo";
@@ -1034,7 +1044,8 @@ export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi
   ctx.tracer.start("zero.merge", { jobId: job.id, parentId: ctx.tracer.jobSpanId(job.id), attrs: { "zero.merge.via": via, "zero.merge.commit": commit, "zero.merge.url": url } }).end("ok");
   log.info("pull request merged on request", { job: job.id, url, via });
   await gh.deleteBranch(job.delivery!.branch).catch((err) => log.warn("could not delete merged branch", { job: job.id, error: String(err) }));
-  if (job.source?.kind === "github-issue") {
+  const deploy = deploysAfterMerge(ctx, job);
+  if (job.source?.kind === "github-issue" && !deploy) {
     await gh.comment(job.source.number, `La fábrica fundió ${url}: el cambio ya está en la rama base.`).catch((err) => log.warn("could not tell the issue about the merge", { job: job.id, error: String(err) }));
   }
   try {
@@ -1042,7 +1053,7 @@ export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi
   } catch (err) {
     log.warn("cannot record the merge in the townhall", { job: job.id, error: String(err) });
   }
-  return { job: job.id, url, merged: true, ...(commit && { commit }) };
+  return { job: job.id, url, merged: true, ...(commit && { commit }), ...(deploy && { deploy: true as const }) };
 }
 
 /**

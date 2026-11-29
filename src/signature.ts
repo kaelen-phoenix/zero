@@ -2,6 +2,7 @@ import { stripAttribution } from "./attribution.js";
 import type { Signature } from "./config.js";
 import type { IssueApi } from "./intake/github.js";
 import type { MergeApi } from "./line/automerge.js";
+import type { DeployApi } from "./line/deploy.js";
 
 /**
  * A commit message without AI attribution, ending with the signature's trailer
@@ -51,5 +52,15 @@ export function signedMerges(api: MergeApi, signature?: Signature): MergeApi {
     ...(api.updateBranch && { updateBranch: (number: number, sha: string) => api.updateBranch!(number, sha) }),
     ...(api.rerun && { rerun: (run: number) => api.rerun!(run) }),
     ...(api.failedLog && { failedLog: (run: number, check: string) => api.failedLog!(run, check) }),
+  };
+}
+
+export function signedDeploys(api: DeployApi, signature?: Signature): DeployApi {
+  return {
+    pullRequest: (number) => api.pullRequest(number),
+    workflowRuns: (sha) => api.workflowRuns(sha),
+    deployment: (environment, sha) => api.deployment(environment, sha),
+    comment: (number, body) => api.comment(number, signText(body, signature)),
+    closeIssue: (number) => api.closeIssue(number),
   };
 }
