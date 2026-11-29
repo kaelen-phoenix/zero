@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { factoryStatus } from "../src/app.js";
 import { FactorySchema, parseFactory } from "../src/config.js";
-import { formatMerge } from "../src/format.js";
+import { runDaemon } from "../src/daemon.js";
+import { formatMerge, formatStatus } from "../src/format.js";
 import { mergeRequested, pollMerges, type Check, type MergeApi, type PullRequestState } from "../src/line/automerge.js";
-import { deployPass, readDeploy, type DeployApi, type DeployCommand, type DeploymentState, type WorkflowRun } from "../src/line/deploy.js";
+import { deployPass, readDeploy, type DeployApi, type DeployCommand, type DeploymentState, type DeployState, type WorkflowRun } from "../src/line/deploy.js";
 import { finalizeJob } from "../src/line/finish.js";
-import { cleanup, gitRepo, testFactory } from "./helpers.js";
+import { collectJams } from "../src/line/unjam.js";
+import { overviewPage } from "../src/panel/html.js";
+import { cleanup, fakeAgents, gitRepo, testFactory } from "./helpers.js";
 
 afterEach(cleanup);
 
@@ -308,5 +312,61 @@ describe("the deploy pass", () => {
     expect(gh.closed).toEqual([8]);
     expect(readDeploy(ctx, other.id)!.status).toBe("confirmed");
     expect(readDeploy(ctx, job.id)!.status).toBe("waiting");
+  });
+});
+
+describe("the daemon's deploy pass", () => {
+  it("never reaches for GitHub without a line that declares deploy", async () => {
+    const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo(), integrate: "pull-request" }] });
+    await delivered(ctx, 7, 10, { commit: "abc" });
+    let reached = 0;
+    await runDaemon(ctx, { once: true, pollMs: 10, agentRunner: () => fakeAgents({}).runner, deploys: () => (reached++, fakeDeploys().api) });
+    expect(reached).toBe(0);
+  });
+
+  it("runs the pass and writes the record when a line declares deploy", async () => {
+    const { ctx, job } = await waitingJob({ workflows: ["deploy.yml"] }, { commit: "abc" });
+    const gh = fakeDeploys();
+    await runDaemon(ctx, { once: true, pollMs: 10, agentRunner: () => fakeAgents({}).runner, deploys: () => gh.api, deployCommand: command(0).fn });
+    expect(readDeploy(ctx, job.id)!.status).toBe("waiting");
+    expect(gh.calls).toContain("runs abc");
+  });
+});
+
+describe("what the owner sees of a deployment", () => {
+  const record = (ctx: ReturnType<typeof testFactory>, job: string, state: DeployState) => ctx.store.setKv(`deploy:${job}`, JSON.stringify(state));
+
+  it("shows a failed deployment in the status and the panel", async () => {
+    const { ctx, job } = await waitingJob({ workflows: ["deploy.yml"] }, { commit: "abc" });
+    record(ctx, job.id, { status: "failed", commit: "abc", deadline: new Date(START + 3_600_000).toISOString(), missing: ["el workflow deploy.yml terminó con failure"] });
+    const status = factoryStatus(ctx);
+    expect(status.deploys).toEqual([{ job: job.id, url: "https://github.com/kaelen/demo/pull/10", status: "failed", missing: ["el workflow deploy.yml terminó con failure"] }]);
+    const line = formatStatus(status, new Date(START)).split("\n").find((l) => l.includes("Despliegue:"))!;
+    expect(line).toContain("https://github.com/kaelen/demo/pull/10");
+    expect(line).toContain(job.id);
+    expect(line).toContain("deploy.yml");
+    expect(overviewPage(status, ["demo"], "n")).toContain("https://github.com/kaelen/demo/pull/10");
+  });
+
+  it("shows nothing once confirmed", async () => {
+    const { ctx, job } = await waitingJob({ workflows: ["deploy.yml"] }, { commit: "abc" });
+    record(ctx, job.id, { status: "confirmed", commit: "abc", missing: [] });
+    expect(factoryStatus(ctx).deploys).toEqual([]);
+  });
+
+  it("is a jam once failed or expired, never while waiting", async () => {
+    const { ctx, job } = await waitingJob({ workflows: ["deploy.yml"] }, { commit: "abc" });
+    const line = ctx.config.lines[0]!;
+    record(ctx, job.id, { status: "waiting", commit: "abc", deadline: new Date(START + 3_600_000).toISOString(), missing: ["el workflow deploy.yml no corrió sobre el commit"] });
+    expect(collectJams(ctx, line, new Date(START)).filter((j) => j.kind === "deploy")).toEqual([]);
+
+    record(ctx, job.id, { status: "expired", commit: "abc", deadline: new Date(START + 3_600_000).toISOString(), missing: ["el comando `curl -f https://x` salió con código 22"] });
+    const [jam] = collectJams(ctx, line, new Date(START + 2 * 3_600_000)).filter((j) => j.kind === "deploy");
+    expect(jam).toMatchObject({ kind: "deploy", id: `deploy:${job.id}`, job: job.id, url: "https://github.com/kaelen/demo/pull/10" });
+    expect(jam!.text).toContain("curl -f https://x");
+    expect(jam!.text).toContain("código 22");
+
+    record(ctx, job.id, { status: "failed", commit: "abc", deadline: new Date(START + 3_600_000).toISOString(), missing: ["el workflow deploy.yml terminó con failure"] });
+    expect(collectJams(ctx, line, new Date(START)).find((j) => j.kind === "deploy")!.text).toContain("deploy.yml");
   });
 });

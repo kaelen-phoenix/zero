@@ -1,4 +1,4 @@
-import type { Adoption, DaemonInfo, EgressReport, FactoryJob, FactoryProposal, FactoryStatus, GuestInvitationResult, JobMachine, SelfUpdateStatus, LineAgentList, OnDemandRun, PackageList, PackageView, PendingRemoteAction, ProposalOutcome, RemoteChatView, RequestResult, RequestSent, ShutdownResult, SkillList } from "./app.js";
+import type { Adoption, DaemonInfo, DeployView, EgressReport, FactoryJob, FactoryProposal, FactoryStatus, GuestInvitationResult, JobMachine, SelfUpdateStatus, LineAgentList, OnDemandRun, PackageList, PackageView, PendingRemoteAction, ProposalOutcome, RemoteChatView, RequestResult, RequestSent, ShutdownResult, SkillList } from "./app.js";
 import type { PackageProblem } from "./config.js";
 import type { SkillProblem } from "./skills.js";
 import { pausedText, resetTime, type BudgetState } from "./budget.js";
@@ -630,6 +630,12 @@ export function researchNotice(r: ResearchRunRecord): string {
   return `Aviso de la fábrica: la investigación a demanda sobre "${shownTopic(r.topic)}" en ${r.line} ${how}: ${noteCount(r.notes.length)}.${r.notes.length ? " Se leen con zero_research." : ""}`;
 }
 
+/** A merged pull request waiting for its deployment, as the status and the panel show it. */
+export function deployText(d: DeployView): string {
+  const state = d.status === "waiting" ? "esperando que se confirme el despliegue" : d.status === "failed" ? "EL DESPLIEGUE FALLÓ, el issue queda abierto" : "NO SE CONFIRMÓ EL DESPLIEGUE A TIEMPO, el issue queda abierto";
+  return d.missing.length ? `${state} · falta: ${d.missing.join("; ")}` : state;
+}
+
 export function formatStatus(s: FactoryStatus, now = new Date()): string {
   const t = s.today;
   const out = [
@@ -681,6 +687,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   for (const t of s.trains) out.push(trainLine(t));
   if (s.selfUpdate) for (const l of selfUpdateLines(s.selfUpdate, now)) out.push(l.text);
   for (const m of s.merges) out.push(`Fusión automática: ${m.url} (${m.job}) · ${m.status === "blocked" ? `NO SE FUNDE: ${m.why}` : (m.why ?? "esperando")}`);
+  for (const d of s.deploys) out.push(`Despliegue: ${d.url} (${d.job}) · ${deployText(d)}`);
   if (s.github) out.push(githubLine(s.github, now));
   if (s.machines) {
     out.push(`Máquinas:${s.machines.length ? "" : " todavía sin latidos"}`);

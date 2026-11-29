@@ -13,6 +13,6 @@
 
 ## 3. Etapa 3: Daemon, estado, traba y documentación
 
-- [ ] 3.1 Add the 'deploys' GithubPass and run deployPass in src/daemon.ts every INTAKE_MS, only when a line declares deploy, with a daemon test.
-- [ ] 3.2 Add FactoryStatus.deploys with its lines in formatStatus and the panel summary, plus the 'deploy' jam kind in collectJams, with tests.
-- [ ] 3.3 Update docs/agents/auto-merge.md, both READMEs (config example and paragraph, identical code blocks) and the OpenSpec change; run typecheck, tests and openspec validate.
+- [x] 3.1 Add the 'deploys' GithubPass and run deployPass in src/daemon.ts every INTAKE_MS, only when a line declares deploy, with a daemon test.
+- [x] 3.2 Add FactoryStatus.deploys with its lines in formatStatus and the panel summary, plus the 'deploy' jam kind in collectJams, with tests.
+- [x] 3.3 Update docs/agents/auto-merge.md, both READMEs (config example and paragraph, identical code blocks) and the OpenSpec change; run typecheck, tests and openspec validate.
