@@ -566,7 +566,10 @@ function unjamLineText(l: UnjamLineResult): string {
 /** The unjam run asked for and not started: "pendiente para tienda desde 10:05". */
 export const unjamPendingText = (r: UnjamRequest, now = new Date()) => `pendiente para ${r.line ?? "todas las líneas"} desde ${pastTime(r.requestedAt, now)}`;
 
-/** The last on-demand unjam run: "pedida para tienda 10:00, empezó 10:05, terminó bien (10:07) · tienda: 2 trabas, 1 causa". */
+/**
+ * The last on-demand unjam run: "pedida para tienda 10:00, empezó 10:05, terminó bien (10:07) · cerró 1 trabajo que ya
+ * estaba resuelto (tienda: a1b2c3d4) · tienda: 2 trabas, 1 causa".
+ */
 export function describeUnjamRun(r: UnjamRunRecord, now = new Date()): string {
   const asked = `pedida para ${r.line ?? "todas las líneas"} ${pastTime(r.asked, now)}`;
   const closed = unjamClosedText(r.closed);
