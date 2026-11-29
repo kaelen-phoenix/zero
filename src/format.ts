@@ -619,7 +619,11 @@ export function selfUpdateRetryText(r: SelfUpdateRetry, now = new Date()): strin
 
 /** The «Autoactualización:» lines of status and the panel (a version waiting to switch, the last update, a pending retry and a problem), `bad` when they warn. */
 export function selfUpdateLines(s: SelfUpdateStatus, now = new Date()): { text: string; bad: boolean }[] {
+  const channel = s.channel === "estable" ? "estable" : "último";
+  const available = s.available ? `hay una versión nueva disponible: ${s.available.tag ?? commit(s.available.commit)}` : "en la última versión del canal";
   return [
+    ...(s.channel ? [{ text: `Autoactualización: canal ${channel} · ${s.version ?? "versión desconocida"} · ${available}`, bad: false }] : []),
+    ...(s.requested ? [{ text: `Autoactualización: actualización pedida a las ${resetTime(s.requested, now)}`, bad: false }] : []),
     ...(s.ready ? [{ text: `Autoactualización: ${commit(s.ready.to)} está lista; cambia de versión cuando no haya trabajos corriendo (ahora ${commit(s.ready.from)})`, bad: false }] : []),
     ...(s.last ? [{ text: `Autoactualización: ${selfUpdateEntryText(s.last, now)}`, bad: s.last.outcome !== "updated" }] : []),
     ...(s.retry ? [{ text: `Autoactualización: ${selfUpdateRetryText(s.retry, now)}`, bad: false }] : []),

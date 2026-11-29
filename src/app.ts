@@ -26,7 +26,7 @@ import { dataFile, readTabData, tabFile, type TabData, type TabItem } from "./pa
 import { answerJob, approveJob, type Decision } from "./line/answer.js";
 import { decide, type PolicyDecision, type PolicyEvent } from "./line/policy.js";
 import { cleanupKey, pendingCleanups } from "./line/cleanup.js";
-import { entryProblem, installFolder, readSelfUpdate, realSelfUpdateDeps, RELEASE_PREFIX, requestSelfUpdate, type SelfUpdateEntry, type SelfUpdateRetry } from "./self-update.js";
+import { entryProblem, installFolder, readSelfUpdate, readSelfUpdateDemand, realSelfUpdateDeps, RELEASE_PREFIX, requestSelfUpdate, versionText, type SelfUpdateAvailable, type SelfUpdateEntry, type SelfUpdateRetry } from "./self-update.js";
 import { describeDelivery, finalizeJob, prRefreshKey, rejectedByYou, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./line/finish.js";
 import { lineRepository } from "./intake/github.js";
 import { allTrains, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
@@ -70,6 +70,8 @@ const BEAT_FRESH_MS = 15_000;
 export interface FactoryContext extends LedgerDeps {
   home: FactoryHome;
   secrets: SecretStore;
+  /** The running version for status (`versionText` of the install folder); tests inject a fixed one. */
+  version?: () => string;
 }
 
 export async function openFactory(home: FactoryHome = factoryHome(), now?: () => Date): Promise<FactoryContext> {
@@ -683,15 +685,29 @@ export interface SelfUpdateStatus {
   ready?: { from: string; to: string };
   /** A commit that failed for the machine and is tried again at `at`. */
   retry?: SelfUpdateRetry;
+  /** The configured update channel; absent without one. */
+  channel?: "estable" | "ultimo";
+  /** The running version (`versionText`), told along with the channel. */
+  version?: string;
+  /** The channel's version newer than the running one, as the last check saw it. */
+  available?: SelfUpdateAvailable;
+  /** When a pending update request was made (ISO). */
+  requested?: string;
 }
 
-/** What the self-update has to tell; nothing while it is off and never ran. */
+/** What the self-update has to tell; nothing while it is off, without a channel or a request, and never ran. */
 export function selfUpdateStatus(ctx: FactoryContext): SelfUpdateStatus | undefined {
   const { state, history } = readSelfUpdate(ctx.store);
-  if (!ctx.config.selfUpdate.enabled && !history.length) return undefined;
+  const { channel } = ctx.config.selfUpdate;
+  const demand = readSelfUpdateDemand(ctx.store);
+  const requested = demand && !demand.answeredAt ? demand.requestedAt : undefined;
+  if (!ctx.config.selfUpdate.enabled && !channel && !requested && !history.length) return undefined;
   const last = history.at(-1);
   const problem = state.problem && !(last && state.problem === entryProblem(last)) ? state.problem : undefined;
   return {
+    ...(channel && { channel, version: (ctx.version ?? (() => versionText()))() }),
+    ...(channel && state.available && { available: state.available }),
+    ...(requested && { requested }),
     ...(last && { last }),
     ...(problem && { problem }),
     ...(state.status === "ready" && state.from && state.to && { ready: { from: state.from, to: state.to } }),
@@ -788,6 +804,8 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const box = currentBox(ctx);
   const { merges, outages, billing } = mergeViews(ctx);
   const installFreshness = readInstallFreshness(ctx.store);
+  // A stable install moves only to releases: merged commits not released yet do not make it behind, a stale build does.
+  const install = ctx.config.selfUpdate.channel === "estable" && installFreshness ? { ...installFreshness, behind: undefined } : installFreshness;
   return {
     level: effectiveLevel(ctx.config, box.availability),
     isolation: ctx.config.isolation,
@@ -802,7 +820,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     billing,
     jams: jamViews(ctx),
     trains: trainViews(ctx),
-    ...(installBehind(installFreshness) && { install: installFreshness }),
+    ...(installBehind(install) && { install }),
     github: githubStatus(ctx.store, now),
     ...(ctx.config.distributed && { machines: readMachines(ctx.store) ?? [] }),
     box,
