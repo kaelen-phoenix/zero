@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -57,9 +57,28 @@ export function removeTempDirs(list: string[], rm: typeof rmSync = rmSync) {
   for (const dir of list) removeTempDir(dir, rm);
 }
 
+type RunResult = Pick<SpawnSyncReturns<string>, "status" | "signal" | "error"> & { stderr?: string | null };
+
+/**
+ * Why a command of `run` failed: the spawn error (its code, or its message), the exit status and the signal,
+ * then stderr when there is any. A process that could not start has no stderr, so the cause is in the rest.
+ */
+export function runFailure(cmd: string, args: string[], r: RunResult): string {
+  const parts: string[] = [];
+  if (r.error) {
+    const code = (r.error as NodeJS.ErrnoException).code;
+    parts.push(code && !r.error.message.includes(code) ? `${code} ${r.error.message}` : r.error.message);
+  }
+  parts.push(`exit ${r.status ?? "none"}`);
+  if (r.signal) parts.push(`signal ${r.signal}`);
+  const stderr = r.stderr?.trim();
+  if (stderr) parts.push(stderr);
+  return `${[cmd, ...args].join(" ")}: ${parts.join(", ")}`;
+}
+
 export function run(cmd: string, args: string[], cwd: string): string {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")}: ${r.stderr}`);
+  if (r.error || r.status !== 0) throw new Error(runFailure(cmd, args, r));
   return r.stdout.trim();
 }
 
