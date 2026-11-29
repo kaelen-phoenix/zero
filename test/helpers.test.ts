@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, removeTempDir, removeTempDirs, tempDir } from "./helpers.js";
+import { cleanup, gitRepo, removeTempDir, removeTempDirs, run, runFailure, tempDir } from "./helpers.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -58,6 +58,38 @@ describe("cleanup", () => {
     writeFileSync(join(dir, "a.txt"), "a");
     cleanup();
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe("run", () => {
+  it("names ENOENT when the command does not exist", () => {
+    let message = "";
+    try {
+      run("zero-no-such-command-xyz", [], tempDir());
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("zero-no-such-command-xyz");
+    expect(message).toContain("ENOENT");
+    expect(message).not.toContain("undefined");
+  });
+
+  it("names the signal of a killed process", () => {
+    const message = runFailure("git", ["init"], { status: null, signal: "SIGKILL", error: undefined, stderr: undefined });
+    expect(message).toContain("git init");
+    expect(message).toContain("SIGKILL");
+    expect(message).not.toContain("undefined");
+  });
+
+  it("keeps stderr and the exit status of a failing command", () => {
+    const repo = gitRepo();
+    expect(() => run("git", ["rev-parse", "--verify", "no-such-ref"], repo)).toThrow(
+      expect.objectContaining({ message: expect.stringMatching(/^git rev-parse --verify no-such-ref: .*exit 128.*fatal/s) }),
+    );
+  });
+
+  it("returns the trimmed stdout on success", () => {
+    expect(run("git", ["rev-parse", "--abbrev-ref", "HEAD"], gitRepo())).toBe("main");
   });
 });
 
