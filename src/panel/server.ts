@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answerAnywhere, confirmRemoteAction, decideProposal, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory, type RequestResult, type RequestSent } from "../app.js";
+import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answerAnywhere, confirmRemoteAction, createProject, decideProposal, projectPlan, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory, type ProjectCreator, type ProjectInput, type RequestResult, type RequestSent } from "../app.js";
 import { onSubscription } from "../budget.js";
 import { formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
 import { mergeKey, type MergeState } from "../line/automerge.js";
@@ -15,7 +15,7 @@ import { confirmGuestRevokePage, guestInvitedPage, guestsPage } from "./guest-ad
 import { guestRun, guestStations, guestUpload, type GuestAnswer } from "./guest-actions.js";
 import { guestHomePage, guestNotFoundPage, guestNotice, guestTabPage, guestTooLargePage, type GuestMenu } from "./guest-pages.js";
 import { findGuestByCookie, findGuestByKey, guestAccess, guestCookie, recordGuestEvent, touchGuest, type Guest } from "./guests.js";
-import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmMergePage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, factoryJobPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type StationUploads } from "./html.js";
+import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmMergePage, confirmProjectPage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, factoryJobPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, projectPage, projectResultPage, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type ProjectForm, type StationUploads } from "./html.js";
 import { sessionFor } from "./key.js";
 
 const COOKIE = "zero_panel";
@@ -140,6 +140,7 @@ function returnTo(path: string): string {
   if (path.startsWith("/proposals")) return "/proposals";
   if (path.startsWith("/requests")) return "/requests";
   if (path.startsWith("/research")) return "/research";
+  if (path.startsWith("/projects")) return "/projects";
   if (path.startsWith("/packages")) return "/packages";
   if (path.startsWith("/remote-chat")) return "/remote-chat";
   if (path.startsWith("/guests")) return "/guests";
@@ -170,6 +171,8 @@ export interface PanelOptions {
   heartbeatMs?: number;
   /** GitHub adapters for merging on request; the daemon passes its metered real ones. */
   merges?: MergeApiFactory;
+  /** Creates a project once its confirmation came back; tests inject a fake. */
+  project?: ProjectCreator;
 }
 
 /** What a live page's stream sends: its fragment, and what of it counts as a change (all of it by default). */
@@ -467,6 +470,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         const machine = factoryView(ctx, [own])?.find((j) => j.id === job)?.machine;
         return send(res, 200, jobPage(own, trace(ctx, job), nonce, flash, onSubscription(ctx.store, ctx.config.engine), merge.status, machine), nonce);
       }
+      if (path === "/projects") return send(res, 200, projectPage(nonce, { flash }), nonce);
       if (path === "/egress") {
         const days = Math.min(Math.max(Number(url.searchParams.get("days") ?? 1) || 1, 1), 90);
         return send(res, 200, egressPage(egressReport(ctx, { days }), ctx.config.egress, nonce, flash), nonce);
@@ -539,6 +543,19 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     }
     if (path === "/requests") {
       return requested(res, requestAnywhere(ctx, { type: form.get("type") ?? "", title: form.get("title") ?? "", description: form.get("description") ?? "", line: form.get("line") || undefined }));
+    }
+    if (path === "/projects") {
+      const fields: ProjectForm = { name: form.get("name") ?? "", publico: form.get("publico") === "1", pedido: form.get("pedido") ?? "", verify: form.get("verify") ?? "" };
+      const pedido = fields.pedido.trim();
+      const verify = fields.verify.split("\n").map((c) => c.trim()).filter(Boolean);
+      const input: ProjectInput = { name: fields.name.trim(), ...(fields.publico && { publico: true }), ...(pedido && { pedido }), ...(verify.length && { verify }) };
+      // Creating a repository is visible from outside and hard to undo, so the first press only checks and shows the plan.
+      if (form.get("confirm") !== "1") {
+        const planned = projectPlan(ctx, input);
+        return send(res, 200, "error" in planned ? projectPage(nonce, { form: fields, error: planned.error }) : confirmProjectPage(planned.plan, fields, nonce), nonce);
+      }
+      const r = await (opts.project ?? createProject)(ctx, { ...input, confirm: async () => true });
+      return send(res, 200, projectResultPage(r, nonce), nonce);
     }
     const requestAction = /^\/requests\/([0-9a-f]{8})\/(answer|stop)$/.exec(path);
     if (requestAction) {

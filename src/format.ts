@@ -164,11 +164,11 @@ No hay chats conectados.`;
   return [state, "Chats conectados (revocá uno con `zero mcp revoke <cliente>`):", ...rows].join("\n");
 }
 
-/** The remote chat's held actions for `zero mcp pendientes`. */
+/** The chat's held actions for `zero mcp pendientes`. */
 export function formatPendingActions(list: PendingRemoteAction[]): string {
-  if (!list.length) return "No hay acciones del chat remoto esperando tu confirmación.";
-  const rows = list.map((a) => `${a.id} · ${a.text} · pedido por ${a.clientName ?? a.client ?? "un chat remoto"} · vence ${a.expiresAt.slice(11, 16)} UTC`);
-  return ["Acciones del chat remoto para confirmar (con `zero mcp confirmar <id>`):", ...rows].join("\n");
+  if (!list.length) return "No hay acciones del chat esperando tu confirmación.";
+  const rows = list.map((a) => `${a.id} · ${a.text} · pedido por ${a.clientName ?? a.client ?? "un chat de esta máquina"} · vence ${a.expiresAt.slice(11, 16)} UTC`);
+  return ["Acciones del chat para confirmar (con `zero mcp confirmar <id>`):", ...rows].join("\n");
 }
 
 /** What a guest's access allows, a line per package: «hello: ve novedades · pide corridas de nota · Cuenta: norte»; what its package no longer offers is marked. */
@@ -356,7 +356,7 @@ export function formatAgents(lists: LineAgentList[]): string {
           : a.type === "conflict"
             ? "resuelve conflictos al traer la base, antes de build"
             : `revisor ${a.blocking ? "bloqueante" : "informativo"}`;
-      out.push(`- ${a.name} (${kind}, ${a.origin === "factory" ? "global" : a.origin === "package" ? "de un paquete" : "de la línea"}): ${a.path}${a.missing ? " · FALTA el archivo de instrucciones" : ""}`);
+      out.push(`- ${a.name} (${kind}, ${a.origin === "factory" ? "global" : a.origin === "package" ? "de un paquete" : a.origin === "zero" ? "de zero" : "de la línea"}): ${a.path}${a.missing ? " · FALTA el archivo de instrucciones" : ""}`);
     }
   }
   return out.join("\n");
@@ -443,7 +443,7 @@ export function formatSkills(l: SkillList): string {
   for (const p of l.problems) out.push(`  ${skillWarning(p)}`);
   out.push("", "Skills disponibles en Claude Code:");
   if (!l.available.length) out.push("- ninguna (personales en ~/.claude/skills o de plugins instalados)");
-  for (const s of l.available) out.push(`- ${s.fullName}${s.source === "plugin" ? ` (plugin ${s.plugin})` : s.source === "package" ? ` (paquete ${s.plugin})` : " (personal)"}`);
+  for (const s of l.available) out.push(`- ${s.fullName}${s.source === "plugin" ? ` (plugin ${s.plugin})` : s.source === "package" ? ` (paquete ${s.plugin})` : s.source === "zero" ? " (de zero)" : " (personal)"}`);
   return out.join("\n");
 }
 
@@ -568,7 +568,10 @@ function unjamLineText(l: UnjamLineResult): string {
 /** The unjam run asked for and not started: "pendiente para tienda desde 10:05". */
 export const unjamPendingText = (r: UnjamRequest, now = new Date()) => `pendiente para ${r.line ?? "todas las líneas"} desde ${pastTime(r.requestedAt, now)}`;
 
-/** The last on-demand unjam run: "pedida para tienda 10:00, empezó 10:05, terminó bien (10:07) · tienda: 2 trabas, 1 causa". */
+/**
+ * The last on-demand unjam run: "pedida para tienda 10:00, empezó 10:05, terminó bien (10:07) · cerró 1 trabajo que ya
+ * estaba resuelto (tienda: a1b2c3d4) · tienda: 2 trabas, 1 causa".
+ */
 export function describeUnjamRun(r: UnjamRunRecord, now = new Date()): string {
   const asked = `pedida para ${r.line ?? "todas las líneas"} ${pastTime(r.asked, now)}`;
   const closed = unjamClosedText(r.closed);

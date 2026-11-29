@@ -15,7 +15,7 @@ import { availableSkills, resolveSkill, SKILL_STATIONS, skillProblems, skillView
 import { billedUsd, budgetState, onSubscription, type BudgetState, type PlanWindow } from "./budget.js";
 import { githubHalt, githubMeter, githubStatus, type GithubStatus } from "./github-quota.js";
 import { daemonLockHeld } from "./daemon-lock.js";
-import { AGENT_STATIONS, agentInstructionsPath, editFactory, effectiveLevel, findLine, FIXED_STATIONS, lineAgents, lineAutonomy, lineSignature, NPM_NAME, SiteSchema, type Autonomy, type BoxAvailability, type EffectiveLevel, type FactoryConfig, type LineConfig, type LineEntry, type LoadedPackage, type PackageEntry, type PackageProblem, type PackageStation, type StationName } from "./config.js";
+import { AGENT_STATIONS, agentInstructionsPath, editFactory, effectiveLevel, findLine, FIXED_STATIONS, lineAgents, lineAutonomy, lineSignature, NPM_NAME, PERFORMANCE_AGENT, SiteSchema, type Autonomy, type BoxAvailability, type EffectiveLevel, type FactoryConfig, type LineConfig, type LineEntry, type LoadedPackage, type PackageEntry, type PackageProblem, type PackageStation, type StationName } from "./config.js";
 import { Octokit } from "@octokit/rest";
 import { SecretStore } from "./keychain.js";
 import { factoryHome, inContainer, type FactoryHome } from "./home.js";
@@ -29,6 +29,7 @@ import { dataFile, readTabData, tabFile, visibleItems, type TabData, type TabIte
 import { answerJob, approveJob, type Decision } from "./line/answer.js";
 import { decide, type PolicyDecision, type PolicyEvent } from "./line/policy.js";
 import { cleanupKey, pendingCleanups } from "./line/cleanup.js";
+import { busyRetryKey, networkRetryKey, SPEC_REFUSAL } from "./line/runner.js";
 import { entryProblem, installFolder, ofChannel, readSelfUpdate, readSelfUpdateLook, readUpdateRequest, readUpdateRun, selfUpdateGit, UPDATE_REQUEST_KEY, type SelfUpdateChannel, type SelfUpdateEntry, type SelfUpdateRetry, type SelfUpdateTarget, type UpdateRequest, type UpdateRunRecord } from "./self-update.js";
 import { switchLockHeldAt } from "./self-update-switch.js";
 import { parseReleaseRequest, publishRelease, releaseTag, type ReleaseResult, type ReleaseTarget } from "./releases.js";
@@ -46,6 +47,7 @@ import { discardJob } from "./line/discard.js";
 import { jobStage, type Spec } from "./line/spec.js";
 import type { DeployState } from "./line/deploy.js";
 import { closedCause, FAILED_DAYS, onDemandProblem, readDiagnosis, readUnjamRequest, readUnjamRun, UNJAM_REQUEST_KEY, type Cause, type UnjamRequest, type UnjamRunRecord } from "./line/unjam.js";
+import { auditProblem, PERFORMANCE_AUDIT_REQUEST_KEY, readPerformanceAuditRequest, readPerformanceAuditRun, type PerformanceAuditRequest } from "./line/performance.js";
 import { readResearchRequest, readResearchRuns, RESEARCH_REQUEST_KEY, researchBudgetReached, researchOnDemandProblem, scrubLocal, type ResearchRequest, type ResearchRunRecord } from "./line/research.js";
 import { isPriority, PRIORITIES, storedPriority, type JobPriority } from "./priority.js";
 import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow } from "./state/store.js";
@@ -58,6 +60,8 @@ import { connectedClients, getClient, REMOTE_MCP_KEY, revokeClient, type Connect
 import { billingKey, lineServices, parseBillingRecord } from "./billing/records.js";
 import { buildLineReport, parseMonth, previousMonth, reportFileName, reportHtml, reportMarkdown, type LineReport, type MonthlyReport } from "./report.js";
 import { spawnGit, tryGit } from "./shell.js";
+import { detectCommands, slug } from "./init.js";
+import { creationErrorText, gitCloner, githubCreator, invalidNameText, validRepositoryName, type CreatedRepository, type RepoCloner, type RepoCreator } from "./project.js";
 import { checkedOutAt } from "./workspace.js";
 import { AGENT_SPAN, computeMetrics, startOfDay, summarizeEgress, type EgressSummary, type Metrics } from "./telemetry/metrics.js";
 import { renderTrace, spanEngineWhy, spanTime, Tracer, traceUsd } from "./telemetry/tracer.js";
@@ -426,7 +430,8 @@ export type RetryOutcome = { job: Job; kind: "queued" | "pull-request" };
 
 /**
  * Tries a job again from where it stopped. A failed job with a specification goes back to the queue from its
- * checkpoint with its attempts reset; a delivered auto-merge pull request blocked in conflict or after its checks fixes gets
+ * checkpoint with its attempts reset; one that failed without a specification, unless spec refused it
+ * (SPEC_REFUSAL), goes back from the start; a delivered auto-merge pull request blocked in conflict or after its checks fixes gets
  * its attempts reset and its MergeState's `resolving`, `resolutions`, `conflict`, `fixing`, `fixes` and `backoff` dropped, so
  * the merges pass takes it back. Anything else is refused.
  */
@@ -436,7 +441,14 @@ export function retryJob(ctx: FactoryContext, id: string): RetryOutcome {
   if (!line) throw new Error(`La línea ${job.line} del trabajo ${id} ya no está configurada.`);
   if (ctx.store.getKv(cleanupKey(job.id))) throw new Error(`La copia de trabajo de ${id} todavía no se pudo borrar: reintentalo cuando se limpie.`);
   if (job.status === "failed") {
-    if (!job.spec) throw new Error(`El trabajo ${id} falló sin especificación: pedilo de nuevo en lugar de reintentarlo.`);
+    if (!job.spec) {
+      if (job.reason?.startsWith(SPEC_REFUSAL)) throw new Error(`El trabajo ${id} falló sin especificación: pedilo de nuevo en lugar de reintentarlo.`);
+      // Failed before its spec (an engine cut, for example): nothing of the run before is worth keeping.
+      ctx.store.deleteKv(networkRetryKey(job.id));
+      ctx.store.deleteKv(busyRetryKey(job.id));
+      const fresh = { checkpoint: "none", stagesDone: 0, attempt: 0, branch: null, base: null, worktree: null, station: null, feedback: null, finishedAt: null } as const;
+      return { kind: "queued", job: ctx.store.updateJob(id, { status: "queued", ...fresh, stopRequested: false }) };
+    }
     return { kind: "queued", job: ctx.store.updateJob(id, { status: "queued", attempt: 0, feedback: null, finishedAt: null, stopRequested: false }) };
   }
   if (job.status === "delivered" && job.delivery?.autoMerge && line.autoMerge) {
@@ -2444,6 +2456,148 @@ async function joinLines(ctx: FactoryContext, repository: string, deps: JoinDeps
   return out.length ? out.join("\n") : "No hay líneas nuevas para clonar.";
 }
 
+export interface ProjectInput {
+  /** `nombre` or `cuenta/nombre`. */
+  name: string;
+  publico?: boolean;
+  /** The distributed factory's coordination repository: always private, no clone and no line. */
+  coordination?: boolean;
+  /** The first job's request on the new line. */
+  pedido?: string;
+  verify?: string[];
+  setup?: string[];
+  confirm?: Confirm;
+  say?: (text: string) => void;
+  create?: RepoCreator;
+  clone?: RepoCloner;
+  token?: () => string | undefined;
+}
+
+export interface ProjectResult {
+  ok: boolean;
+  /** Whether the repository exists on GitHub now, even when a later step failed. */
+  created: boolean;
+  text: string;
+  url?: string;
+  line?: string;
+  job?: string;
+}
+
+/** What creating a project would do, once every check before GitHub passed. */
+export interface ProjectPlan {
+  name: string;
+  coordination: boolean;
+  private: boolean;
+  visibility: "privado" | "público";
+  line: string;
+  dir: string;
+  /** What the person in charge reads before confirming. */
+  text: string;
+  question: string;
+}
+
+/** The checks before asking for confirmation, and the plan they allow: it creates and writes nothing. */
+export function projectPlan(ctx: FactoryContext, input: ProjectInput): { plan: ProjectPlan; token: string } | { error: string } {
+  const name = input.name.trim();
+  if (!validRepositoryName(name)) return { error: invalidNameText(name) };
+  const coordination = Boolean(input.coordination);
+  if (coordination && input.publico) return { error: "El repositorio de coordinación tiene que ser privado: guarda la cola y el avance de la fábrica." };
+  const isPrivate = coordination || !input.publico;
+  const line = slug(name.split("/").pop()!);
+  const dir = join(ctx.home.projects, line);
+  if (!coordination) {
+    if (ctx.config.lines.some((l) => l.name === line)) return { error: `Ya existe la línea "${line}": elegí otro nombre.` };
+    if (existsSync(dir)) return { error: `Ya existe la carpeta ${dir}: elegí otro nombre o movela.` };
+  }
+  const token = (input.token ?? (() => githubToken(process.env, ctx.secrets)))();
+  if (!token) return { error: "No hay token de GitHub: iniciá sesión con `zero setup` (o `gh auth login`) y volvé a intentar." };
+
+  const visibility = isPrivate ? "privado" : "público";
+  const text = coordination
+    ? [`Voy a crear en GitHub el repositorio ${name} (${visibility}), para coordinar la fábrica distribuida.`, "No lo clono ni lo sumo como línea: esta máquina se une a esa fábrica."].join("\n")
+    : [
+        `Voy a crear en GitHub el repositorio ${name} (${visibility}).`,
+        `Lo clono en ${dir} y lo sumo como la línea ${line} (integra con pull requests).`,
+        input.pedido?.trim() ? `Después abro el primer trabajo: ${input.pedido.trim()}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+  return { token, plan: { name, coordination, private: isPrivate, visibility, line, dir, text, question: `¿Creo el repositorio ${name} (${visibility}) en GitHub?` } };
+}
+
+/**
+ * Creates a repository on GitHub, and then either clones it into ZERO_HOME as a
+ * new line (with its first job when there is a request) or, for coordination,
+ * joins this machine to it. Creating is visible from outside and hard to undo,
+ * so nothing reaches GitHub without `confirm` saying yes to the plan said first.
+ */
+export async function createProject(ctx: FactoryContext, input: ProjectInput): Promise<ProjectResult> {
+  const fail = (text: string): ProjectResult => ({ ok: false, created: false, text });
+  const planned = projectPlan(ctx, input);
+  if ("error" in planned) return fail(planned.error);
+  const { token } = planned;
+  const { name, coordination, private: isPrivate, visibility, line: lineName, dir, text: plan, question } = planned.plan;
+  input.say?.(plan);
+  if (!(input.confirm && (await input.confirm(question)))) return fail("No creé nada.");
+
+  let repo: CreatedRepository;
+  try {
+    repo = await (input.create ?? githubCreator(token))({ name, private: isPrivate });
+  } catch (err) {
+    return fail(creationErrorText(name, err));
+  }
+  // From here the repository exists: every failure says so, instead of a raw error that hides it.
+  const created = { created: true, url: repo.htmlUrl };
+  const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+  if (coordination) {
+    const made = `Creé el repositorio ${repo.fullName} (${repo.private ? "privado" : "público"}): ${repo.htmlUrl}`;
+    try {
+      const joined = await joinFactory(ctx, repo.fullName, async () => ({ private: repo.private }));
+      return { ok: joined.joined, ...created, text: `${made}\n${joined.text}` };
+    } catch (err) {
+      return { ok: false, ...created, text: `${made}\nNo pude unir esta máquina: ${reason(err)}\nNo borré nada en GitHub: cuando esté resuelto, corré \`zero unirse ${repo.fullName}\`.` };
+    }
+  }
+
+  try {
+    await mkdir(ctx.home.projects, { recursive: true });
+    await (input.clone ?? gitCloner)(repo.cloneUrl, dir);
+  } catch (err) {
+    return {
+      ok: false,
+      ...created,
+      text: `Creé el repositorio ${repo.fullName} (${repo.htmlUrl}), pero no pude clonarlo en ${dir}: ${reason(err)}\nNo borré nada en GitHub: revisá las credenciales de git de esta máquina, clonalo a mano y sumalo con \`zero line add <ruta> --name ${lineName}\`.`,
+    };
+  }
+  try {
+    const detected = detectCommands(dir);
+    const entry = { name: lineName, repo: dir, baseBranch: repo.defaultBranch, integrate: "pull-request", setup: input.setup ?? detected.setup, verify: input.verify ?? detected.verify };
+    ctx.config = await editConfig(ctx, (doc) => {
+      if (doc.hasIn(["lines"])) doc.addIn(["lines"], doc.createNode(entry));
+      else doc.setIn(["lines"], doc.createNode([entry]));
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      ...created,
+      text: `Creé el repositorio ${repo.fullName} (${repo.htmlUrl}) y lo cloné en ${dir}, pero no pude sumar la línea: ${reason(err)}\nNo borré nada: cuando esté resuelto, sumala con \`zero line add ${dir} --name ${lineName}\`.`,
+    };
+  }
+  const text = [`Creé el repositorio ${repo.fullName} (${visibility}): ${repo.htmlUrl}`, `Lo cloné en ${dir} y lo sumé como la línea ${lineName}.`];
+  const pedido = input.pedido?.trim();
+  if (!pedido) {
+    text.push(`Pedile trabajo con: zero request "<pedido>" --line ${lineName}`);
+    return { ok: true, ...created, line: lineName, text: text.join("\n") };
+  }
+  const job = requestWork(ctx, { text: pedido, line: lineName }).job;
+  text.push(`Abrí el primer trabajo ${job.id}: lo seguís con zero status ${job.id}.`);
+  return { ok: true, ...created, line: lineName, job: job.id, text: text.join("\n") };
+}
+
+/** `createProject`, or a fake in tests. */
+export type ProjectCreator = (ctx: FactoryContext, input: ProjectInput) => Promise<ProjectResult>;
+
 export function lines(config: FactoryConfig) {
   return config.lines.map((l) => ({ name: l.name, repo: l.repo, baseBranch: l.baseBranch, integrate: l.integrate, verify: l.verify }));
 }
@@ -2680,7 +2834,7 @@ export function remoteChatView(ctx: Pick<FactoryContext, "store"> & Partial<Pick
 export const PENDING_PREFIX = "mcp-pending:";
 export const PENDING_TTL_MS = 15 * 60_000;
 
-/** A delicate action a remote chat asked for, held until the person in charge confirms it. */
+/** A delicate action a chat asked for, held until the person in charge confirms it. */
 export type RemoteAction =
   | { tool: "zero_merge"; args: { target: string } }
   | { tool: "zero_stop"; args: { job?: string } }
@@ -2689,7 +2843,8 @@ export type RemoteAction =
   | { tool: "zero_egress_block"; args: { site: string } }
   | { tool: "zero_update"; args: Record<string, never> }
   /** `askedAt` ties it to the question it was asked for, when the job is on another machine. */
-  | { tool: "zero_answer"; args: { job: string; decision: "approve" | "reject"; note?: string; askedAt?: string } };
+  | { tool: "zero_answer"; args: { job: string; decision: "approve" | "reject"; note?: string; askedAt?: string } }
+  | { tool: "zero_repo_create"; args: { name: string; publico?: boolean; pedido?: string } };
 
 export type PendingRemoteAction = RemoteAction & { id: string; client?: string; clientName?: string; createdAt: string; expiresAt: string; text: string };
 
@@ -2713,10 +2868,15 @@ export function describeRemoteAction(a: RemoteAction): string {
       return "actualizar zero a la última versión de su canal";
     case "zero_answer":
       return `aprobar los archivos protegidos del trabajo ${a.args.job}`;
+    case "zero_repo_create": {
+      // On one line, without control characters: it is shown on the terminal as one row of a list.
+      const pedido = a.args.pedido?.replace(/[\s\p{Cc}]+/gu, " ").trim();
+      return `crear el repositorio ${a.args.publico ? "público" : "privado"} ${a.args.name} en GitHub y sumarlo como línea${pedido ? `, con el primer trabajo "${pedido}"` : ""}`;
+    }
   }
 }
 
-/** Holds a remote chat's delicate action (kv `mcp-pending:<id>`) instead of running it. */
+/** Holds a chat's delicate action (kv `mcp-pending:<id>`) instead of running it. */
 export function holdRemoteAction(ctx: Pick<FactoryContext, "store">, action: RemoteAction, client?: string, now = new Date()): PendingRemoteAction {
   const id = randomBytes(4).toString("hex");
   const known = client ? getClient(ctx.store, client) : undefined;
@@ -2753,7 +2913,7 @@ export function pendingRemoteActions(ctx: Pick<FactoryContext, "store">, now = n
  * Runs a held action once the person in charge confirmed it, through the same operations as the CLI. The record is
  * removed before running, so a second confirmation does nothing; an expired one is only told.
  */
-export async function confirmRemoteAction(ctx: FactoryContext, id: string, opts: { now?: Date; merges?: MergeApiFactory } = {}): Promise<{ ok: boolean; text: string }> {
+export async function confirmRemoteAction(ctx: FactoryContext, id: string, opts: { now?: Date; merges?: MergeApiFactory; project?: ProjectCreator } = {}): Promise<{ ok: boolean; text: string; job?: string }> {
   const key = PENDING_PREFIX + id.trim();
   const raw = /^[0-9a-f]{8}$/.test(id.trim()) ? ctx.store.getKv(key) : undefined;
   if (!raw) return { ok: false, text: `No hay ninguna acción pendiente ${id.trim()}: ya se confirmó, venció o no existe.` };
@@ -2782,6 +2942,12 @@ export async function confirmRemoteAction(ctx: FactoryContext, id: string, opts:
     case "zero_answer": {
       const r = await answerAnywhere(ctx, held.args.job, held.args.decision, held.args.note, held.args.askedAt);
       return { ok: true, text: "sent" in r ? r.sent : formatJob(r.job, { subscription: subscription() }) };
+    }
+    case "zero_repo_create": {
+      const { name, publico, pedido } = held.args;
+      // The person in charge has just confirmed this creation, with its name and visibility in the held text.
+      const r = await (opts.project ?? createProject)(ctx, { name, ...(publico && { publico }), ...(pedido && { pedido }), confirm: async () => true });
+      return { ok: r.ok, text: r.text, ...(r.job && { job: r.job }) };
     }
   }
 }
@@ -2912,8 +3078,8 @@ export async function removePackageLine(ctx: FactoryContext, input: { name: stri
 
 export interface AgentListEntry {
   name: string;
-  /** `factory`: a global agent, for every line; `line`: the line's own; `package`: it came with an installed package, for every line. */
-  origin: "factory" | "line" | "package";
+  /** `factory`: a global agent, for every line; `line`: the line's own; `package`: it came with an installed package, for every line; `zero`: zero's own, on the lines that turn it on. */
+  origin: "factory" | "line" | "package" | "zero";
   /** `build`: it writes, between build and verify. `review`: read-only, after security. */
   type: "review" | "build" | "conflict";
   /** With `build`: it runs only when the change touches one of these globs; empty, on every job. */
@@ -3129,6 +3295,7 @@ export async function removeAgent(ctx: FactoryContext, input: { name: string; li
   if (at < 0) {
     const packaged = ctx.config.loadedPackages?.agents.find((a) => a.name === input.name);
     if (packaged) return `El agente ${input.name} viene del paquete ${packaged.package}: quitalo con \`zero package remove ${packaged.package}\`.`;
+    if (line.performance && input.name === PERFORMANCE_AGENT) return `El agente ${input.name} es el revisor de rendimiento de zero: apagalo con \`performance: false\` en la línea ${line.name} de ${ctx.home.config}.`;
     const global = ctx.config.agents.some((a) => a.name === input.name);
     return global
       ? `El agente ${input.name} es global (vale para todas las líneas): quitalo de \`agents\` en ${ctx.home.config}.`
@@ -3526,6 +3693,45 @@ export async function waitUnjamStart(ctx: FactoryContext, requestedAt: string, w
     waited += step;
   }
   return { started: false, text: "La corrida del destrabador sigue pendiente: corre en la próxima pasada del daemon." };
+}
+
+/**
+ * Asks the daemon for one performance audit of a line as soon as it can, whatever the factory is doing: it reads the
+ * code as it is with the `zero:performance` checklist and leaves proposals that wait for the person in charge. At
+ * most one pending in the factory; a refusal writes nothing.
+ */
+export function requestPerformanceAudit(ctx: FactoryContext, line: string, now = new Date()): StationRunResult {
+  const name = line.trim();
+  const pending = readPerformanceAuditRequest(ctx.store);
+  if (pending) return { ok: false, reason: `ya hay una auditoría de rendimiento pendiente para ${pending.line}, pedida el ${pending.requestedAt}` };
+  if (ctx.store.getKv(ANDON_KEY) === "on") return { ok: false, reason: "la fábrica está detenida (andon); volvé a pedirla cuando la reanudes" };
+  if (budgetState(ctx.store, ctx.config, now).reached) return { ok: false, reason: "se alcanzó el presupuesto" };
+  if (!name) return { ok: false, reason: `falta la línea a auditar. Líneas: ${ctx.config.lines.filter((l) => !l.package).map((l) => l.name).join(", ") || "ninguna"}` };
+  const problem = auditProblem(ctx, name);
+  if (problem) return { ok: false, reason: problem };
+  const requestedAt = now.toISOString();
+  ctx.store.setKv(PERFORMANCE_AUDIT_REQUEST_KEY, JSON.stringify({ requestedAt, line: name } satisfies PerformanceAuditRequest));
+  return { ok: true, text: `Auditoría de rendimiento pedida para ${name}: corre una vez en la próxima pasada y deja propuestas que esperan tu aprobación.`, requestedAt };
+}
+
+/** Like `waitStationStart`, for the audit asked for at `requestedAt`; one that already ended says how at once. */
+export async function waitPerformanceAudit(ctx: FactoryContext, requestedAt: string, wait: StationWait): Promise<{ started: boolean; text: string }> {
+  const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const pollMs = wait.pollMs ?? 1000;
+  let waited = 0;
+  for (;;) {
+    const run = readPerformanceAuditRun(ctx.store);
+    if (run?.asked === requestedAt) {
+      if (run.endedAt && run.outcome === "ok") return { started: true, text: `La auditoría terminó con ${run.proposals} propuesta${run.proposals === 1 ? "" : "s"}${run.reason ? ` (${run.reason})` : ""}. Mirala${run.proposals === 1 ? "" : "s"} en zero proposals.` };
+      if (run.endedAt) return { started: Boolean(run.startedAt), text: `La auditoría ${run.startedAt ? "no terminó" : "no corrió"}: ${run.reason ?? "sin motivo registrado"}.` };
+      if (run.startedAt) return { started: true, text: `La auditoría empezó (${hourMinute(run.startedAt)}). Sus propuestas aparecen en zero proposals.` };
+    }
+    if (waited >= wait.timeoutMs) break;
+    const step = Math.min(pollMs, wait.timeoutMs - waited);
+    await sleep(step);
+    waited += step;
+  }
+  return { started: false, text: "La auditoría de rendimiento sigue pendiente: corre en la próxima pasada del daemon." };
 }
 
 /**

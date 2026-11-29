@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { inspectBox, saveBoxStatus, setupBox } from "./box/index.js";
 import { installedRuntimes, responds } from "./box/runtime.js";
 import { SecretStore } from "./keychain.js";
-import { addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answerAnywhere, briefing, decideProposal, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, reviveDaemon, removeAgent, requestStationRun, requestUnjam, requestUpdate, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, waitUpdate, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, githubJoin, jobText, joinFactory, openFactory, panelLinks, proposalsElsewhere, requestAnywhere, resume, retryJob, guestList, guestLog, inviteGuest, revokeGuest, setEgressMode, setEgressRule, setIssueIntake, setAutostart, setPriority, setRemotePanel, shutdownFactory, releaseVersion, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
+import { addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, createProject, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answerAnywhere, briefing, decideProposal, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, reviveDaemon, removeAgent, requestStationRun, requestUnjam, requestPerformanceAudit, requestUpdate, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, waitPerformanceAudit, waitUpdate, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, githubJoin, jobText, joinFactory, openFactory, panelLinks, proposalsElsewhere, requestAnywhere, resume, retryJob, guestList, guestLog, inviteGuest, revokeGuest, setEgressMode, setEgressRule, setIssueIntake, setAutostart, setPriority, setRemotePanel, shutdownFactory, releaseVersion, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
 import { syncAutostart } from "./autostart.js";
 import { onSubscription } from "./budget.js";
 import { findLine } from "./config.js";
@@ -67,6 +67,9 @@ Uso diario (también desde el chat):
                                  y fuera del turno nocturno, hasta research.usdPerRun; responde cuando la corrida empezó
                                  (o, pasados 2 minutos, que sigue pendiente); con --esperar, se queda hasta que termina y
                                  muestra sus notas
+  zero rendimiento <línea>       Audita ahora el rendimiento del código de la línea con la lista de controles de zero y
+                                 deja propuestas ordenadas por impacto, que esperan tu aprobación: no construye nada;
+                                 responde cuando la auditoría empezó (o, pasados 2 minutos, que sigue pendiente)
   zero briefing [--days N]       Informe: producción, costo, aprendizajes, pendientes
   zero informe [línea] [--mes AAAA-MM] [--html]
                                  Informe mensual por línea, para compartir (por defecto el mes anterior, todas las líneas); --html lo guarda en ZERO_HOME/reports y muestra la ruta
@@ -108,6 +111,12 @@ Panel en el navegador:
 
 Fábrica:
   zero line add [ruta]           Agrega un repositorio como línea   [--name <nombre>]
+  zero repo crear <nombre|cuenta/nombre> [--publico] [--pedido "<texto>"] [--verify "<comando>"]... [--setup "<comando>"]... [-y]
+                                 Crea el repositorio en GitHub (privado salvo --publico), lo clona en ZERO_HOME/projects, lo suma
+                                 como línea (con pull requests) y abre el primer trabajo con --pedido; muestra el plan y pide tu
+                                 confirmación (sin terminal y sin --yes no crea nada)
+  zero repo crear <nombre> --coordinacion [-y]
+                                 Crea el repositorio privado de coordinación de la fábrica distribuida y une esta máquina
   zero agent list [--line <nombre>]   Agentes a medida de cada línea, en el orden en que corren
   zero agent add <nombre> --line <línea> [--informativo] [--tipo review|build|conflict] [--archivos <patrón>]...
                                  Suma un agente a la línea (crea .zero/agents/<nombre>.md con una plantilla): revisor de
@@ -157,12 +166,12 @@ Fábrica:
                                  el túnel del panel; cada conexión nueva la aprobás vos en el panel
   zero mcp clients               Chats remotos conectados: nombre, permisos, cuándo los aprobaste y su último uso
   zero mcp revoke <cliente>      Desconecta un chat remoto: sus tokens dejan de servir en el momento
-  zero mcp pendientes            Acciones delicadas que pidió un chat remoto (fundir, detener, aprobar…) y esperan tu confirmación
+  zero mcp pendientes            Acciones delicadas que pidió un chat (fundir, detener, aprobar, crear un repositorio…) y esperan tu confirmación
   zero mcp confirmar <id>        Hace una de esas acciones (vencen a los 15 minutos)
 
 Directorio de la fábrica: ZERO_HOME (por defecto ~/.zero)`;
 
-/** How long `zero package run`, `zero destrabar`, `zero investigar` and `zero actualizar` wait for the daemon to take what was asked before saying it is still pending. */
+/** How long `zero package run`, `zero destrabar`, `zero investigar`, `zero rendimiento` and `zero actualizar` wait for the daemon to take what was asked before saying it is still pending. */
 const STATION_WAIT_MS = 120_000;
 
 async function main(argv: string[]): Promise<number> {
@@ -194,6 +203,10 @@ async function main(argv: string[]): Promise<number> {
       alcance: { type: "string", multiple: true },
       todo: { type: "boolean" },
       pedido: { type: "string" },
+      publico: { type: "boolean" },
+      coordinacion: { type: "boolean" },
+      verify: { type: "string", multiple: true },
+      setup: { type: "string", multiple: true },
       esperar: { type: "boolean" },
       detach: { type: "boolean" },
       yes: { type: "boolean", short: "y" },
@@ -423,6 +436,17 @@ async function main(argv: string[]): Promise<number> {
         console.log((await waitResearchEnd(ctx, r.requestedAt)).text);
         return 0;
       }
+      case "rendimiento": {
+        const r = requestPerformanceAudit(ctx, rest[0] ?? values.line ?? "");
+        if (!r.ok) {
+          console.log(r.reason);
+          return 1;
+        }
+        console.log(r.text);
+        if (await ensureDaemon(ctx)) console.log("La fábrica estaba apagada: la encendí.");
+        console.log((await waitPerformanceAudit(ctx, r.requestedAt, { timeoutMs: STATION_WAIT_MS })).text);
+        return 0;
+      }
       case "resume":
         resume(ctx);
         console.log("Fábrica reanudada.");
@@ -522,6 +546,7 @@ async function main(argv: string[]): Promise<number> {
         if (action === "confirmar" && arg) {
           const r = await confirmRemoteAction(ctx, arg);
           console.log(r.text);
+          if (r.job && (await ensureDaemon(ctx))) console.log("La fábrica estaba apagada: la encendí.");
           return r.ok ? 0 : 1;
         }
         break;
@@ -712,6 +737,28 @@ async function main(argv: string[]): Promise<number> {
         if (rest[0] !== "on" && rest[0] !== "off") throw new Error("Indicá on u off: zero autostart on|off");
         console.log((await setAutostart(ctx, rest[0] === "on")).message);
         return 0;
+      }
+      case "repo": {
+        if (rest[0] !== "crear") break;
+        if (!rest[1]) throw new Error("Indicá el nombre: zero repo crear <nombre|cuenta/nombre>");
+        const ask = interactiveConfirm();
+        try {
+          const r = await createProject(ctx, {
+            name: rest[1],
+            publico: values.publico,
+            coordination: values.coordinacion,
+            pedido: values.pedido,
+            verify: values.verify,
+            setup: values.setup,
+            confirm: values.yes ? async () => true : ask.confirm,
+            say: (text) => console.log(text),
+          });
+          console.log(r.text);
+          if (r.job && (await ensureDaemon(ctx))) console.log("La fábrica estaba apagada: la encendí.");
+          return r.ok ? 0 : 1;
+        } finally {
+          ask.close();
+        }
       }
       case "unirse": {
         // git runs on its own, so Ctrl+C has to reach it too.

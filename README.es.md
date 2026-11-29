@@ -91,6 +91,7 @@ zero actualizar                # pasa zero ahora a la última versión de su can
 zero liberar [<commit>] [<version>] [--line <line>]   # publica una versión para las instalaciones del canal estable
 zero tren <line> [<number>...]   # funde de a uno los pull requests trabados de la línea, el más viejo primero
 zero investigar "<topic>" [--line <line>]   # una investigación en la web ahora sobre un tema, sin esperar a la noche
+zero rendimiento <line>        # auditoría de rendimiento del código de la línea ahora: propuestas por impacto, nada se construye
 zero stop [id]                 # andon: para un trabajo o toda la fábrica · zero resume
 zero line add <path>           # agregar otro proyecto
 zero start [--detach] · zero shutdown
@@ -120,6 +121,7 @@ Desde el chat se hace lo mismo con estas herramientas:
 - `zero_merge`: funde un pull request que entregó la fábrica, cuando GitHub dice que está listo
 - `zero_egress`: salidas a internet
 - `zero_egress_block`: bloquea un sitio (salidas a internet)
+- `zero_repo_create`: pide crear un proyecto nuevo en GitHub; no se crea nada hasta que lo confirmes
 
 ### Encender al iniciar sesión (`autostart`)
 
@@ -132,6 +134,15 @@ Con `autostart: true` en el archivo de la fábrica, zero registra su arranque al
 
 Si la fábrica se cae sin un `zero shutdown` (la máquina se reinició, el proceso murió) con trabajos en curso o en cola, la vuelve a encender lo próximo que corra: el arranque al iniciar sesión, el servidor MCP cuando tu chat lo abre o cualquier comando `zero`, que avisa `La fábrica se había caído con trabajo pendiente: la volví a encender.` Los trabajos se retoman desde su checkpoint. Una fábrica que apagaste a propósito queda apagada. `zero status` distingue los dos casos: `apagada a propósito desde HH:MM`, o `se cayó` con su último latido y cuántos trabajos quedaron en curso.
 
+### Proyecto nuevo (`zero repo crear`)
+
+```sh
+zero repo crear demo-acme --pedido "Demo web para Acme con turnos online"
+zero repo crear zero-coord --coordinacion
+```
+
+Para arrancar un proyecto desde cero, `zero repo crear <nombre|cuenta/nombre>` crea el repositorio en GitHub (privado salvo que pases `--publico`), lo clona en `ZERO_HOME/projects/<línea>` y lo suma como línea nueva que entrega con pull requests, con los comandos `--setup` y `--verify` que le des (o los que detecte en el clon). Con `--pedido "..."` además abre el primer trabajo con ese texto, que recorre la línea como cualquier otro. Crear un repositorio se ve desde afuera y no se deshace fácil, así que zero primero te muestra el plan (nombre, visibilidad y carpeta) y lo crea solo cuando confirmás (o con `--yes`); sin terminal y sin `--yes` no crea nada, y ningún agente ni estación crea uno por su cuenta. Si GitHub se niega, zero te dice por qué: el token no tiene permiso para crear repositorios (Administration con escritura en un token fine-grained, el scope `repo` en uno clásico, o ser miembro de la organización), el token es inválido o está vencido, o el nombre ya está tomado. Si falla el clon, el repositorio queda en GitHub y zero te da su URL. Con `--coordinacion` crea el repositorio privado de coordinación de una fábrica distribuida y une esta máquina a esa fábrica, sin clonarlo ni sumar una línea. Desde el chat, `zero_repo_create` (nombre, `publico` y `pedido`) no crea nada en el momento, ni siquiera desde un chat de esta máquina: espera tu confirmación con `zero mcp confirmar <id>` o en la pestaña "Chat remoto" del panel.
+
 ### Varias máquinas (`zero unirse`)
 
 ```sh
@@ -139,7 +150,7 @@ gh repo create me/zero-coord --private --add-readme   # una sola vez; --add-read
 zero unirse me/zero-coord                             # en cada máquina
 ```
 
-Una fábrica puede vivir en más de una de tus máquinas. Creá un repositorio privado de GitHub para la coordinación y corré `zero unirse <cuenta/repo>` en cada máquina: zero comprueba que el repositorio sea privado (rechaza uno público o uno que no puede leer) y escribe en el archivo de la fábrica solo `distributed: { repository }`. Sin repositorio, o con uno que no puede usar, explica cómo crearlo; zero no crea nada por su cuenta. Los secretos quedan en el almacén de cada máquina y nunca viajan por ese repositorio. Reiniciá la fábrica (`zero shutdown` y `zero start`) después de unirte.
+Una fábrica puede vivir en más de una de tus máquinas. Creá un repositorio privado de GitHub para la coordinación (o dejá que `zero repo crear <nombre> --coordinacion` lo cree y una esta máquina) y corré `zero unirse <cuenta/repo>` en cada máquina: zero comprueba que el repositorio sea privado (rechaza uno público o uno que no puede leer) y escribe en el archivo de la fábrica solo `distributed: { repository }`. Sin repositorio, o con uno que no puede usar, explica cómo crearlo; zero no crea nada por su cuenta. Los secretos quedan en el almacén de cada máquina y nunca viajan por ese repositorio. Reiniciá la fábrica (`zero shutdown` y `zero start`) después de unirte.
 
 ```yaml
 distributed:
@@ -425,11 +436,30 @@ Con `checkDependencies: true` en una línea, después de la verificación y ante
 - **Sin red.** Si un servicio no responde en 10 segundos o responde con un error, los paquetes quedan como no verificados (en la traza, el log y el prompt de seguridad) y la línea sigue.
 - **Qué no se consulta.** Lo que el lock resuelve fuera del registro público de npm (git, archivos locales, enlaces, otros registros) y las specs de `package.json` que no son rangos del registro. Por ahora cubre solo npm.
 
+### Revisión de rendimiento (`performance`)
+
+Las apps hechas con IA suelen andar lentas por motivos conocidos: consultas sin paginar o sin índices, consultas repetidas en un bucle (N+1), nada de caché, archivos estáticos sin CDN, imágenes sin optimizar, todo el JavaScript en un solo paquete, trabajos pesados dentro de la respuesta en vez de una cola en segundo plano. zero trae una lista de controles de esos problemas, la skill `zero:performance`, armada desde documentación oficial (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), con cómo detectar cada uno en el código y cómo arreglarlo. `build` tiene siempre la regla de no introducirlos.
+
+Con `performance: true` en una línea:
+
+- **`build` recibe la lista.** La skill `zero:performance` se suma a sus skills en esa línea, con cualquier motor.
+- **Un revisor de rendimiento lee cada cambio.** El agente `performance` propio de zero corre después de `security` y antes de los demás revisores de la línea, en solo lectura, con la lista, y marca los problemas que agrega el cambio con el archivo, la línea y el arreglo concreto. Sus instrucciones son las de zero (`agents/performance.md` de su instalación), nunca las del repositorio.
+- **Solo frenan los problemas graves.** Como en `review`, solo un hallazgo verificado alto o crítico con confianza 8 o más devuelve el cambio a `build`; lo demás queda registrado y el cambio sigue.
+
+En una línea con la opción prendida (o en los globales, si alguna línea la tiene prendida), ningún otro agente puede llamarse `performance`.
+
+**Auditoría a demanda.** `zero rendimiento <línea>` revisa el código actual de la línea con la misma lista, en cualquier línea que no sea de un paquete, tenga o no la opción. Corre una vez apenas puede, con trabajos en cola o en marcha, sin ocupar el lugar de un trabajo: un agente en solo lectura con la skill `zero:performance` lee el repositorio y zero se queda con a lo sumo 5 propuestas, ordenadas de mayor a menor impacto, cada una con su impacto, el control, los archivos y el arreglo concreto (sin repetir los títulos de otras propuestas y sin tocar rutas protegidas). Te esperan en `zero proposals`, sea cual sea la autonomía de la línea: la auditoría nunca construye nada sin tu aprobación. En la fábrica puede haber una sola pendiente; con el andon prendido o el presupuesto alcanzado se rechaza.
+
+```sh
+zero rendimiento tienda      # audita la línea ahora; después, zero proposals
+```
+
 ## Panel en el navegador
 
 Con la fábrica en marcha, el panel muestra:
 - el estado de la fábrica;
 - los pedidos (pestaña "Pedidos"): un formulario con línea, tipo (función nueva, arreglo, seguridad, diseño, documentación u otro; el tipo le llega a la fábrica dentro del pedido), título y descripción, y debajo todos los pedidos con su estado, línea y antigüedad, filtros por línea y estado, y en cada pedido un enlace a su detalle y traza, los botones para responder su pregunta pendiente y un botón para frenarlo (pide confirmación antes);
+- el formulario "Proyecto nuevo" (enlazado desde "Resumen" y "Pedidos"): nombre, público o privado, primer pedido y comandos de verificación; los revisa, muestra qué va a hacer y crea el repositorio recién cuando confirmás en la página siguiente;
 - las preguntas, con botones para aprobar o rechazar;
 - la traza de cada trabajo;
 - las salidas a internet y el informe;
@@ -496,7 +526,7 @@ zero mcp remote off            # lo apaga
 - zero es su propio servidor de autorización OAuth 2.1, con PKCE (S256) y registro dinámico de clientes. Cada conexión nueva la aprobás vos en la página del panel, con tu clave; el chat nunca recibe una contraseña.
 - Los tokens de acceso duran 1 hora y los de renovación 7 días, y rotan en cada uso. zero guarda solo su hash SHA-256.
 - Dos permisos: leer (estado, trazas, propuestas, investigación, informes) y actuar (pedir trabajos, responder).
-- Fundir, detener, descartar trabajos, aprobar propuestas o archivos protegidos, bloquear sitios y actualizar zero desde el chat no hacen nada en el momento: esperan tu confirmación en la pestaña "Chat remoto" del panel o con `zero mcp confirmar`.
+- Fundir, detener, descartar trabajos, aprobar propuestas o archivos protegidos, bloquear sitios, crear repositorios y actualizar zero desde el chat no hacen nada en el momento: esperan tu confirmación en la pestaña "Chat remoto" del panel o con `zero mcp confirmar`.
 - La pestaña "Chat remoto" lista los chats conectados, los revoca (pide confirmación antes) y confirma las acciones retenidas.
 - La dirección del túnel rápido cambia cada vez que se reinicia, así que entonces hay que actualizar el conector del chat.
 
@@ -624,6 +654,7 @@ lines:
     signature: off            # opcional: la firma propia de esta línea, reemplaza la global
     allowedArtifacts: ["media/**"]   # opcional: rutas que esta línea versiona aunque parezcan producto de la operación
     checkDependencies: false  # opcional: consulta a OSV y deps.dev por las dependencias npm nuevas antes de la revisión
+    performance: false        # opcional: el revisor de rendimiento de zero después de seguridad, y su lista de controles para build
 ```
 
 Las skills se asignan también con `zero skill add <skill> --station <agente> [--line <línea>]`, `zero skill remove …` y `zero skill list` (el chat no las cambia). Con Claude se activan de forma nativa y el agente ve solo esas; con otros motores, zero agrega el texto del SKILL.md a sus instrucciones. Nunca cambian las herramientas de un agente: los de solo lectura leen la skill pero no ejecutan sus scripts, y en la caja se montan como solo lectura. Si una skill no está instalada, `zero status` lo avisa y el agente trabaja sin ella.

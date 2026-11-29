@@ -15,12 +15,13 @@ import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
 import type { PullRequestsFactory } from "../tracker.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
-import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, prRefresh, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
+import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideNightShift, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
-import { blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema } from "./review.js";
+import { blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
+import { publicText } from "../public-text.js";
 import {
   capabilityExists,
   changeName,
@@ -302,7 +303,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
       return integrate(line, copy, {
         jobId,
         title: spec.title,
-        body: deliveryBody(spec, job!, store, lineSignature(config, line), line.deploy !== undefined),
+        body: deliveryBody(spec, job!, store, lineSignature(config, line), line.deploy !== undefined, config.lines.map((l) => l.repo)),
         signature: lineSignature(config, line),
         scratchDir: join(deps.home.worktrees, line.name),
         author: commitAuthor(config, line),
@@ -650,20 +651,26 @@ const remaining = (deps: RunnerDeps, job: Job) => Math.max(job.budgetUsd + (job.
 /** The dollar cap of the next call: none on a subscription, whose real limit is the plan itself. */
 const callCap = (deps: RunnerDeps, job: Job, choice: EngineChoice) => (choice.billing === "subscription" ? undefined : remaining(deps, job));
 
+/** Whether the engine refused the call itself: its plan or credit ran out, or its session expired. */
+function engineOut(run: AgentRun<unknown>): boolean {
+  return run.quota?.limited === true || run.signedOut === true;
+}
+
 /**
- * Whether a call the plan cut short goes on with another engine of the
- * station's chain, in the same attempt. Each replacement is tried at most once.
+ * Whether a call the plan cut short (or its engine's expired session refused)
+ * goes on with another engine of the station's chain, in the same attempt.
+ * Each replacement is tried at most once.
  */
 function goesOn(deps: RunnerDeps, run: AgentRun<unknown>, station: Who, switched: number): boolean {
-  if (!run.quota?.limited || switched >= chainOf(deps, station).length - 1) return false;
+  if (!engineOut(run) || switched >= chainOf(deps, station).length - 1) return false;
   const next = choose(deps, station);
   if (next.available) log.info("engine quota or credit used up; going on with a replacement", { station: nameOf(station), engine: next.engine });
   return next.available;
 }
 
-/** Stops the job when the plan refused the call; it resumes from the same station once the plan renews. */
+/** Stops the job when the plan (or an expired session) refused the call; it resumes from the same station once the engine is back. */
 function quotaStop(run: AgentRun<unknown>): void {
-  if (run.quota?.limited) throw new Interrupted("quota");
+  if (engineOut(run)) throw new Interrupted("quota");
 }
 
 /**
@@ -706,13 +713,30 @@ export function closingIssue(job: Job, store?: Pick<Store, "getProposal">): numb
 }
 
 /**
- * What the pull request says: the plain spec, the issue it closes (its own, or its proposal's), and what the job cost.
+ * What the pull request says: the plain spec, what the performance reviewer noted without blocking, the issue it closes (its own, or its proposal's), and what the job cost.
  * On a line with `deploy` the issue is only referenced: zero closes it once the deployment is confirmed.
  */
-export function deliveryBody(spec: Spec, job: Job, store?: Pick<Store, "getProposal">, signature?: Signature, deploy = false): string {
+export function deliveryBody(spec: Spec, job: Job, store?: Pick<Store, "getProposal" | "getKv">, signature?: Signature, deploy = false, repos: string[] = []): string {
   const issue = closingIssue(job, store);
   const closes = issue !== undefined ? `\n\n${deploy ? "Refs" : "Closes"} #${issue}` : "";
-  return signText(`${plainSpec(spec)}${closes}\n\n---\nGenerado por zero · trabajo ${job.id} · costo estimado $${job.costUsd.toFixed(2)}`, signature);
+  return signText(`${plainSpec(spec)}${performanceSection(store, job.id, repos)}${closes}\n\n---\nGenerado por zero · trabajo ${job.id} · costo estimado $${job.costUsd.toFixed(2)}`, signature);
+}
+
+/** The performance reviewer's non-blocking findings as a section of the pull request, cleaned like any published text; empty without any. */
+function performanceSection(store: Pick<Store, "getKv"> | undefined, jobId: string, repos: string[]): string {
+  const saved = store?.getKv(performanceFindingsKey(jobId));
+  if (!saved) return "";
+  let findings: Finding[];
+  try {
+    findings = JSON.parse(saved) as Finding[];
+  } catch {
+    log.warn("unreadable performance findings; left out of the pull request", { job: jobId });
+    return "";
+  }
+  if (!findings.length) return "";
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  const items = findings.map((f) => `- [${f.severity}] \`${f.file}:${f.line}\`: ${oneLine(f.problem)} → ${oneLine(f.fix)}`);
+  return `\n\n${publicText(`## Rendimiento\nEl revisor de rendimiento no frenó el cambio por esto, pero conviene mirarlo:\n${items.join("\n")}`, repos).text}`;
 }
 
 /**
@@ -933,6 +957,8 @@ async function buildLoop(
     };
 
     if (!resuming) {
+      // A new attempt's performance review starts from nothing: what an earlier one noted no longer describes the change.
+      store.deleteKv(performanceFindingsKey(jobId));
       job = store.updateJob(jobId, { attempt, station: "build" });
       const run = await tracer.within("zero.station.build", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "build" } }, async (span) => {
         for (let switched = 0; ; switched++) {
@@ -969,7 +995,7 @@ async function buildLoop(
         attemptSpan.end("error", { "error.message": "interrupted" });
         throw new Interrupted(reasonOf(signal));
       }
-      if (run.quota?.limited) {
+      if (engineOut(run)) {
         // The plan cut the call short: this attempt does not count, and the build is redone after the renewal.
         copy.discardChanges();
         store.updateJob(jobId, { attempt: attempt - 1 });
@@ -1073,7 +1099,7 @@ async function buildLoop(
           attemptSpan.end("error", { "error.message": "interrupted" });
           throw new Interrupted(reasonOf(signal));
         }
-        if (run.quota?.limited) {
+        if (engineOut(run)) {
           // The plan cut the call short: the attempt and the station stay, so only this agent runs again after the renewal.
           copy.discardChanges();
           attemptSpan.end("error", { "error.message": "engine quota or credit used up" });
@@ -1195,7 +1221,7 @@ async function buildLoop(
         own = customRun(agent, loaded.text);
       }
       const ask = agent
-        ? `You are this project's own "${agent.name}" agent. Check the change with \`git diff ${copy.base}...HEAD\`, only for what your instructions cover. You are read-only: anything you write is discarded.`
+        ? `${agent.origin === "zero" ? `You are zero's own "${agent.name}" reviewer.` : `You are this project's own "${agent.name}" agent.`} Check the change with \`git diff ${copy.base}...HEAD\`, only for what your instructions cover. You are read-only: anything you write is discarded.`
         : `${station === "security" ? "Check the change for security problems" : "Review the change"} with \`git diff ${copy.base}...HEAD\`.`;
       await ensureHolds(deps, attemptSpan);
       store.updateJob(jobId, { station });
@@ -1229,13 +1255,13 @@ async function buildLoop(
             tryNo--;
             continue;
           }
-          if (run.quota?.limited) attemptSpan.end("error", { "error.message": "engine quota or credit used up" });
+          if (engineOut(run)) attemptSpan.end("error", { "error.message": "engine quota or credit used up" });
           quotaStop(run);
           if (signal.aborted || (run.ok && run.output)) {
             if (!run.output) return undefined;
             const { valid, invalid } = checkCitations(copy.cwd, run.output.findings);
             span.set({ "zero.findings": valid.length, "zero.citations.invalid": invalid.length, "zero.findings.low_confidence": lowConfidence(valid).length });
-            return { review: run.output, blocking: blockingFindings(valid) };
+            return { review: run.output, valid, blocking: blockingFindings(valid) };
           }
         }
         return undefined;
@@ -1248,7 +1274,14 @@ async function buildLoop(
       }
       await learn(reviewed.review.learnings);
       // An informative custom agent only reports: its findings never reject the change.
-      if (reviewed.blocking.length && (!agent || agent.blocking)) {
+      const blocks = reviewed.blocking.length > 0 && (!agent || agent.blocking);
+      // What zero's performance reviewer notes without blocking goes in the pull request; a rejected run leaves nothing.
+      if (agent?.origin === "zero" && agent.name === "performance") {
+        const notes = blocks ? [] : reviewed.valid.filter((f) => !reviewed.blocking.includes(f));
+        if (notes.length) store.setKv(performanceFindingsKey(jobId), JSON.stringify(notes));
+        else store.deleteKv(performanceFindingsKey(jobId));
+      }
+      if (blocks) {
         failAttempt(findingsFeedback(reviewed.blocking, station));
         rejected = true;
         break;
