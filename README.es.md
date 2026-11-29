@@ -121,6 +121,7 @@ Desde el chat se hace lo mismo con estas herramientas:
 - `zero_merge`: funde un pull request que entregó la fábrica, cuando GitHub dice que está listo
 - `zero_egress`: salidas a internet
 - `zero_egress_block`: bloquea un sitio (salidas a internet)
+- `zero_repo_create`: pide crear un proyecto nuevo en GitHub; no se crea nada hasta que lo confirmes
 
 ### Encender al iniciar sesión (`autostart`)
 
@@ -133,6 +134,15 @@ Con `autostart: true` en el archivo de la fábrica, zero registra su arranque al
 
 Si la fábrica se cae sin un `zero shutdown` (la máquina se reinició, el proceso murió) con trabajos en curso o en cola, la vuelve a encender lo próximo que corra: el arranque al iniciar sesión, el servidor MCP cuando tu chat lo abre o cualquier comando `zero`, que avisa `La fábrica se había caído con trabajo pendiente: la volví a encender.` Los trabajos se retoman desde su checkpoint. Una fábrica que apagaste a propósito queda apagada. `zero status` distingue los dos casos: `apagada a propósito desde HH:MM`, o `se cayó` con su último latido y cuántos trabajos quedaron en curso.
 
+### Proyecto nuevo (`zero repo crear`)
+
+```sh
+zero repo crear demo-acme --pedido "Demo web para Acme con turnos online"
+zero repo crear zero-coord --coordinacion
+```
+
+Para arrancar un proyecto desde cero, `zero repo crear <nombre|cuenta/nombre>` crea el repositorio en GitHub (privado salvo que pases `--publico`), lo clona en `ZERO_HOME/projects/<línea>` y lo suma como línea nueva que entrega con pull requests, con los comandos `--setup` y `--verify` que le des (o los que detecte en el clon). Con `--pedido "..."` además abre el primer trabajo con ese texto, que recorre la línea como cualquier otro. Crear un repositorio se ve desde afuera y no se deshace fácil, así que zero primero te muestra el plan (nombre, visibilidad y carpeta) y lo crea solo cuando confirmás (o con `--yes`); sin terminal y sin `--yes` no crea nada, y ningún agente ni estación crea uno por su cuenta. Si GitHub se niega, zero te dice por qué: el token no tiene permiso para crear repositorios (Administration con escritura en un token fine-grained, el scope `repo` en uno clásico, o ser miembro de la organización), el token es inválido o está vencido, o el nombre ya está tomado. Si falla el clon, el repositorio queda en GitHub y zero te da su URL. Con `--coordinacion` crea el repositorio privado de coordinación de una fábrica distribuida y une esta máquina a esa fábrica, sin clonarlo ni sumar una línea. Desde el chat, `zero_repo_create` (nombre, `publico` y `pedido`) no crea nada en el momento, ni siquiera desde un chat de esta máquina: espera tu confirmación con `zero mcp confirmar <id>` o en la pestaña "Chat remoto" del panel.
+
 ### Varias máquinas (`zero unirse`)
 
 ```sh
@@ -140,7 +150,7 @@ gh repo create me/zero-coord --private --add-readme   # una sola vez; --add-read
 zero unirse me/zero-coord                             # en cada máquina
 ```
 
-Una fábrica puede vivir en más de una de tus máquinas. Creá un repositorio privado de GitHub para la coordinación y corré `zero unirse <cuenta/repo>` en cada máquina: zero comprueba que el repositorio sea privado (rechaza uno público o uno que no puede leer) y escribe en el archivo de la fábrica solo `distributed: { repository }`. Sin repositorio, o con uno que no puede usar, explica cómo crearlo; zero no crea nada por su cuenta. Los secretos quedan en el almacén de cada máquina y nunca viajan por ese repositorio. Reiniciá la fábrica (`zero shutdown` y `zero start`) después de unirte.
+Una fábrica puede vivir en más de una de tus máquinas. Creá un repositorio privado de GitHub para la coordinación (o dejá que `zero repo crear <nombre> --coordinacion` lo cree y una esta máquina) y corré `zero unirse <cuenta/repo>` en cada máquina: zero comprueba que el repositorio sea privado (rechaza uno público o uno que no puede leer) y escribe en el archivo de la fábrica solo `distributed: { repository }`. Sin repositorio, o con uno que no puede usar, explica cómo crearlo; zero no crea nada por su cuenta. Los secretos quedan en el almacén de cada máquina y nunca viajan por ese repositorio. Reiniciá la fábrica (`zero shutdown` y `zero start`) después de unirte.
 
 ```yaml
 distributed:
@@ -447,6 +457,7 @@ zero rendimiento tienda      # audita la línea ahora; después, zero proposals
 Con la fábrica en marcha, el panel muestra:
 - el estado de la fábrica;
 - los pedidos (pestaña "Pedidos"): un formulario con línea, tipo (función nueva, arreglo, seguridad, diseño, documentación u otro; el tipo le llega a la fábrica dentro del pedido), título y descripción, y debajo todos los pedidos con su estado, línea y antigüedad, filtros por línea y estado, y en cada pedido un enlace a su detalle y traza, los botones para responder su pregunta pendiente y un botón para frenarlo (pide confirmación antes);
+- el formulario "Proyecto nuevo" (enlazado desde "Resumen" y "Pedidos"): nombre, público o privado, primer pedido y comandos de verificación; los revisa, muestra qué va a hacer y crea el repositorio recién cuando confirmás en la página siguiente;
 - las preguntas, con botones para aprobar o rechazar;
 - la traza de cada trabajo;
 - las salidas a internet y el informe;
@@ -513,7 +524,7 @@ zero mcp remote off            # lo apaga
 - zero es su propio servidor de autorización OAuth 2.1, con PKCE (S256) y registro dinámico de clientes. Cada conexión nueva la aprobás vos en la página del panel, con tu clave; el chat nunca recibe una contraseña.
 - Los tokens de acceso duran 1 hora y los de renovación 7 días, y rotan en cada uso. zero guarda solo su hash SHA-256.
 - Dos permisos: leer (estado, trazas, propuestas, investigación, informes) y actuar (pedir trabajos, responder).
-- Fundir, detener, descartar trabajos, aprobar propuestas o archivos protegidos, bloquear sitios y actualizar zero desde el chat no hacen nada en el momento: esperan tu confirmación en la pestaña "Chat remoto" del panel o con `zero mcp confirmar`.
+- Fundir, detener, descartar trabajos, aprobar propuestas o archivos protegidos, bloquear sitios, crear repositorios y actualizar zero desde el chat no hacen nada en el momento: esperan tu confirmación en la pestaña "Chat remoto" del panel o con `zero mcp confirmar`.
 - La pestaña "Chat remoto" lista los chats conectados, los revoca (pide confirmación antes) y confirma las acciones retenidas.
 - La dirección del túnel rápido cambia cada vez que se reinicia, así que entonces hay que actualizar el conector del chat.
 
