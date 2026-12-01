@@ -104,10 +104,12 @@ Panel en el navegador:
   zero panel invitar <nombre> --solo <paquete | paquete/nombre>... [--alcance <valor>]... [--todo]
                                  Le da a otra persona su propio link al panel, solo con las pestañas y acciones que esos
                                  paquetes ofrecen a invitados; si se reparten por un alcance, con --alcance accede solo
-                                 a esos valores y con --todo a todos. El link se muestra una sola vez
-  zero panel invitados           Invitados activos: qué ven y qué pueden pedir, desde cuándo y su último uso
-  zero panel revocar <nombre>    Corta el acceso de un invitado en el momento
-  zero panel registro [<nombre>]   Qué hizo cada invitado, lo más nuevo primero
+                                 a esos valores y con --todo a todos. Si el paquete se reparte por partes (categorías),
+                                 --parte <parte> es lo mismo que --alcance. --solo acepta también una lista separada por
+                                 comas. El link se muestra una sola vez
+  zero panel invitados           Invitados activos: qué ven y qué pueden pedir, desde cuándo, su último uso y su id
+  zero panel revocar <nombre>    Corta el acceso de un invitado en el momento (también por su id)
+  zero panel registro [<nombre>]   Qué hizo cada invitado, lo más nuevo primero (también por su id)
 
 Fábrica:
   zero line add [ruta]           Agrega un repositorio como línea   [--name <nombre>]
@@ -201,6 +203,7 @@ async function main(argv: string[]): Promise<number> {
       station: { type: "string" },
       solo: { type: "string", multiple: true },
       alcance: { type: "string", multiple: true },
+      parte: { type: "string", multiple: true },
       todo: { type: "boolean" },
       pedido: { type: "string" },
       publico: { type: "boolean" },
@@ -570,7 +573,7 @@ async function main(argv: string[]): Promise<number> {
         }
         if (action === "invitar") {
           if (rest.length > 2) throw new Error('Sobran palabras: poné el nombre entre comillas si tiene espacios y repetí --solo por cada paquete: zero panel invitar "<nombre>" --solo <paquete> --solo <paquete/nombre>');
-          const r = inviteGuest(ctx, { name: arg ?? "", only: values.solo ?? [], values: values.alcance, all: values.todo });
+          const r = inviteGuest(ctx, { name: arg ?? "", only: values.solo ?? [], values: [...(values.alcance ?? []), ...(values.parte ?? [])], all: values.todo });
           if (!r.ok) {
             console.log(`No creé el acceso: ${r.reason}.`);
             return 1;
@@ -590,7 +593,7 @@ async function main(argv: string[]): Promise<number> {
         }
         if (action === "registro" && rest.length <= 2) {
           const events = guestLog(ctx, arg);
-          console.log(events ? formatGuestLog(events) : `Nunca hubo un invitado con el nombre "${arg}".`);
+          console.log(events ? formatGuestLog(events) : `Nunca hubo un invitado con el nombre o el id "${arg}".`);
           return events ? 0 : 1;
         }
         if (action && action !== "rotate") break;

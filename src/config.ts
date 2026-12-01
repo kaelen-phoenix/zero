@@ -660,6 +660,10 @@ export interface PackageGuests {
   run: string[];
   /** Stations with `uploads`, to which a guest may send a file. */
   upload: string[];
+  /** The on-demand stations the manifest offered whole, already counted in `run` and `upload`. */
+  stations?: string[];
+  /** The scope is the items' category: a guest limited to a part sees only the items of that category. */
+  parts?: true;
 }
 
 export interface LoadedPackage {

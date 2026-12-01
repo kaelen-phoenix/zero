@@ -100,6 +100,10 @@ const ManifestGuestsSchema = z
     tabs: z.array(z.string()).default([]),
     run: z.array(z.string()).default([]),
     upload: z.array(z.string()).default([]),
+    /** Stations with `onDemand` offered whole: their run, and their upload when they take files. */
+    stations: z.array(z.string()).optional(),
+    /** A guest may be limited to one category of the tabs' items, instead of a `scope`. */
+    parts: z.boolean().default(false),
   })
   .strict();
 
@@ -272,8 +276,10 @@ function packageTabs(manifest: PackageManifest): PackageTab[] {
 /** What the manifest offers to guests, every name checked against its own tabs and stations. */
 function packageGuests(manifest: PackageManifest): PackageGuests | undefined {
   if (!manifest.guests) return undefined;
-  const { scope, tabs, run, upload } = manifest.guests;
-  for (const [key, names] of Object.entries({ tabs, run, upload })) {
+  const { scope, tabs, stations, parts } = manifest.guests;
+  let { run, upload } = manifest.guests;
+  if (scope && parts) throw new Refused("guests: scope y parts no van juntos, elegí uno");
+  for (const [key, names] of Object.entries({ tabs, run, upload, stations: stations ?? [] })) {
     const repeated = names.find((n, i) => names.indexOf(n) !== i);
     if (repeated !== undefined) throw new Refused(`guests.${key}: "${repeated}" está repetido`);
   }
@@ -285,8 +291,15 @@ function packageGuests(manifest: PackageManifest): PackageGuests | undefined {
   };
   for (const name of run) if (!station("run", name).onDemand) throw new Refused(`guests.run: la estación "${name}" no tiene onDemand: true`);
   for (const name of upload) if (!station("upload", name).uploads) throw new Refused(`guests.upload: la estación "${name}" no tiene uploads`);
-  if (!tabs.length && !run.length && !upload.length) throw new Refused("guests: no ofrece nada, falta al menos un nombre en tabs, run o upload");
-  return { ...(scope && { scope }), tabs, run, upload };
+  for (const name of stations ?? []) {
+    const found = station("stations", name);
+    if (!found.onDemand) throw new Refused(`guests.stations: la estación "${name}" no tiene onDemand: true`);
+    if (!run.includes(name)) run = [...run, name];
+    if (found.uploads && !upload.includes(name)) upload = [...upload, name];
+  }
+  if (!tabs.length && !run.length && !upload.length) throw new Refused("guests: no ofrece nada, falta al menos un nombre en tabs, stations, run o upload");
+  const byPart = parts ? { scope: { name: "parte", title: "Parte" }, parts: true as const } : scope && { scope };
+  return { ...byPart, tabs, run, upload, ...(stations && { stations }) };
 }
 
 /** A package's own data folder in ZERO_HOME, where its stations write and its tabs read. */

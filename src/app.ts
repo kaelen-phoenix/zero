@@ -2679,7 +2679,8 @@ export type GuestInvitationResult = { ok: true; guest: GuestView; key: string; l
 /** What an invitation grants, or why it is refused. */
 function guestGrants(ctx: Pick<FactoryContext, "config">, input: GuestInvitation): { grants: GuestGrant[] } | { reason: string } {
   const option = INVITE_OPTIONS[input.via ?? "cli"];
-  const only = input.only.map((ref) => cleanText(ref)).filter(Boolean);
+  // `--solo a/x,a/y` is the same as `--solo a/x --solo a/y`.
+  const only = input.only.flatMap((ref) => ref.split(",")).map((ref) => cleanText(ref)).filter(Boolean);
   if (!only.length) return { reason: `indicá a qué accede: ${option.only}` };
   const asked = new Map<LoadedPackage, Set<string>>();
   for (const ref of only) {
@@ -2731,16 +2732,18 @@ export function guestList(ctx: Pick<FactoryContext, "store" | "config">): GuestV
 
 /** Removes a guest's access: from then on their key and sessions are worth nothing. */
 export function revokeGuest(ctx: Pick<FactoryContext, "store">, name: string): { ok: boolean; text: string } {
-  const guest = listGuests(ctx.store).find((g) => guestNameKey(g.name) === guestNameKey(name));
+  const guest = listGuests(ctx.store).find((g) => g.id === name.trim()) ?? listGuests(ctx.store).find((g) => guestNameKey(g.name) === guestNameKey(name));
   if (!guest || !removeGuest(ctx.store, guest.id)) return { ok: false, text: `No hay ningún invitado activo con el nombre "${guestLabel(name)}".` };
   recordGuestEvent(ctx.store, guest, { kind: "revoked" });
   return { ok: true, text: `Acceso de ${guest.name} revocado: su clave y sus sesiones dejaron de servir.` };
 }
 
-/** What every guest did, or only those called `name` (revoked ones too), newest first; undefined when nobody had that name. */
+/** What every guest did, or only the one with that id or those called `name` (revoked ones too), newest first; undefined when nobody had that name or id. */
 export function guestLog(ctx: Pick<FactoryContext, "store">, name?: string): GuestEvent[] | undefined {
   if (name === undefined) return ctx.store.listGuestEvents();
-  const ids = new Set([...listGuests(ctx.store), ...ctx.store.guestsWithEvents()].filter((g) => guestNameKey(g.name) === guestNameKey(name)).map((g) => g.id));
+  const known = [...listGuests(ctx.store), ...ctx.store.guestsWithEvents()];
+  const byId = known.filter((g) => g.id === name.trim());
+  const ids = new Set((byId.length ? byId : known.filter((g) => guestNameKey(g.name) === guestNameKey(name))).map((g) => g.id));
   return ids.size ? ctx.store.listGuestEvents([...ids]) : undefined;
 }
 
@@ -3364,7 +3367,7 @@ export function packageTabView(ctx: FactoryContext, pkg: string, tab: string, ca
   const data = readTabData(dir, t);
   const href = `/packages/${encodeURIComponent(p.name)}/${encodeURIComponent(t.name)}`;
   const download = (file: string) => `${href}/files/${file.split("/").map(encodeURIComponent).join("/")}`;
-  const visible = visibleItems(data.items, scopes);
+  const visible = visibleItems(data.items, scopes, scopeField(p));
   const items = (category ? visible.filter((i) => i.category === category) : visible).map((i) => (i.file && dataFile(dir, i.file) ? { ...i, download: download(i.file) } : i));
   const categories = (!scopes && t.categories) || [...new Set(visible.flatMap((i) => (i.category ? [i.category] : [])))];
   return {
@@ -3383,8 +3386,11 @@ export function packageTabView(ctx: FactoryContext, pkg: string, tab: string, ca
 export function packageTabFile(ctx: FactoryContext, pkg: string, tab: string, file: string, scopes?: readonly string[]): string | undefined {
   const p = ctx.config.loadedPackages?.packages.find((x) => x.name === pkg);
   const t = p?.tabs.find((x) => x.name === tab);
-  return p && t ? tabFile(packageDataDir(ctx.home, p.name), t, file, scopes) : undefined;
+  return p && t ? tabFile(packageDataDir(ctx.home, p.name), t, file, scopes, scopeField(p)) : undefined;
 }
+
+/** What a guest's scope values are matched against in a package's items: their category when it gives parts. */
+const scopeField = (p: LoadedPackage): "scope" | "category" => (p.guests?.parts ? "category" : "scope");
 
 export interface PackageView extends Pick<LoadedPackage, "name" | "version" | "dir" | "agents" | "skills"> {
   source: "path" | "npm" | "git";

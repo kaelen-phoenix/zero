@@ -191,6 +191,7 @@ export function formatGuests(guests: GuestView[], now = new Date()): string {
   const rows = guests.flatMap((g) => [
     `${g.name} · acceso creado ${ageText(g.createdAt, now)} · ${g.lastUsedAt ? `último uso ${ageText(g.lastUsedAt, now)}` : "sin uso todavía"}`,
     ...guestAccessText(g).map((line) => `  ${line}`),
+    `  id: ${g.id}`,
   ]);
   return ["Invitados al panel (cortá el acceso de uno con `zero panel revocar <nombre>`):", ...rows].join("\n");
 }

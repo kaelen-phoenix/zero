@@ -24,3 +24,9 @@
 ## 4. Merge with origin/main
 
 - [x] 4.1 Resolve the conflicts by keeping main's guest access (zero-67e0e04c) and dropping this branch's duplicate implementation and its tests (test/panel-guest-model.test.ts, the old test/panel-guests.test.ts).
+
+## 5. Additions on top of zero-67e0e04c
+
+- [x] 5.1 Manifest `guests.stations` and `guests.parts` (src/packages.ts, src/config.ts); category matching for parts in visibleItems/tabFile and packageTabView/packageTabFile.
+- [x] 5.2 `--parte`, comma lists in `--solo`, guest id in formatGuests, revokeGuest and guestLog by id.
+- [x] 5.3 test/panel-guest-parts.test.ts; docs/agents/packages.md, docs/agents/panel.md, README.md and README.es.md; spec rewritten to these additions.
