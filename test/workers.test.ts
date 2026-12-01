@@ -1,5 +1,5 @@
-import { availableParallelism, freemem, totalmem } from "node:os";
-import { describe, expect, it } from "vitest";
+import { availableParallelism, totalmem } from "node:os";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import config from "../vitest.config.js";
 import { testWorkers } from "./workers.js";
 
@@ -7,12 +7,12 @@ const MiB = 2 ** 20;
 const GiB = 2 ** 30;
 
 describe("testWorkers", () => {
-  it("is limited by the CPUs", () => {
-    expect(testWorkers({ cpus: 4, freeMem: 64 * GiB, totalMem: 64 * GiB })).toBe(6);
+  it("is limited by the CPUs, without oversubscribing", () => {
+    expect(testWorkers({ cpus: 4, freeMem: 64 * GiB, totalMem: 64 * GiB })).toBe(4);
   });
 
-  it("is limited by the free memory", () => {
-    expect(testWorkers({ cpus: 16, freeMem: 2 * GiB, totalMem: 64 * GiB })).toBe(4);
+  it("is limited by the free memory, at 1 GiB per worker", () => {
+    expect(testWorkers({ cpus: 16, freeMem: 3 * GiB, totalMem: 64 * GiB })).toBe(3);
   });
 
   it("is limited by the total memory", () => {
@@ -22,20 +22,48 @@ describe("testWorkers", () => {
   it("never goes below 2", () => {
     expect(testWorkers({ cpus: 1, freeMem: 100 * MiB, totalMem: 1 * GiB })).toBe(2);
   });
+
+  it("takes the count from the override", () => {
+    expect(testWorkers({ cpus: 16, freeMem: 64 * GiB, totalMem: 64 * GiB, override: "3" })).toBe(3);
+  });
+
+  it("lets the override go below the floor", () => {
+    expect(testWorkers({ cpus: 16, freeMem: 64 * GiB, totalMem: 64 * GiB, override: "1" })).toBe(1);
+  });
+
+  it.each(["", "0", "-2", "2.5", "abc"])("ignores the invalid override %j", (override) => {
+    expect(testWorkers({ cpus: 4, freeMem: 64 * GiB, totalMem: 64 * GiB, override })).toBe(4);
+  });
 });
 
 describe("vitest.config.ts", () => {
-  it("uses testWorkers for maxWorkers and keeps the timeout", () => {
-    const test = config.test!;
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("uses testWorkers for maxWorkers and keeps the timeout", async () => {
+    vi.stubEnv("ZERO_TEST_WORKERS", undefined);
+    vi.resetModules();
+    const test = (await import("../vitest.config.js")).default.test!;
     expect(test.testTimeout).toBe(120_000);
-    const cpus = availableParallelism();
-    const expected = testWorkers({ cpus, freeMem: freemem(), totalMem: totalmem() });
     const workers = test.maxWorkers;
-    if (workers === expected) return;
-    // Free memory can move between the config's read and this one.
+    // Free memory can move between reads, so only the bounds are checked.
     expect(Number.isInteger(workers)).toBe(true);
     expect(workers).toBeGreaterThanOrEqual(2);
-    expect(workers).toBeLessThanOrEqual(Math.max(2, Math.round(cpus * 1.5)));
+    expect(workers).toBeLessThanOrEqual(Math.max(2, availableParallelism()));
     expect(workers).toBeLessThanOrEqual(Math.max(2, Math.floor(totalmem() / (1.5 * GiB))));
+  });
+
+  it("takes maxWorkers from ZERO_TEST_WORKERS", async () => {
+    vi.stubEnv("ZERO_TEST_WORKERS", "3");
+    vi.resetModules();
+    const test = (await import("../vitest.config.js")).default.test!;
+    expect(test.maxWorkers).toBe(3);
+    expect(test.testTimeout).toBe(120_000);
+  });
+
+  it("is the config vitest loads", () => {
+    expect(config.test?.testTimeout).toBe(120_000);
   });
 });

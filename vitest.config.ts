@@ -7,7 +7,12 @@ export default defineConfig({
     // Line and daemon tests drive real git repositories end to end; on Windows under parallel load they can exceed the 5 s default;
     // the conflict tests take 17–31 s alone and went past 60 s in a whole run.
     testTimeout: 120_000,
-    // Capped by CPUs, free memory and total memory: see test/workers.ts for why.
-    maxWorkers: testWorkers({ cpus: availableParallelism(), freeMem: freemem(), totalMem: totalmem() }),
+    // Capped by CPUs, free memory and total memory, or fixed by ZERO_TEST_WORKERS: see test/workers.ts for why.
+    maxWorkers: testWorkers({
+      cpus: availableParallelism(),
+      freeMem: freemem(),
+      totalMem: totalmem(),
+      override: process.env.ZERO_TEST_WORKERS,
+    }),
   },
 });
