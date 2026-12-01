@@ -8,6 +8,7 @@ import { ANDON_KEY, factoryStatus, guestLog, inviteGuest, packageList, requestSt
 import { formatPackages, formatStatus } from "../src/format.js";
 import { onDemandPass, readStationGuest, readStationRun, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationRunKey, stationUploadKey } from "../src/line/packages.js";
 import { log } from "../src/log.js";
+import { hashSecret } from "../src/mcp/oauth.js";
 import { factoryConfig, packageDataDir } from "../src/packages.js";
 import { guestUpload } from "../src/panel/guest-actions.js";
 import { listGuests } from "../src/panel/guests.js";
@@ -216,6 +217,16 @@ describe("a guest's run", () => {
     expect(await p.notice(await p.upload(cookie, {}, { file: { name: `${key}.zip`, data: zip } }), cookie)).toBe(UPLOADED);
     expect(p.ctx.store.getKv(stationOnDemandRequestKey("hello", "nota"))).toContain("mi clave es");
     expect(JSON.stringify([p.ctx.store.kvWithPrefix(""), guestLog(p.ctx), p.stored()])).not.toContain(key);
+  });
+
+  it("does not keep a key in the file's name that the name's cleanup would change", async () => {
+    const p = await panel();
+    await p.guest();
+    const key = "-ab--" + "c".repeat(38);
+    const guest = { ...listGuests(p.ctx.store)[0]!, keyHash: hashSecret(key) };
+    expect(await guestUpload(p.ctx, guest, { station: "hello/archivo", file: { name: `${key}.zip`, content: zip } })).toBe("uploaded");
+    const stored = JSON.stringify([p.ctx.store.kvWithPrefix(""), p.stored()]);
+    expect(stored).not.toContain("c".repeat(38));
   });
 });
 
