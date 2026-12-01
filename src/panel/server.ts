@@ -1,19 +1,21 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answer, approveProposal, confirmRemoteAction, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, getJob, guestLog, inviteGuest, listGuests, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, rejectProposal, requestFromResearchNote, requestInvestigation, requestStationRun, requestsView, requestUnjam, uploadToStation, requestWork, researchOnDemand, revokeGuest, researchView, resume, saveReport, setEgressMode, setEgressRule, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory } from "../app.js";
+import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answerAnywhere, confirmRemoteAction, createProject, decideProposal, projectPlan, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory, type ProjectCreator, type ProjectInput, type RequestResult, type RequestSent } from "../app.js";
 import { onSubscription } from "../budget.js";
-import { formatDiscard, formatMerge } from "../format.js";
+import { formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
 import { mergeKey, type MergeState } from "../line/automerge.js";
-import type { StationGuest } from "../line/packages.js";
 import { discardJob } from "../line/discard.js";
 import { log } from "../log.js";
 import { createRemoteMcp, isRemoteMcpPath } from "../mcp/http.js";
 import { downloadName, MAX_DOWNLOAD_BYTES } from "../package-tabs.js";
 import { reportFileName, reportHtml, reportMarkdown } from "../report.js";
 import { controlRoomFragment, controlRoomPage } from "./control-room.js";
-import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmGuestRevokePage, confirmInvitePage, confirmMergePage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, guestCreatedPage, guestHomePage, guestLogPage, guestsPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type GuestMenu, type StationUploads } from "./html.js";
-import { guestForKey, guestForSession, readGuest, recordGuestActivity, type Guest } from "./guests.js";
+import { confirmGuestRevokePage, guestInvitedPage, guestsPage } from "./guest-admin.js";
+import { guestRun, guestStations, guestUpload, type GuestAnswer } from "./guest-actions.js";
+import { guestHomePage, guestNotFoundPage, guestNotice, guestTabPage, guestTooLargePage, type GuestMenu } from "./guest-pages.js";
+import { findGuestByCookie, findGuestByKey, guestAccess, guestCookie, recordGuestEvent, touchGuest, type Guest } from "./guests.js";
+import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmMergePage, confirmProjectPage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, factoryJobPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, projectPage, projectResultPage, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type ProjectForm, type StationUploads } from "./html.js";
 import { sessionFor } from "./key.js";
 
 const COOKIE = "zero_panel";
@@ -96,24 +98,20 @@ function limitedBody(req: IncomingMessage, max: number): { body: ReadableStream<
   return { body, over: () => over, drained };
 }
 
-const TAB_PATH = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/;
-const TAB_DOWNLOAD_PATH = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\/files\/(.+)$/;
-
-/**
- * What a guest reaches now: the tabs and on-demand stations of its scope that its package still loads and still offers
- * to guests, so a manifest that offers less narrows every guest at once.
- */
-function guestReach(ctx: FactoryContext, guest: Guest): { menu: GuestMenu; stations: string[] } {
-  const offer = ctx.config.loadedPackages?.packages.find((p) => p.name === guest.package)?.guests;
-  if (!offer) return { menu: { name: guest.name, tabs: [] }, stations: [] };
-  const tabs = packageTabs(ctx).filter((t) => t.package === guest.package && guest.tabs.includes(t.name) && offer.tabs.includes(t.name));
-  const loaded = ctx.config.loadedPackages?.stations ?? [];
-  const stations = guest.stations.filter((name) => offer.stations.includes(name) && loaded.some((s) => s.package === guest.package && s.name === name && s.onDemand)).map((name) => `${guest.package}/${name}`);
-  return { menu: { name: guest.name, tabs }, stations };
+/** A multipart body with one file of up to `maxMb`; a larger one is dropped as it arrives, and with 0 all of it. */
+async function readUpload(req: IncomingMessage, maxMb: number): Promise<FormData | "too-large" | "unreadable"> {
+  const max = maxMb ? maxMb * 1024 * 1024 + UPLOAD_OVERHEAD : 0;
+  // Too large by its own word: nothing of it is kept, only read and dropped so the browser gets the answer.
+  const tooLarge = !max || Number(req.headers["content-length"] ?? 0) > max;
+  const reading = limitedBody(req, tooLarge ? 0 : max);
+  try {
+    if (!tooLarge) return await new Request("http://panel/packages/upload", { method: "POST", headers: { "content-type": String(req.headers["content-type"] ?? "") }, body: reading.body, duplex: "half" } as RequestInit).formData();
+  } catch {
+    // Read below as too large or unreadable.
+  }
+  await reading.drained;
+  return tooLarge || reading.over() ? "too-large" : "unreadable";
 }
-
-/** What each loaded package offers to guests. */
-const guestOffers = (ctx: FactoryContext) => (ctx.config.loadedPackages?.packages ?? []).flatMap((p) => (p.guests ? [{ package: p.name, ...p.guests }] : []));
 
 /** Came through https (the tunnel), so the cookie can be marked Secure. */
 const viaHttps = (req: IncomingMessage) => req.headers["x-forwarded-proto"] === "https" || String(req.headers["cf-visitor"] ?? "").includes("https");
@@ -142,12 +140,25 @@ function returnTo(path: string): string {
   if (path.startsWith("/proposals")) return "/proposals";
   if (path.startsWith("/requests")) return "/requests";
   if (path.startsWith("/research")) return "/research";
+  if (path.startsWith("/projects")) return "/projects";
   if (path.startsWith("/packages")) return "/packages";
   if (path.startsWith("/remote-chat")) return "/remote-chat";
   if (path.startsWith("/guests")) return "/guests";
   if (path.startsWith("/agents")) return "/agents";
   if (path.startsWith("/control-room")) return "/control-room";
   return path.startsWith("/egress") ? "/egress" : "/";
+}
+
+/** A request's address; one that does not parse, or that would name another host, is no page. */
+function requestUrl(req: IncomingMessage): URL {
+  const raw = req.url ?? "/";
+  return new URL(!raw.startsWith("//") && URL.canParse(raw, "http://panel") ? raw : "http://panel//", "http://panel");
+}
+
+/** Whose session a request comes with: the person in charge's, a guest's or nobody's. */
+interface Visitor {
+  owner: boolean;
+  guest?: Guest;
 }
 
 export interface PanelOptions {
@@ -160,6 +171,8 @@ export interface PanelOptions {
   heartbeatMs?: number;
   /** GitHub adapters for merging on request; the daemon passes its metered real ones. */
   merges?: MergeApiFactory;
+  /** Creates a project once its confirmation came back; tests inject a fake. */
+  project?: ProjectCreator;
 }
 
 /** What a live page's stream sends: its fragment, and what of it counts as a change (all of it by default). */
@@ -207,15 +220,15 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     res.end(html.includes(TABS_MARK) ? html.replace(TABS_MARK, () => tabLinks(packageTabs(ctx), shown)) : html);
   };
 
-  /** Hands out a file a package tab lists, as an attachment; false (nothing sent) for anything else. */
-  const sendTabFile = (res: ServerResponse, pkg: string, tab: string, encoded: string, nonce: string, part?: string): boolean => {
+  /** Hands out a file a package tab lists (within `scopes` when given), as an attachment; false (nothing sent) for anything else. */
+  const sendTabFile = (res: ServerResponse, pkg: string, tab: string, encoded: string, nonce: string, scopes?: readonly string[]): boolean => {
     let file: string;
     try {
       file = encoded.split("/").map(decodeURIComponent).join("/");
     } catch {
       return false;
     }
-    const real = packageTabFile(ctx, pkg, tab, file, part);
+    const real = packageTabFile(ctx, pkg, tab, file, scopes);
     if (!real) return false;
     let fd: number;
     try {
@@ -309,156 +322,136 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     res.end();
   };
 
+  /** A request that was taken, on this machine or to be published. */
+  const requested = (res: ServerResponse, r: RequestResult | RequestSent) => ("sent" in r ? back(res, `/job/${r.id}`, r.sent) : back(res, `/job/${r.job.id}`, `Pedido anotado. ${r.next}`));
+
   /** A file for a package station, read only up to that station's limit and stored through `uploadToStation`. */
-  async function upload(req: IncomingMessage, res: ServerResponse, url: URL, nonce: string, guest?: { menu: GuestMenu; asker: StationGuest }) {
-    // A guest's answers go back to its home, the only page of the panel it has.
-    const to = guest ? "/" : "/packages";
+  async function upload(req: IncomingMessage, res: ServerResponse, url: URL, nonce: string) {
     const uploads = stationUploads(ctx);
     const asked = url.searchParams.get("station") ?? "";
     const limits = Object.hasOwn(uploads, asked) ? [uploads[asked]!] : Object.values(uploads);
-    const max = limits.length ? Math.max(...limits.map((u) => u.maxMb)) * 1024 * 1024 + UPLOAD_OVERHEAD : 0;
-    // Too large by its own word: nothing of it is kept, only read and dropped so the browser gets the answer.
-    const declared = Number(req.headers["content-length"] ?? 0);
-    const reading = limitedBody(req, declared > max ? 0 : max);
-    if (!limits.length || declared > max) {
-      await reading.drained;
-      if (!limits.length) return back(res, to, "Ninguna estación acepta archivos.");
-    }
-    const tooLarge = async () => {
-      await reading.drained;
+    const form = await readUpload(req, limits.length ? Math.max(...limits.map((u) => u.maxMb)) : 0);
+    if (!limits.length) return back(res, "/packages", "Ninguna estación acepta archivos.");
+    if (form === "too-large") {
       res.writeHead(413, { ...headers(nonce), "Content-Type": "text/html; charset=utf-8" });
-      res.end(page("Archivo demasiado grande", `<div class="card bad">El archivo pasa del máximo de la estación. <a href="${to}">Volver</a></div>`, { nonce, ...(guest && { guest: guest.menu }) }));
-    };
-    if (declared > max) return tooLarge();
-    let form: FormData;
-    try {
-      form = await new Request("http://panel/packages/upload", { method: "POST", headers: { "content-type": String(req.headers["content-type"] ?? "") }, body: reading.body, duplex: "half" } as RequestInit).formData();
-    } catch {
-      if (reading.over()) return tooLarge();
-      await reading.drained;
-      return back(res, to, "No se pudo leer el archivo subido.");
+      return void res.end(page("Archivo demasiado grande", `<div class="card bad">El archivo pasa del máximo de la estación. <a href="/packages">Volver</a></div>`, { nonce }));
     }
+    if (form === "unreadable") return back(res, "/packages", "No se pudo leer el archivo subido.");
     const file = form.get("file");
     const station = asked || String(form.get("station") ?? "");
-    if (typeof file === "string" || !file?.name) return back(res, to, "Elegí un archivo para subir.");
+    if (typeof file === "string" || !file?.name) return back(res, "/packages", "Elegí un archivo para subir.");
     const pedido = form.get("pedido");
-    const r = await uploadToStation(ctx, station, { name: file.name, content: new Uint8Array(await file.arrayBuffer()), ...(typeof pedido === "string" && pedido && { request: pedido }) }, new Date(), guest?.asker);
-    return back(res, to, r.ok ? r.text : r.reason);
+    const r = await uploadToStation(ctx, station, { name: file.name, content: new Uint8Array(await file.arrayBuffer()), ...(typeof pedido === "string" && pedido && { request: pedido }) });
+    return back(res, "/packages", r.ok ? r.text : r.reason);
   }
 
-  const logout = (res: ServerResponse) => {
+  /** The guest's record is read every time, so a revocation from any process counts on the next request. */
+  function visitorOf(req: IncomingMessage): Visitor {
+    const cookie = cookies(req)[COOKIE] ?? "";
+    if (same(cookie, sessionFor(currentKey()))) return { owner: true };
+    return { owner: false, guest: findGuestByCookie(ctx.store, cookie) };
+  }
+
+  const startSession = (req: IncomingMessage, res: ServerResponse, value: string, to = "/") => {
+    const cookie = `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86_400}${viaHttps(req) ? "; Secure" : ""}`;
+    res.writeHead(303, { Location: to, "Set-Cookie": cookie, "Cache-Control": "no-store" });
+    res.end();
+  };
+  const endSession = (res: ServerResponse) => {
     res.writeHead(303, { Location: "/", "Set-Cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
     res.end();
   };
 
-  /**
-   * A guest's request: only its home, the tabs and downloads of its scope (of its part only), its stations' runs and
-   * uploads, and signing out; everything else is 403 without running anything. Each request goes to the guest's log.
-   */
-  async function guestRequest(req: IncomingMessage, res: ServerResponse, url: URL, guest: Guest, nonce: string, flash?: string) {
+  /** Everything a guest's session reaches. It is an allow list: what is not named here does not exist for them. */
+  async function handleGuest(req: IncomingMessage, res: ServerResponse, url: URL, nonce: string, guest: Guest) {
     const path = url.pathname;
-    const { menu, stations } = guestReach(ctx, guest);
-    const note = (allowed: boolean, station?: string) => recordGuestActivity(ctx.store, guest.id, { method: req.method ?? "GET", path, allowed, ...(station && { station }) }, ctx.now?.());
-    const refuse = (station?: string) => {
-      note(false, station);
-      send(res, 403, page("No permitido", `<div class="card">Esto no está entre lo que te compartieron. <a href="/">Volver</a></div>`, { nonce, guest: menu }), nonce);
+    touchGuest(ctx.store, guest, ctx.now?.());
+    const access = guestAccess(guest, ctx.config.loadedPackages);
+    const tabs = packageTabs(ctx).filter((t) => access.some((a) => a.package === t.package && a.tabs.some((x) => x.name === t.name)));
+    const menu: GuestMenu = { tabs };
+    const denied = (status: number, html: string) => {
+      recordGuestEvent(ctx.store, guest, { kind: "denied", target: path });
+      return send(res, status, html, nonce);
     };
-    const missing = () => {
-      note(false);
-      send(res, 404, page("No existe", `<div class="card">Esa página no existe. <a href="/">Volver</a></div>`, { nonce, guest: menu }), nonce);
-    };
-    // What the station's pass gets of the guest who asked for its run.
-    const asker: StationGuest = { id: guest.id, name: guest.name, ...(guest.part !== undefined && { part: guest.part }) };
-    const inScope = (pkg: string, tab: string) => menu.tabs.some((t) => t.package === pkg && t.name === tab);
-    try {
-      if (req.method === "GET") {
-        if (path === "/") {
-          note(true);
-          return send(res, 200, guestHomePage(menu, stations, nonce, flash, stationUploads(ctx)), nonce);
-        }
-        const tab = TAB_PATH.exec(path);
-        if (tab) {
-          if (!inScope(tab[1]!, tab[2]!)) return refuse();
-          const view = packageTabView(ctx, tab[1]!, tab[2]!, url.searchParams.get("categoria") || undefined, guest.part);
-          if (!view) return missing();
-          note(true);
-          return send(res, 200, packageTabPage(view, nonce, menu), nonce);
-        }
-        const download = TAB_DOWNLOAD_PATH.exec(path);
-        if (download) {
-          if (!inScope(download[1]!, download[2]!)) return refuse();
-          if (!sendTabFile(res, download[1]!, download[2]!, download[3]!, nonce, guest.part)) return missing();
-          return note(true);
-        }
-        return refuse();
+    const notFound = () => denied(404, guestNotFoundPage(menu, nonce));
+    const answered = (answer: GuestAnswer) => (answer === "cut" ? send(res, 401, loginPage(nonce), nonce) : back(res, `/?aviso=${answer}`));
+
+    if (req.method === "GET") {
+      if (path === "/") return send(res, 200, guestHomePage({ menu, name: guest.name, access: access.map((a) => ({ ...a, stations: guestStations(ctx, guest, a) })), notice: guestNotice(url.searchParams.get("aviso")) }, nonce), nonce);
+      const [, pkg, name, file] = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)(?:\/files\/(.+))?$/.exec(path) ?? [];
+      const granted = tabs.find((t) => t.package === pkg && t.name === name);
+      if (!granted) return notFound();
+      const values = access.find((a) => a.package === granted.package)?.values;
+      const target = `${granted.package}/${granted.name}`;
+      if (file !== undefined) {
+        if (!sendTabFile(res, granted.package, granted.name, file, nonce, values)) return notFound();
+        return recordGuestEvent(ctx.store, guest, { kind: "download", target: `${target}/${decodeURIComponent(file)}` });
       }
-      if (req.method !== "POST" || !sameOrigin(req)) return refuse();
-      if (path === "/logout") {
-        note(true);
-        return logout(res);
-      }
-      if (path === "/packages/upload") {
-        const asked = url.searchParams.get("station") ?? "";
-        if (!stations.includes(asked)) return refuse(asked || undefined);
-        note(true, asked);
-        return await upload(req, res, url, nonce, { menu, asker });
-      }
-      if (path === "/packages/run") {
-        const form = await readForm(req);
-        const station = form.get("station") ?? "";
-        if (!stations.includes(station)) return refuse(station || undefined);
-        note(true, station);
-        const r = requestStationRun(ctx, station, new Date(), form.get("pedido") ?? undefined, asker);
-        return back(res, "/", r.ok ? r.text : r.reason);
-      }
-      return refuse();
-    } catch (err) {
-      // Never through the owner's error pages, which carry the owner's menu.
-      const message = err instanceof Error ? err.message : String(err);
-      if (res.headersSent) return void res.end();
-      if (req.method === "POST") return back(res, "/", message);
-      log.warn("panel error", { path: req.url, error: message });
-      send(res, 500, page("Error", `<div class="card bad">${esc(message)}</div><p><a href="/">Volver</a></p>`, { nonce, guest: menu }), nonce);
+      const view = packageTabView(ctx, granted.package, granted.name, url.searchParams.get("categoria") || undefined, values);
+      if (!view) return notFound();
+      const html = guestTabPage(view, { ...menu, active: granted.href }, nonce);
+      recordGuestEvent(ctx.store, guest, { kind: "view", target });
+      return send(res, 200, html, nonce);
     }
+    if (req.method !== "POST") return notFound();
+    if (!sameOrigin(req)) return denied(403, page("No permitido", `<div class="card">Pedido de otro sitio rechazado.</div>`, { nonce, nav: false }));
+    if (path === "/logout") return endSession(res);
+    if (path === "/packages/run") {
+      const form = await readForm(req);
+      return answered(await guestRun(ctx, guest, { station: form.get("station") ?? "", value: form.get("alcance") ?? undefined, request: form.get("pedido") ?? undefined }));
+    }
+    if (path === "/packages/upload") {
+      // The station comes in the address, so the body is read only up to its own size and not at all when it is not theirs.
+      const station = url.searchParams.get("station") ?? "";
+      const uploads = stationUploads(ctx);
+      const theirs = access.some((a) => a.upload.some((name) => `${a.package}/${name}` === station)) && Object.hasOwn(uploads, station);
+      const form = await readUpload(req, theirs ? uploads[station]!.maxMb : 0);
+      const field = (name: string) => {
+        const value = form instanceof FormData ? form.get(name) : undefined;
+        return typeof value === "string" ? value : undefined;
+      };
+      const file = form instanceof FormData ? form.get("file") : undefined;
+      const sent = file && typeof file !== "string" && file.name ? { name: file.name, content: new Uint8Array(await file.arrayBuffer()) } : undefined;
+      const answer = await guestUpload(ctx, guest, { station, value: field("alcance"), request: field("pedido"), file: sent });
+      if (form === "too-large" && theirs && answer !== "cut") return send(res, 413, guestTooLargePage(menu, nonce), nonce);
+      return answered(answer);
+    }
+    return notFound();
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse) {
+  async function handle(req: IncomingMessage, res: ServerResponse, visitor: Visitor) {
     const nonce = randomBytes(16).toString("base64");
-    const url = new URL(req.url ?? "/", "http://panel");
+    const url = requestUrl(req);
     const path = url.pathname;
     const flash = url.searchParams.get("msg")?.slice(0, 500) || undefined;
     const key = currentKey();
-    const session = cookies(req)[COOKIE] ?? "";
-    const authed = same(session, sessionFor(key));
-    // Read from the store on every request, never cached, so a revocation cuts the very next one.
-    const guest = authed ? undefined : guestForSession(ctx.store, session || undefined);
+    const authed = visitor.owner;
 
-    // The remote chat's routes answer machines with their own tokens; only its approval page looks at the session, and a guest is not signed in there.
-    if (isRemoteMcpPath(path)) {
-      if (guest) recordGuestActivity(ctx.store, guest.id, { method: req.method ?? "GET", path, allowed: false }, ctx.now?.());
-      return remoteMcp(req, res, url, { authed, sameOrigin: sameOrigin(req), nonce, page: (status, html, targets) => send(res, status, html, nonce, {}, targets) });
-    }
+    // The remote chat's routes answer machines with their own tokens; only its approval page looks at the session.
+    if (visitor.guest && path === "/oauth/authorize") recordGuestEvent(ctx.store, visitor.guest, { kind: "denied", target: path });
+    if (isRemoteMcpPath(path)) return remoteMcp(req, res, url, { authed, sameOrigin: sameOrigin(req), nonce, page: (status, html, targets) => send(res, status, html, nonce, {}, targets) });
 
     if (req.method === "POST" && path === "/login") {
       const form = await readForm(req);
       const given = form.get("k") ?? "";
       const to = safeBack(form.get("back"));
-      // The owner's key or an active guest's; each gets the session of its own key.
-      if (!same(given, key) && !(given && guestForKey(ctx.store, given))) {
+      if (same(given, key)) return startSession(req, res, sessionFor(key), to);
+      const guest = findGuestByKey(ctx.store, given);
+      if (!guest) {
         await new Promise((r) => setTimeout(r, 500));
         return send(res, 401, loginPage(nonce, true, to), nonce);
       }
-      const cookie = `${COOKIE}=${sessionFor(given)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86_400}${viaHttps(req) ? "; Secure" : ""}`;
-      res.writeHead(303, { Location: to ?? "/", "Set-Cookie": cookie, "Cache-Control": "no-store" });
-      return void res.end();
+      touchGuest(ctx.store, guest, ctx.now?.());
+      recordGuestEvent(ctx.store, guest, { kind: "sign-in" });
+      return startSession(req, res, guestCookie(guest, given), to);
     }
-    if (guest) return guestRequest(req, res, url, guest, nonce, flash);
+    if (visitor.guest) return handleGuest(req, res, url, nonce, visitor.guest);
     if (!authed) return send(res, 401, loginPage(nonce), nonce);
 
     if (req.method === "GET") {
       if (path === "/line/events") return openStream(req, res, sessionFor(key), lineFeed);
       if (path === "/control-room/events") return openStream(req, res, sessionFor(key), controlFeed);
-      if (path === "/") return send(res, 200, overviewPage(factoryStatus(ctx), ctx.config.lines.map((l) => l.name), nonce, flash), nonce);
+      if (path === "/") return send(res, 200, overviewPage(factoryStatus(ctx), requestLines(ctx), nonce, flash), nonce);
       if (path === "/line") {
         // The fragment is what the page's script fetches to update its rows in place.
         if (url.searchParams.get("fragment") === "1") return send(res, 200, lineView(productionLine(ctx)), nonce);
@@ -470,21 +463,21 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       }
       const job = /^\/job\/([0-9a-f]{8})$/.exec(path)?.[1];
       if (job) {
+        const away = jobElsewhere(ctx, job);
+        if (away) return send(res, 200, factoryJobPage(away, nonce, flash), nonce);
+        const own = getJob(ctx, job);
         const merge = JSON.parse(ctx.store.getKv(mergeKey(job)) ?? "{}") as Partial<MergeState>;
-        return send(res, 200, jobPage(getJob(ctx, job), trace(ctx, job), nonce, flash, onSubscription(ctx.store, ctx.config.engine), merge.status), nonce);
+        const machine = factoryView(ctx, [own])?.find((j) => j.id === job)?.machine;
+        return send(res, 200, jobPage(own, trace(ctx, job), nonce, flash, onSubscription(ctx.store, ctx.config.engine), merge.status, machine), nonce);
       }
+      if (path === "/projects") return send(res, 200, projectPage(nonce, { flash }), nonce);
       if (path === "/egress") {
         const days = Math.min(Math.max(Number(url.searchParams.get("days") ?? 1) || 1, 1), 90);
         return send(res, 200, egressPage(egressReport(ctx, { days }), ctx.config.egress, nonce, flash), nonce);
       }
       if (path === "/proposals") return send(res, 200, proposalsPage(proposalsView(ctx), nonce, flash), nonce);
       if (path === "/remote-chat") return send(res, 200, remoteChatPage(remoteChatView(ctx, ctx.now?.()), nonce, flash), nonce);
-      if (path === "/guests") return send(res, 200, guestsPage(listGuests(ctx), guestOffers(ctx), nonce, flash), nonce);
-      const guestPage = /^\/guests\/([0-9a-f]{8})$/.exec(path)?.[1];
-      if (guestPage) {
-        const found = guestLog(ctx, guestPage);
-        if (found) return send(res, 200, guestLogPage(found.guest, found.entries, nonce), nonce);
-      }
+      if (path === "/guests") return send(res, 200, guestsPage(guestsView(ctx, Number(url.searchParams.get("antes")) || undefined), nonce, flash, ctx.now?.()), nonce);
       if (path === "/research") return send(res, 200, researchPage(researchView(ctx, ctx.now?.()), researchOnDemand(ctx), nonce, flash), nonce);
       if (path === "/control-room") {
         // Read-only: the fragment is what the page refreshes its modules with.
@@ -528,12 +521,12 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         const onDemand = (ctx.config.loadedPackages?.stations ?? []).filter((s) => s.onDemand).map((s) => `${s.package}/${s.name}`);
         return send(res, 200, packagesPage(packageList(ctx), onDemand, nonce, flash, stationUploads(ctx)), nonce);
       }
-      const tab = TAB_PATH.exec(path);
+      const tab = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/.exec(path);
       if (tab) {
         const view = packageTabView(ctx, tab[1]!, tab[2]!, url.searchParams.get("categoria") || undefined);
         if (view) return send(res, 200, packageTabPage(view, nonce), nonce);
       }
-      const tabDownload = TAB_DOWNLOAD_PATH.exec(path);
+      const tabDownload = /^\/packages\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\/files\/(.+)$/.exec(path);
       if (tabDownload && sendTabFile(res, tabDownload[1]!, tabDownload[2]!, tabDownload[3]!, nonce)) return;
       return send(res, 404, page("No existe", `<div class="card">Esa página no existe. <a href="/">Volver</a></div>`, { nonce }), nonce);
     }
@@ -544,14 +537,25 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     if (path === "/packages/upload") return upload(req, res, url, nonce);
     const form = await readForm(req);
 
-    if (path === "/logout") return logout(res);
+    if (path === "/logout") return endSession(res);
     if (path === "/request") {
-      const r = requestWork(ctx, { text: form.get("text") ?? "", line: form.get("line") || undefined });
-      return back(res, `/job/${r.job.id}`, `Pedido anotado. ${r.next}`);
+      return requested(res, requestAnywhere(ctx, { text: form.get("text") ?? "", line: form.get("line") || undefined }));
     }
     if (path === "/requests") {
-      const r = requestWork(ctx, { type: form.get("type") ?? "", title: form.get("title") ?? "", description: form.get("description") ?? "", line: form.get("line") || undefined });
-      return back(res, `/job/${r.job.id}`, `Pedido anotado. ${r.next}`);
+      return requested(res, requestAnywhere(ctx, { type: form.get("type") ?? "", title: form.get("title") ?? "", description: form.get("description") ?? "", line: form.get("line") || undefined }));
+    }
+    if (path === "/projects") {
+      const fields: ProjectForm = { name: form.get("name") ?? "", publico: form.get("publico") === "1", pedido: form.get("pedido") ?? "", verify: form.get("verify") ?? "" };
+      const pedido = fields.pedido.trim();
+      const verify = fields.verify.split("\n").map((c) => c.trim()).filter(Boolean);
+      const input: ProjectInput = { name: fields.name.trim(), ...(fields.publico && { publico: true }), ...(pedido && { pedido }), ...(verify.length && { verify }) };
+      // Creating a repository is visible from outside and hard to undo, so the first press only checks and shows the plan.
+      if (form.get("confirm") !== "1") {
+        const planned = projectPlan(ctx, input);
+        return send(res, 200, "error" in planned ? projectPage(nonce, { form: fields, error: planned.error }) : confirmProjectPage(planned.plan, fields, nonce), nonce);
+      }
+      const r = await (opts.project ?? createProject)(ctx, { ...input, confirm: async () => true });
+      return send(res, 200, projectResultPage(r, nonce), nonce);
     }
     const requestAction = /^\/requests\/([0-9a-f]{8})\/(answer|stop)$/.exec(path);
     if (requestAction) {
@@ -563,8 +567,8 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         return back(res, "/requests", `Frenando el trabajo ${id}.`);
       }
       const decision = form.get("decision") === "approve" ? "approve" : "reject";
-      await answer(ctx, id, decision, form.get("note") || undefined);
-      return back(res, "/requests", decision === "approve" ? `Aprobado: el trabajo ${id} sigue.` : `Rechazado: el trabajo ${id} se detuvo.`);
+      const r = await answerAnywhere(ctx, id, decision, form.get("note") || undefined);
+      return back(res, "/requests", "sent" in r ? r.sent : decision === "approve" ? `Aprobado: el trabajo ${id} sigue.` : `Rechazado: el trabajo ${id} se detuvo.`);
     }
     if (path === "/andon") {
       if (form.get("state") === "off") resume(ctx);
@@ -573,6 +577,10 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     }
     if (path === "/unjam") {
       const r = requestUnjam(ctx, form.get("line") || undefined, ctx.now?.());
+      return back(res, "/", r.ok ? r.text : r.reason);
+    }
+    if (path === "/update") {
+      const r = requestUpdate(ctx, ctx.now?.());
       return back(res, "/", r.ok ? r.text : r.reason);
     }
     if (path === "/research") {
@@ -599,24 +607,25 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         return back(res, `/job/${id}`, "Deteniendo el trabajo.");
       }
       const decision = form.get("decision") === "approve" ? "approve" : "reject";
-      await answer(ctx, id, decision, form.get("note") || undefined);
-      return back(res, `/job/${id}`, decision === "approve" ? "Aprobado: el trabajo sigue." : "Rechazado: el trabajo se detuvo.");
+      const r = await answerAnywhere(ctx, id, decision, form.get("note") || undefined);
+      return back(res, `/job/${id}`, "sent" in r ? r.sent : decision === "approve" ? "Aprobado: el trabajo sigue." : "Rechazado: el trabajo se detuvo.");
     }
     const proposalAction = /^\/proposals\/([0-9a-f]{8})\/(approve|reject)$/.exec(path);
     if (proposalAction) {
       const [, id, action] = proposalAction as unknown as [string, string, string];
       if (action === "reject") {
-        await rejectProposal(ctx, id, form.get("note") || undefined);
-        return back(res, "/proposals", "Propuesta rechazada.");
+        const r = await decideProposal(ctx, id, "reject", form.get("note") || undefined);
+        return back(res, "/proposals", "sent" in r ? r.sent : "Propuesta rechazada.");
       }
       // Approving opens a job or integrates one, so the first press only asks for confirmation.
       if (form.get("confirm") !== "1") {
-        const proposal = proposalsView(ctx).lines.flatMap((l) => l.proposals).find((p) => p.id === id);
+        const view = proposalsView(ctx);
+        const proposal = view.lines.flatMap((l) => l.proposals).find((p) => p.id === id) ?? view.away?.find((p) => p.id === id);
         if (!proposal) throw new Error(`No existe la propuesta ${id}.`);
         return send(res, 200, confirmProposalPage(proposal, nonce), nonce);
       }
-      const r = approveProposal(ctx, id);
-      return back(res, "/proposals", `Propuesta aprobada: trabajo ${r.job.id}. ${r.next}`);
+      const r = await decideProposal(ctx, id, "approve");
+      return back(res, "/proposals", "approved" in r ? `Propuesta aprobada: trabajo ${r.approved.job.id}. ${r.approved.next}` : formatProposalDecision(id, r));
     }
     const revokeAction = /^\/remote-chat\/clients\/([0-9a-f-]{36})\/revoke$/.exec(path);
     if (revokeAction) {
@@ -630,23 +639,19 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       return back(res, "/remote-chat", revokeRemoteChatClient(ctx, id) ? "Chat revocado: sus tokens dejaron de servir." : `No hay ningún chat conectado ${id}.`);
     }
     if (path === "/guests") {
-      const asked = { name: form.get("name") ?? "", solo: form.get("solo") ?? "", ...(form.get("part")?.trim() && { part: form.get("part")! }) };
-      // Inviting hands out a key, so the first press only asks for confirmation.
-      if (form.get("confirm") !== "1") return send(res, 200, confirmInvitePage(asked, nonce), nonce);
-      const r = inviteGuest(ctx, asked);
-      if (!r.ok) return back(res, "/guests", r.reason);
-      // The links carry the key: only on this answer, never in a redirect or a query.
-      return send(res, 200, guestCreatedPage(r.guest, r.links, nonce), nonce);
+      // One scope value per line; a form sends each line break as two characters.
+      const values = (form.get("alcance") ?? "").split(/\r?\n/).filter((v) => v.trim());
+      const r = inviteGuest(ctx, { name: form.get("nombre") ?? "", only: form.getAll("solo"), values, all: form.get("todo") === "1", via: "panel" });
+      // The link goes in this answer and never in a redirect, whose address would carry the key.
+      return r.ok ? send(res, 200, guestInvitedPage(r, nonce), nonce) : back(res, "/guests", `No se creó el acceso: ${r.reason}.`);
     }
-    const guestRevoke = /^\/guests\/([0-9a-f]{8})\/revoke$/.exec(path);
+    const guestRevoke = /^\/guests\/([0-9a-f]{8})\/revoke$/.exec(path)?.[1];
     if (guestRevoke) {
-      const id = guestRevoke[1]!;
-      const guest = readGuest(ctx.store, id);
-      if (!guest || guest.revokedAt) return back(res, "/guests", `No hay ningún invitado activo ${id}.`);
+      const guest = guestList(ctx).find((g) => g.id === guestRevoke);
+      if (!guest) throw new Error("Ese invitado ya no tiene acceso.");
       // Revoking cuts the guest off at once, so the first press only asks for confirmation.
       if (form.get("confirm") !== "1") return send(res, 200, confirmGuestRevokePage(guest, nonce), nonce);
-      revokeGuest(ctx, id);
-      return back(res, "/guests", `Acceso de ${guest.name} revocado: su clave dejó de servir.`);
+      return back(res, "/guests", revokeGuest(ctx, guest.name).text);
     }
     const pendingAction = /^\/remote-chat\/pending\/([0-9a-f]{8})\/confirm$/.exec(path);
     if (pendingAction) {
@@ -689,8 +694,21 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
   }
 
   const server = createServer((req, res) => {
-    handle(req, res).catch((err: unknown) => {
+    let owner = false;
+    const answering = async () => {
+      const visitor = visitorOf(req);
+      owner = visitor.owner;
+      await handle(req, res, visitor);
+    };
+    answering().catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
+      // Only the person in charge reads the error's text and gets a page with the menu.
+      if (!owner) {
+        log.warn("panel error", { path: requestUrl(req).pathname, error: message });
+        if (res.headersSent) return void res.end();
+        const nonce = randomBytes(16).toString("base64");
+        return send(res, 500, page("Error", `<div class="card bad">Algo falló. Probá de nuevo en un rato.</div><p><a href="/">Volver</a></p>`, { nonce, nav: false }), nonce);
+      }
       if (res.headersSent) return void res.end();
       // Owner-facing errors (a bad site, a job that is not waiting) go back to the page the action belongs to.
       if (req.method === "POST") return back(res, returnTo(req.url ?? "/"), message);

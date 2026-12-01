@@ -365,6 +365,8 @@ describe("the pull request closes the proposal's issue", () => {
     expect(deliveryBody(validSpec(), job, ctx.store)).not.toContain("Closes");
     ctx.store.setProposalIssue(p.id, { number: 5, url: "https://github.com/kaelen/demo/issues/5" });
     expect(deliveryBody(validSpec(), job, ctx.store)).toContain("\n\nCloses #5\n");
+    expect(deliveryBody(validSpec(), job, ctx.store, undefined, true)).toContain("\n\nRefs #5\n");
+    expect(deliveryBody(validSpec(), job, ctx.store, undefined, true)).not.toContain("Closes");
   });
 });
 

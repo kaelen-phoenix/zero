@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,12 +33,52 @@ export function cleanup() {
       // already closed by the test
     }
   }
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  removeTempDirs(dirs.splice(0));
+}
+
+/** Codes of a folder still held by another process (on Windows, often a git process of a test that timed out). */
+const BUSY = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+
+/**
+ * Removes a temp folder, retrying while it is busy. A folder that is still busy after the retries only
+ * gets a warning, so it does not break the next test; any other error is thrown.
+ */
+export function removeTempDir(dir: string, rm: typeof rmSync = rmSync) {
+  try {
+    rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (!code || !BUSY.has(code)) throw err;
+    console.warn(`could not remove the temp folder ${dir} (${code})`);
+  }
+}
+
+export function removeTempDirs(list: string[], rm: typeof rmSync = rmSync) {
+  for (const dir of list) removeTempDir(dir, rm);
+}
+
+type RunResult = Pick<SpawnSyncReturns<string>, "status" | "signal" | "error"> & { stderr?: string | null };
+
+/**
+ * Why a command of `run` failed: the spawn error (its code, or its message), the exit status and the signal,
+ * then stderr when there is any. A process that could not start has no stderr, so the cause is in the rest.
+ */
+export function runFailure(cmd: string, args: string[], r: RunResult): string {
+  const parts: string[] = [];
+  if (r.error) {
+    const code = (r.error as NodeJS.ErrnoException).code;
+    parts.push(code && !r.error.message.includes(code) ? `${code} ${r.error.message}` : r.error.message);
+  }
+  parts.push(`exit ${r.status ?? "none"}`);
+  if (r.signal) parts.push(`signal ${r.signal}`);
+  const stderr = r.stderr?.trim();
+  if (stderr) parts.push(stderr);
+  return `${[cmd, ...args].join(" ")}: ${parts.join(", ")}`;
 }
 
 export function run(cmd: string, args: string[], cwd: string): string {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")}: ${r.stderr}`);
+  if (r.error || r.status !== 0) throw new Error(runFailure(cmd, args, r));
   return r.stdout.trim();
 }
 
@@ -121,7 +161,7 @@ export function fakeAgents(handlers: Partial<Record<AgentStation | (string & {})
     const fallback: Partial<AgentRun<any>> =
       req.station === "spec" ? { output: validSpec() } : req.station === "review" || req.station === "security" ? { output: cleanReview() } : {};
     const result = { ok: true, text: "done", costUsd: costPerCall, costSource: "reported" as const, engine, ...fallback, ...((await handlers[name]?.(req, count[name]!)) ?? {}) };
-    span?.end(result.ok ? "ok" : "error", { "zero.cost.usd": result.costUsd, "zero.cost.source": result.costSource, ...quotaAttrs(result.quota) });
+    span?.end(result.ok ? "ok" : "error", { "zero.cost.usd": result.costUsd, "zero.cost.source": result.costSource, ...quotaAttrs(result.quota), ...(result.signedOut && { "zero.engine.signed_out": true }) });
     return result as AgentRun<T>;
   };
   return { runner, calls, count };

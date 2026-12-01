@@ -13,6 +13,7 @@ import { createZeroMcpServer, READ_TOOLS } from "../src/mcp/server.js";
 import { panelKey, sessionFor } from "../src/panel/key.js";
 import { createPanelServer } from "../src/panel/server.js";
 import { REMOTE_URL_KEY } from "../src/panel/tunnel.js";
+import { readUpdateRequest } from "../src/self-update.js";
 import { cleanup, gitRepo, testFactory } from "./helpers.js";
 
 const TUNNEL = "https://ab-cd.trycloudflare.com";
@@ -42,7 +43,7 @@ async function panel(opts: { on?: boolean; tunnel?: boolean } = {}) {
   const fetchAt = (path: string, init: RequestInit = {}) => fetch(base + path, { redirect: "manual", ...init });
   const form = (path: string, body: Record<string, string>, headers: Record<string, string> = {}) =>
     fetchAt(path, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(body).toString() });
-  return { ctx, base, port, cookie, fetchAt, form, tick: (ms: number) => (at += ms) };
+  return { ctx, base, port, cookie, fetchAt, form, tick: (ms: number) => (at += ms), now: () => new Date(at) };
 }
 type Panel = Awaited<ReturnType<typeof panel>>;
 
@@ -297,7 +298,7 @@ describe("remote chat MCP", () => {
   it("lists connected clients and revokes them at once", async () => {
     const p = await panel();
     const c = await connect(p, "zero:read");
-    const listed = remoteChatClients(p.ctx, p.ctx.now!());
+    const listed = remoteChatClients(p.ctx, p.now());
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ id: c.client, name: "ChatGPT", scope: ["zero:read"] });
     expect(listed[0]!.approvedAt).toBeTruthy();
@@ -357,6 +358,35 @@ describe("delicate actions from the remote chat", () => {
     await client.callTool({ name: "zero_answer", arguments: { job: other.id, decision: "approve" } });
     expect(p.ctx.store.getJob(other.id)!.status).not.toBe("waiting");
     expect(pendingRemoteActions(p.ctx)).toHaveLength(4);
+  });
+
+  it("holds an update of zero until it is confirmed, and then records the request", async () => {
+    const p = await panel();
+    const c = await connect(p);
+    const client = await mcpClient(p, c.access);
+    const answer = textOf(await client.callTool({ name: "zero_update", arguments: {} }));
+    expect(readUpdateRequest(p.ctx.store)).toBeUndefined();
+    const [held] = pendingRemoteActions(p.ctx);
+    expect(held).toMatchObject({ tool: "zero_update", args: {}, client: c.client, text: "actualizar zero a la última versión de su canal" });
+    expect(answer).toContain(`zero mcp confirmar ${held!.id}`);
+
+    const confirmed = await p.form(`/remote-chat/pending/${held!.id}/confirm`, { confirm: "1" }, { cookie: p.cookie, origin: p.base });
+    expect(confirmed.headers.get("location")).toContain("/remote-chat");
+    const asked = { requestedAt: p.ctx.now!().toISOString() };
+    expect(readUpdateRequest(p.ctx.store)).toEqual(asked);
+
+    // With one pending, confirming another one only tells why it is refused.
+    p.tick(60_000);
+    await client.callTool({ name: "zero_update", arguments: {} });
+    const [again] = pendingRemoteActions(p.ctx);
+    expect(await confirmRemoteAction(p.ctx, again!.id)).toEqual({ ok: false, text: expect.stringContaining("ya hay una actualización pendiente") });
+    expect(readUpdateRequest(p.ctx.store)).toEqual(asked);
+  });
+
+  it("does not list the update to a zero:read token", async () => {
+    const p = await panel();
+    const c = await connect(p, "zero:read");
+    expect((await (await mcpClient(p, c.access)).listTools()).tools.map((t) => t.name)).not.toContain("zero_update");
   });
 
   it("holds a discard until it is confirmed, and then closes its pull request and branch", async () => {

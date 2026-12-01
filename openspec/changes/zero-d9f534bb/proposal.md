@@ -14,6 +14,7 @@ Vas a poder darle a otra persona su propio link al panel, independiente de tu cl
 - Supuesto: The per-guest log is a kv JSON array, so two requests landing at the same moment may race and drop one entry. That is acceptable for an activity log, not for an audit trail.
 - Supuesto: A guest's text in a station run reaches package code and agents. It is cleaned with stationText like your own request, but the station should treat it as third-party data.
 - Supuesto: test/wording.test.ts: visible text must not say 'dueño' or 'owner'. Use 'invitado' and 'vos'.
+- Supuesto: Superseded on merge: main already carries the same feature from job 67e0e04c (change zero-67e0e04c, capability control-panel), with its own manifest shape (`guests: { scope, tabs, run, upload }`, item `scope`), guest store, routes, `/guests` tab, docs and tests. The merge of origin/main keeps that implementation as is and drops this branch's parallel one, since the two cannot coexist (same manifest key, same routes, same kv prefix) and main's tests must not be removed. The requirements below describe the shape this job first built; the code that ships is the one specified in zero-67e0e04c.
 - Supuesto: This run did not execute the full Windows suite. The townhall notes say conflict tests can hit time limits, which has nothing to do with this change.
 
 ## Capabilities

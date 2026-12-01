@@ -20,3 +20,7 @@
 - [x] 3.2 Owner `/guests` tab: list, create with links shown once, revoke behind confirm=1, log page.
 - [x] 3.3 Tests for station runs and the /guests tab.
 - [x] 3.4 docs/agents/panel.md, docs/agents/packages.md, README.md and README.es.md.
+
+## 4. Merge with origin/main
+
+- [x] 4.1 Resolve the conflicts by keeping main's guest access (zero-67e0e04c) and dropping this branch's duplicate implementation and its tests (test/panel-guest-model.test.ts, the old test/panel-guests.test.ts).
