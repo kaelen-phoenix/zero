@@ -35,7 +35,7 @@ import type { AlertEntry } from "./intake/security-alerts.js";
 import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia, type PullRequestState } from "./line/automerge.js";
 import { githubToken } from "./line/integrate.js";
 import { signedMerges } from "./signature.js";
-import { onDemandRecord, readStationRun, stationLastKey, stationOnDemandKey, stationOnDemandRequestKey, stationText, stationUploadKey, type OnDemandRecord, type StationRunRecord, type StationUpload } from "./line/packages.js";
+import { onDemandRecord, readStationRun, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
 import { drillFiles, runDrill, specPath, type DrillDeps, type DrillResult } from "./line/drill.js";
 import { discardJob } from "./line/discard.js";
 import { jobStage, type Spec } from "./line/spec.js";
@@ -2775,9 +2775,10 @@ export type StationRunResult = { ok: true; text: string; requestedAt: string } |
  * Asks the daemon for one run of a station's `pass` as soon as it can, outside its
  * period. Only for stations that declare `onDemand: true`, at most one pending per
  * station; the daemon runs it in its own pass, whatever the line is doing, and keeps every gate.
+ * A `guest` (a panel guest who asked for it) reaches the station's `pass`; the person in charge's runs carry none.
  */
-export function requestStationRun(ctx: FactoryContext, ref: string, now = new Date(), request?: string): StationRunResult {
-  return askStationRun(ctx, ref, now, request);
+export function requestStationRun(ctx: FactoryContext, ref: string, now = new Date(), request?: string, guest?: StationGuest): StationRunResult {
+  return askStationRun(ctx, ref, now, request, undefined, guest);
 }
 
 /** The station a run may be asked of right now, or why not; nothing is written. */
@@ -2800,7 +2801,7 @@ function stationForRun(ctx: FactoryContext, ref: string, now: Date): { station: 
 }
 
 /** `requestStationRun`, plus the upload the run answers when it comes from `uploadToStation`. */
-function askStationRun(ctx: FactoryContext, ref: string, now: Date, request?: string, upload?: StationUpload): StationRunResult {
+function askStationRun(ctx: FactoryContext, ref: string, now: Date, request?: string, upload?: StationUpload, guest?: StationGuest): StationRunResult {
   const found = stationForRun(ctx, ref, now);
   if (!("station" in found)) return found;
   const { station } = found;
@@ -2816,6 +2817,9 @@ function askStationRun(ctx: FactoryContext, ref: string, now: Date, request?: st
   const uploadKey = stationUploadKey(pkg, name);
   if (upload) ctx.store.setKv(uploadKey, JSON.stringify(upload));
   else ctx.store.deleteKv(uploadKey);
+  const guestKey = stationOnDemandGuestKey(pkg, name);
+  if (guest) ctx.store.setKv(guestKey, JSON.stringify({ id: guest.id, name: guest.name, ...(guest.part !== undefined && { part: guest.part }) } satisfies StationGuest));
+  else ctx.store.deleteKv(guestKey);
   const requestedAt = now.toISOString();
   ctx.store.setKv(key, requestedAt);
   return { ok: true, text: `Corrida a demanda de ${pkg}/${name} pedida: corre una vez en la próxima pasada, sin esperar a los trabajos en cola.`, requestedAt };
@@ -2836,12 +2840,12 @@ export function uploadName(name: string): string {
 }
 
 /**
- * Stores a file the person in charge uploaded to a station, in `<package-data>/<package>/uploads/<station>/`, and asks
+ * Stores a file the person in charge (or a panel `guest`, passed to its `pass`) uploaded to a station, in `<package-data>/<package>/uploads/<station>/`, and asks
  * for an on-demand run of that station that receives it as `ctx.upload`. Everything that can refuse is checked before
  * writing; past the station's `maxMb` or on any refusal after it, nothing is left behind. Third-party content: it is
  * never opened here beyond its first bytes.
  */
-export async function uploadToStation(ctx: FactoryContext, ref: string, file: { name: string; content: UploadContent; request?: string }, now = new Date()): Promise<StationRunResult> {
+export async function uploadToStation(ctx: FactoryContext, ref: string, file: { name: string; content: UploadContent; request?: string }, now = new Date(), guest?: StationGuest): Promise<StationRunResult> {
   const found = stationForRun(ctx, ref, now);
   if (!("station" in found)) return found;
   const { station } = found;
@@ -2887,7 +2891,7 @@ export async function uploadToStation(ctx: FactoryContext, ref: string, file: { 
     await rm(temp, { force: true }).catch(() => undefined);
     return { ok: false, reason: `no se pudo guardar el archivo: ${err instanceof Error ? err.message : String(err)}` };
   }
-  const r = askStationRun(ctx, ref, now, file.request, { name, path: final, sizeBytes: size, at: now.toISOString() });
+  const r = askStationRun(ctx, ref, now, file.request, { name, path: final, sizeBytes: size, at: now.toISOString() }, guest);
   if (!r.ok) {
     await rm(final, { force: true }).catch(() => undefined);
     return r;

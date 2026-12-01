@@ -125,14 +125,21 @@ export interface StationRepos {
 export type JobRequestResult = { id: string } | { reason: string };
 
 interface StationModule {
-  /** Called as `pass(ctx)`, or `pass(ctx, { onDemand: true, request? })` for a run the person in charge asked for. */
+  /** Called as `pass(ctx)`, or `pass(ctx, { onDemand: true, request?, guest? })` for a run the person in charge or a guest asked for. */
   pass?: unknown;
   scheduled?: unknown;
   parseConfig?: unknown;
 }
 
-/** A module's `pass` or `scheduled`; an on-demand `pass` gets `{ onDemand: true }`, plus the person in charge's `request` when there is one. */
-type StationHook = (ctx: StationContext, slot?: { at: string } | { onDemand: true; request?: string }) => unknown;
+/** The panel guest who asked for an on-demand run, as its station's `pass` gets it. */
+export interface StationGuest {
+  id: string;
+  name: string;
+  part?: string;
+}
+
+/** A module's `pass` or `scheduled`; an on-demand `pass` gets `{ onDemand: true }`, plus the `request` when there is one and the `guest` when a guest asked for it. */
+type StationHook = (ctx: StationContext, slot?: { at: string } | { onDemand: true; request?: string; guest?: StationGuest }) => unknown;
 
 const stationKey = (station: Pick<PackageStation, "package" | "name">) => `${PACKAGE_AGENT_PREFIX}${station.package}/${station.name}`;
 
@@ -172,6 +179,21 @@ export function onDemandRecord(ctx: FactoryContext, pkg: string, name: string): 
 
 /** The text the person in charge sent with a pending on-demand run, already cleaned; absent without one. */
 export const stationOnDemandRequestKey = (pkg: string, name: string) => `${stationOnDemandKey(pkg, name)}:request`;
+
+/** The guest who asked for a pending on-demand run, as a `StationGuest`; absent when the person in charge asked for it. */
+export const stationOnDemandGuestKey = (pkg: string, name: string) => `${stationOnDemandKey(pkg, name)}:guest`;
+
+/** The guest a pending on-demand run was asked by, if one was recorded and can be read. */
+function readStationGuest(ctx: FactoryContext, pkg: string, name: string): StationGuest | undefined {
+  const raw = ctx.store.getKv(stationOnDemandGuestKey(pkg, name));
+  if (raw === undefined) return undefined;
+  try {
+    const g = JSON.parse(raw) as StationGuest;
+    return typeof g?.id === "string" && typeof g.name === "string" ? { id: g.id, name: g.name, ...(typeof g.part === "string" && { part: g.part }) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** How an on-demand run ended. */
 export type StationRunOutcome = "done" | "failed" | "timeout" | "stopped";
@@ -743,12 +765,15 @@ async function runOnDemand(ctx: FactoryContext, runAgent: AgentRunner, station: 
   const request = ctx.store.getKv(requestKey) || undefined;
   const uploadKey = stationUploadKey(station.package, station.name);
   const upload = readStationUpload(ctx, station.package, station.name);
+  const guestKey = stationOnDemandGuestKey(station.package, station.name);
+  const guest = readStationGuest(ctx, station.package, station.name);
   const base = { requestedAt: asked, ...(request && { request }) };
   let startedAt: string | undefined;
   const clear = () => {
     ctx.store.deleteKv(onDemandKey);
     ctx.store.deleteKv(requestKey);
     ctx.store.deleteKv(uploadKey);
+    ctx.store.deleteKv(guestKey);
   };
   const write = (record: OnDemandRecord) => ctx.store.setKv(recordKey, JSON.stringify(record));
   await runTurn(
@@ -778,7 +803,7 @@ async function runOnDemand(ctx: FactoryContext, runAgent: AgentRunner, station: 
         if (error) record.error = stationText(error, ctx, station, CHARS_PER_TEXT);
         ctx.store.setKv(runKey, JSON.stringify(record));
       },
-      call: (hook, config, signal) => hook(stationContext(ctx, stationAgent(ctx, runAgent, station, now, signal), station, config, now, signal, upload), { onDemand: true, ...(request && { request }) }),
+      call: (hook, config, signal) => hook(stationContext(ctx, stationAgent(ctx, runAgent, station, now, signal), station, config, now, signal, upload), { onDemand: true, ...(request && { request }), ...(guest && { guest }) }),
     },
     outer,
   );

@@ -1,18 +1,19 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answer, approveProposal, confirmRemoteAction, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, getJob, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, rejectProposal, requestFromResearchNote, requestInvestigation, requestStationRun, requestsView, requestUnjam, uploadToStation, requestWork, researchOnDemand, researchView, resume, saveReport, setEgressMode, setEgressRule, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory } from "../app.js";
+import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answer, approveProposal, confirmRemoteAction, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, getJob, guestLog, inviteGuest, listGuests, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, rejectProposal, requestFromResearchNote, requestInvestigation, requestStationRun, requestsView, requestUnjam, uploadToStation, requestWork, researchOnDemand, revokeGuest, researchView, resume, saveReport, setEgressMode, setEgressRule, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory } from "../app.js";
 import { onSubscription } from "../budget.js";
 import { formatDiscard, formatMerge } from "../format.js";
 import { mergeKey, type MergeState } from "../line/automerge.js";
+import type { StationGuest } from "../line/packages.js";
 import { discardJob } from "../line/discard.js";
 import { log } from "../log.js";
 import { createRemoteMcp, isRemoteMcpPath } from "../mcp/http.js";
 import { downloadName, MAX_DOWNLOAD_BYTES } from "../package-tabs.js";
 import { reportFileName, reportHtml, reportMarkdown } from "../report.js";
 import { controlRoomFragment, controlRoomPage } from "./control-room.js";
-import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmMergePage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, guestHomePage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type GuestMenu, type StationUploads } from "./html.js";
-import { guestForKey, guestForSession, recordGuestActivity, type Guest } from "./guests.js";
+import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmGuestRevokePage, confirmInvitePage, confirmMergePage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, guestCreatedPage, guestHomePage, guestLogPage, guestsPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type GuestMenu, type StationUploads } from "./html.js";
+import { guestForKey, guestForSession, readGuest, recordGuestActivity, type Guest } from "./guests.js";
 import { sessionFor } from "./key.js";
 
 const COOKIE = "zero_panel";
@@ -111,6 +112,9 @@ function guestReach(ctx: FactoryContext, guest: Guest): { menu: GuestMenu; stati
   return { menu: { name: guest.name, tabs }, stations };
 }
 
+/** What each loaded package offers to guests. */
+const guestOffers = (ctx: FactoryContext) => (ctx.config.loadedPackages?.packages ?? []).flatMap((p) => (p.guests ? [{ package: p.name, ...p.guests }] : []));
+
 /** Came through https (the tunnel), so the cookie can be marked Secure. */
 const viaHttps = (req: IncomingMessage) => req.headers["x-forwarded-proto"] === "https" || String(req.headers["cf-visitor"] ?? "").includes("https");
 
@@ -140,6 +144,7 @@ function returnTo(path: string): string {
   if (path.startsWith("/research")) return "/research";
   if (path.startsWith("/packages")) return "/packages";
   if (path.startsWith("/remote-chat")) return "/remote-chat";
+  if (path.startsWith("/guests")) return "/guests";
   if (path.startsWith("/agents")) return "/agents";
   if (path.startsWith("/control-room")) return "/control-room";
   return path.startsWith("/egress") ? "/egress" : "/";
@@ -305,7 +310,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
   };
 
   /** A file for a package station, read only up to that station's limit and stored through `uploadToStation`. */
-  async function upload(req: IncomingMessage, res: ServerResponse, url: URL, nonce: string, guest?: GuestMenu) {
+  async function upload(req: IncomingMessage, res: ServerResponse, url: URL, nonce: string, guest?: { menu: GuestMenu; asker: StationGuest }) {
     // A guest's answers go back to its home, the only page of the panel it has.
     const to = guest ? "/" : "/packages";
     const uploads = stationUploads(ctx);
@@ -322,7 +327,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     const tooLarge = async () => {
       await reading.drained;
       res.writeHead(413, { ...headers(nonce), "Content-Type": "text/html; charset=utf-8" });
-      res.end(page("Archivo demasiado grande", `<div class="card bad">El archivo pasa del máximo de la estación. <a href="${to}">Volver</a></div>`, { nonce, ...(guest && { guest }) }));
+      res.end(page("Archivo demasiado grande", `<div class="card bad">El archivo pasa del máximo de la estación. <a href="${to}">Volver</a></div>`, { nonce, ...(guest && { guest: guest.menu }) }));
     };
     if (declared > max) return tooLarge();
     let form: FormData;
@@ -337,7 +342,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     const station = asked || String(form.get("station") ?? "");
     if (typeof file === "string" || !file?.name) return back(res, to, "Elegí un archivo para subir.");
     const pedido = form.get("pedido");
-    const r = await uploadToStation(ctx, station, { name: file.name, content: new Uint8Array(await file.arrayBuffer()), ...(typeof pedido === "string" && pedido && { request: pedido }) });
+    const r = await uploadToStation(ctx, station, { name: file.name, content: new Uint8Array(await file.arrayBuffer()), ...(typeof pedido === "string" && pedido && { request: pedido }) }, new Date(), guest?.asker);
     return back(res, to, r.ok ? r.text : r.reason);
   }
 
@@ -362,6 +367,8 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       note(false);
       send(res, 404, page("No existe", `<div class="card">Esa página no existe. <a href="/">Volver</a></div>`, { nonce, guest: menu }), nonce);
     };
+    // What the station's pass gets of the guest who asked for its run.
+    const asker: StationGuest = { id: guest.id, name: guest.name, ...(guest.part !== undefined && { part: guest.part }) };
     const inScope = (pkg: string, tab: string) => menu.tabs.some((t) => t.package === pkg && t.name === tab);
     try {
       if (req.method === "GET") {
@@ -394,14 +401,14 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         const asked = url.searchParams.get("station") ?? "";
         if (!stations.includes(asked)) return refuse(asked || undefined);
         note(true, asked);
-        return await upload(req, res, url, nonce, menu);
+        return await upload(req, res, url, nonce, { menu, asker });
       }
       if (path === "/packages/run") {
         const form = await readForm(req);
         const station = form.get("station") ?? "";
         if (!stations.includes(station)) return refuse(station || undefined);
         note(true, station);
-        const r = requestStationRun(ctx, station, new Date(), form.get("pedido") ?? undefined);
+        const r = requestStationRun(ctx, station, new Date(), form.get("pedido") ?? undefined, asker);
         return back(res, "/", r.ok ? r.text : r.reason);
       }
       return refuse();
@@ -472,6 +479,12 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       }
       if (path === "/proposals") return send(res, 200, proposalsPage(proposalsView(ctx), nonce, flash), nonce);
       if (path === "/remote-chat") return send(res, 200, remoteChatPage(remoteChatView(ctx, ctx.now?.()), nonce, flash), nonce);
+      if (path === "/guests") return send(res, 200, guestsPage(listGuests(ctx), guestOffers(ctx), nonce, flash), nonce);
+      const guestPage = /^\/guests\/([0-9a-f]{8})$/.exec(path)?.[1];
+      if (guestPage) {
+        const found = guestLog(ctx, guestPage);
+        if (found) return send(res, 200, guestLogPage(found.guest, found.entries, nonce), nonce);
+      }
       if (path === "/research") return send(res, 200, researchPage(researchView(ctx, ctx.now?.()), researchOnDemand(ctx), nonce, flash), nonce);
       if (path === "/control-room") {
         // Read-only: the fragment is what the page refreshes its modules with.
@@ -615,6 +628,25 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         return send(res, 200, confirmRevokePage(client, nonce), nonce);
       }
       return back(res, "/remote-chat", revokeRemoteChatClient(ctx, id) ? "Chat revocado: sus tokens dejaron de servir." : `No hay ningún chat conectado ${id}.`);
+    }
+    if (path === "/guests") {
+      const asked = { name: form.get("name") ?? "", solo: form.get("solo") ?? "", ...(form.get("part")?.trim() && { part: form.get("part")! }) };
+      // Inviting hands out a key, so the first press only asks for confirmation.
+      if (form.get("confirm") !== "1") return send(res, 200, confirmInvitePage(asked, nonce), nonce);
+      const r = inviteGuest(ctx, asked);
+      if (!r.ok) return back(res, "/guests", r.reason);
+      // The links carry the key: only on this answer, never in a redirect or a query.
+      return send(res, 200, guestCreatedPage(r.guest, r.links, nonce), nonce);
+    }
+    const guestRevoke = /^\/guests\/([0-9a-f]{8})\/revoke$/.exec(path);
+    if (guestRevoke) {
+      const id = guestRevoke[1]!;
+      const guest = readGuest(ctx.store, id);
+      if (!guest || guest.revokedAt) return back(res, "/guests", `No hay ningún invitado activo ${id}.`);
+      // Revoking cuts the guest off at once, so the first press only asks for confirmation.
+      if (form.get("confirm") !== "1") return send(res, 200, confirmGuestRevokePage(guest, nonce), nonce);
+      revokeGuest(ctx, id);
+      return back(res, "/guests", `Acceso de ${guest.name} revocado: su clave dejó de servir.`);
     }
     const pendingAction = /^\/remote-chat\/pending\/([0-9a-f]{8})\/confirm$/.exec(path);
     if (pendingAction) {

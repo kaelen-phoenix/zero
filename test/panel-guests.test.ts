@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANDON_KEY, guestLog, inviteGuest, revokeGuest, setRemoteMcp, type FactoryContext } from "../src/app.js";
-import { stationOnDemandKey } from "../src/line/packages.js";
+import { ANDON_KEY, guestLog, inviteGuest, listGuests, requestStationRun, revokeGuest, setRemoteMcp, type FactoryContext } from "../src/app.js";
+import { onDemandPass, stationOnDemandGuestKey, stationOnDemandKey } from "../src/line/packages.js";
 import { log } from "../src/log.js";
 import { factoryConfig, packageDataDir } from "../src/packages.js";
 import { panelKey, rotatePanelKey, sessionFor } from "../src/panel/key.js";
 import { createPanelServer } from "../src/panel/server.js";
 import { REMOTE_URL_KEY } from "../src/panel/tunnel.js";
-import { cleanup, gitRepo, tempDir, testFactory, writeTree } from "./helpers.js";
+import { cleanup, fakeAgents, gitRepo, tempDir, testFactory, writeTree } from "./helpers.js";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -21,7 +21,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const MODULE = "export async function pass() {}\n";
+/** A station module that notes the argument of each call to `pass` in `marker`, one JSON per line. */
+const stationModule = (marker: string) => `import { appendFileSync } from "node:fs";
+export async function pass(ctx, arg) { appendFileSync(${JSON.stringify(marker)}, JSON.stringify(arg ?? null) + "\\n"); }
+`;
 const NOTICIAS = "/packages/hello/noticias";
 const ITEMS = [
   { title: "Nota de A", category: "a", file: "a.txt" },
@@ -34,6 +37,7 @@ const ITEMS = [
  */
 async function panel() {
   const dir = tempDir("zero-pkg-");
+  const marker = join(tempDir("zero-marker-"), "calls.txt");
   const manifest = {
     interface: 1,
     name: "hello",
@@ -49,7 +53,7 @@ async function panel() {
     ],
     guests: { tabs: ["noticias"], stations: ["publicar"], parts: true },
   };
-  writeTree(dir, { "zero-package.yaml": stringify(manifest), "a.mjs": MODULE });
+  writeTree(dir, { "zero-package.yaml": stringify(manifest), "a.mjs": stationModule(marker) });
   const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "tienda", repo: gitRepo() }], packages: [{ path: dir, allowCode: true }] });
   ctx.config = await factoryConfig(ctx.home);
   expect(ctx.config.loadedPackages!.problems).toEqual([]);
@@ -66,7 +70,8 @@ async function panel() {
   const get = (path: string, cookie: string) => fetch(base + path, { headers: { cookie }, redirect: "manual" });
   const post = (path: string, form: Record<string, string>, headers: Record<string, string>) =>
     fetch(base + path, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: base, ...headers }, body: new URLSearchParams(form).toString(), redirect: "manual" });
-  return { ctx, base, owner, get, post };
+  const calls = () => (existsSync(marker) ? readFileSync(marker, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>) : []);
+  return { ctx, base, owner, get, post, calls };
 }
 
 /** A guest of the panel and its session cookie. */
@@ -243,6 +248,41 @@ describe("a guest's station runs", () => {
     expect(p.ctx.store.getKv(stationOnDemandKey("hello", "publicar"))).toBeDefined();
   });
 
+  it("passes the guest, with its part, to the station's pass", async () => {
+    const p = await panel();
+    const g = invite(p.ctx, "hello", "a");
+    await p.post("/packages/run", { station: "hello/publicar", pedido: "subir" }, { cookie: g.cookie });
+    await onDemandPass(p.ctx, fakeAgents({}).runner, new Date());
+    expect(p.calls()).toEqual([{ onDemand: true, request: "subir", guest: { id: g.guest.id, name: "Ana", part: "a" } }]);
+    expect(p.ctx.store.getKv(stationOnDemandGuestKey("hello", "publicar"))).toBeUndefined();
+    expect(guestLog(p.ctx, g.guest.id)!.entries.at(-1)).toMatchObject({ method: "POST", path: "/packages/run", allowed: true, station: "hello/publicar" });
+  });
+
+  it("never passes a guest on the owner's runs", async () => {
+    const p = await panel();
+    const g = invite(p.ctx, "hello", "a");
+    await p.post("/packages/run", { station: "hello/publicar" }, { cookie: g.cookie });
+    await onDemandPass(p.ctx, fakeAgents({}).runner, new Date());
+    expect(requestStationRun(p.ctx, "hello/publicar").ok).toBe(true);
+    await onDemandPass(p.ctx, fakeAgents({}).runner, new Date());
+    const owner = await p.post("/packages/run", { station: "hello/publicar" }, { cookie: p.owner });
+    expect(owner.status).toBe(303);
+    await onDemandPass(p.ctx, fakeAgents({}).runner, new Date());
+    expect(p.calls()).toEqual([{ onDemand: true, guest: { id: g.guest.id, name: "Ana", part: "a" } }, { onDemand: true }, { onDemand: true }]);
+  });
+
+  it("uploads to a station in scope, carrying the guest", async () => {
+    const p = await panel();
+    const g = invite(p.ctx);
+    const body = new FormData();
+    body.set("station", "hello/publicar");
+    body.set("file", new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0])]), "nota.zip");
+    const r = await fetch(`${p.base}/packages/upload?station=hello%2Fpublicar`, { method: "POST", headers: { cookie: g.cookie, origin: p.base }, body, redirect: "manual" });
+    expect(r.status).toBe(303);
+    expect(r.headers.get("location")).toMatch(/^\/\?msg=/);
+    expect(JSON.parse(p.ctx.store.getKv(stationOnDemandGuestKey("hello", "publicar"))!)).toEqual({ id: g.guest.id, name: "Ana" });
+  });
+
   it("is refused a station out of scope", async () => {
     const p = await panel();
     const g = invite(p.ctx);
@@ -290,5 +330,89 @@ describe("a guest's log", () => {
     });
     expect((await p.get("/", g.cookie)).status).toBe(200);
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("the owner's Invitados tab", () => {
+  const keyOf = (link: string) => new URLSearchParams(link.split("#")[1]).get("k")!;
+
+  it("lists guests with their scope, state and last activity", async () => {
+    const p = await panel();
+    const g = invite(p.ctx, "hello/noticias", "a");
+    await p.get(NOTICIAS, g.cookie);
+    const r = await p.get("/guests", p.owner);
+    expect(r.status).toBe(200);
+    const html = await r.text();
+    expect(html).toContain("Ana");
+    expect(html).toContain(`href="/guests/${g.guest.id}"`);
+    expect(html).toContain("noticias");
+    expect(html).toContain("activo");
+    expect(html).toContain(`action="/guests/${g.guest.id}/revoke"`);
+    expect(html).not.toContain("sin actividad");
+  });
+
+  it("asks for confirmation, then creates the guest and shows its link once", async () => {
+    const p = await panel();
+    const ask = await p.post("/guests", { name: "Beto", solo: "hello" }, { cookie: p.owner });
+    expect(ask.status).toBe(200);
+    expect(await ask.text()).toContain(`name="confirm" value="1"`);
+    expect(listGuests(p.ctx)).toEqual([]);
+    const r = await p.post("/guests", { name: "Beto", solo: "hello", confirm: "1" }, { cookie: p.owner });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("location")).toBeNull();
+    const html = await r.text();
+    const link = /<code>([^<]*#k=[^<]*)<\/code>/.exec(html)![1]!;
+    const guest = listGuests(p.ctx)[0]!;
+    expect(guest).toMatchObject({ name: "Beto", tabs: ["noticias"], stations: ["publicar"] });
+    expect((await p.post("/login", { k: keyOf(link) }, {})).status).toBe(303);
+    expect(await (await p.get("/guests", p.owner)).text()).not.toContain(keyOf(link));
+  });
+
+  it("goes back with the reason when the scope is refused", async () => {
+    const p = await panel();
+    const r = await p.post("/guests", { name: "Beto", solo: "hello/privada", confirm: "1" }, { cookie: p.owner });
+    expect(r.status).toBe(303);
+    expect(decodeURIComponent(r.headers.get("location")!)).toContain("privada");
+    expect(listGuests(p.ctx)).toEqual([]);
+  });
+
+  it("revokes only with confirm=1", async () => {
+    const p = await panel();
+    const g = invite(p.ctx);
+    const ask = await p.post(`/guests/${g.guest.id}/revoke`, {}, { cookie: p.owner });
+    expect(ask.status).toBe(200);
+    expect(await ask.text()).toContain(`name="confirm" value="1"`);
+    expect(listGuests(p.ctx)[0]!.revokedAt).toBeUndefined();
+    const r = await p.post(`/guests/${g.guest.id}/revoke`, { confirm: "1" }, { cookie: p.owner });
+    expect(r.status).toBe(303);
+    expect(listGuests(p.ctx)[0]!.revokedAt).toBeDefined();
+    expect((await p.get("/", g.cookie)).status).toBe(401);
+  });
+
+  it("shows a guest's log", async () => {
+    const p = await panel();
+    const g = invite(p.ctx);
+    await p.get("/line", g.cookie);
+    const r = await p.get(`/guests/${g.guest.id}`, p.owner);
+    expect(r.status).toBe(200);
+    const html = await r.text();
+    expect(html).toContain("GET /line");
+    expect(html).toContain("sin acceso");
+  });
+
+  it("is refused to guests", async () => {
+    const p = await panel();
+    const g = invite(p.ctx);
+    expect((await p.get("/guests", g.cookie)).status).toBe(403);
+    expect((await p.get(`/guests/${g.guest.id}`, g.cookie)).status).toBe(403);
+    expect((await p.post("/guests", { name: "Otro", solo: "hello", confirm: "1" }, { cookie: g.cookie })).status).toBe(403);
+    expect(listGuests(p.ctx)).toHaveLength(1);
+  });
+
+  it("is in the owner's menu and never in a guest's", async () => {
+    const p = await panel();
+    const g = invite(p.ctx);
+    expect(nav(await (await p.get("/", p.owner)).text())).toContain(`href="/guests"`);
+    expect(nav(await (await p.get("/", g.cookie)).text())).not.toContain(`href="/guests"`);
   });
 });

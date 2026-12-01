@@ -16,7 +16,7 @@
 
 ## 3. Etapa 3: Guest station runs, owner's Invitados tab and docs
 
-- [ ] 3.1 Guest run and upload of in-scope stations; `guest` stored in kv and passed to pass by onDemandPass, never on owner runs.
-- [ ] 3.2 Owner `/guests` tab: list, create with links shown once, revoke behind confirm=1, log page.
-- [ ] 3.3 Tests for station runs and the /guests tab.
-- [ ] 3.4 docs/agents/panel.md, docs/agents/packages.md, README.md and README.es.md.
+- [x] 3.1 Guest run and upload of in-scope stations; `guest` stored in kv and passed to pass by onDemandPass, never on owner runs.
+- [x] 3.2 Owner `/guests` tab: list, create with links shown once, revoke behind confirm=1, log page.
+- [x] 3.3 Tests for station runs and the /guests tab.
+- [x] 3.4 docs/agents/panel.md, docs/agents/packages.md, README.md and README.es.md.

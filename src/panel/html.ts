@@ -3,7 +3,7 @@ import { REQUEST_TYPES, RESEARCH_TOPIC_CHARS, type AgentGuide, type EgressReport
 import type { CatalogAddPlan } from "../app.js";
 import type { CatalogEntry } from "../catalog.js";
 import type { Autonomy, StationName } from "../config.js";
-import { billingLine, budgetLine, installLine, jamLine, machineLine, trainLine, bytes, describeJobStatus, describeResearchRun, describeStationRun, describeUnjamRun, jobCost, jobName, jobOrigin, onDemandState, outageLine, planSummary, researchPendingText, resetTime, selfUpdateLines, STATUS_TEXT, unjamPendingText } from "../format.js";
+import { billingLine, budgetLine, guestScopeText, installLine, jamLine, machineLine, trainLine, bytes, describeJobStatus, describeResearchRun, describeStationRun, describeUnjamRun, jobCost, jobName, jobOrigin, onDemandState, outageLine, planSummary, researchPendingText, resetTime, selfUpdateLines, STATUS_TEXT, unjamPendingText } from "../format.js";
 import { pullRequestOf, type MergeState } from "../line/automerge.js";
 import { discardRefusal } from "../line/discard.js";
 import { describeDelivery } from "../line/finish.js";
@@ -11,6 +11,7 @@ import type { ResearchRunRecord } from "../line/research.js";
 import { bars, gauge, lineChart } from "./charts.js";
 import type { PolicyEvent } from "../line/policy.js";
 import type { ConnectedClient } from "../mcp/oauth.js";
+import type { Guest, GuestLogEntry, GuestView } from "./guests.js";
 import { safeUrl } from "../package-tabs.js";
 import { reportSection, type MonthlyReport } from "../report.js";
 import { FINAL_STATUSES, type Job, type JobStatus, type ResearchNote } from "../state/store.js";
@@ -175,6 +176,7 @@ const NAV: [href: string, label: string, icon: string][] = [
   ["/agents", "Agentes", `<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13v1M15 13v1M2 13v3M22 13v3"/>`],
   ["/remote-chat", "Chat remoto", `<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>`],
   ["/packages", "Paquetes", `<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>`],
+  ["/guests", "Invitados", `<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>`],
 ];
 
 /** Where the packages' tabs go in the side menu; `send` in server.ts fills it, since pages do not get the context. Escaped text can never contain it. */
@@ -820,6 +822,95 @@ export function confirmRevokePage(c: ConnectedClient, nonce: string): string {
 <form method="post" action="/remote-chat/clients/${esc(c.id)}/revoke"><input type="hidden" name="confirm" value="1"><button class="danger">Sí, revocar</button></form>
 <p><a href="/remote-chat">Cancelar</a></p></div>`,
     { nonce, active: "/remote-chat" },
+  );
+}
+
+/** What a loaded package offers to guests, for the "Invitados" tab's hints. */
+export interface GuestOffer {
+  package: string;
+  tabs: string[];
+  stations: string[];
+  parts: boolean;
+}
+
+const minute = (iso: string | undefined) => (iso ? iso.slice(0, 16).replace("T", " ") : "—");
+
+/** The "Invitados" tab: every guest with its scope, state and last activity, what packages offer and the form that invites someone. */
+export function guestsPage(guests: GuestView[], offers: GuestOffer[], nonce: string, flash?: string): string {
+  const rows = guests.length
+    ? `<table><thead><tr><th>Invitado</th><th>Alcance</th><th>Creado</th><th>Estado</th><th>Última actividad</th><th></th></tr></thead><tbody>${guests
+        .map(
+          (g) => `<tr><td><a href="/guests/${esc(g.id)}">${esc(g.name)}</a> <span class="muted">${esc(g.id)}</span></td><td>${esc(guestScopeText(g))}</td><td>${esc(minute(g.createdAt))}</td><td>${g.revokedAt ? `revocado ${esc(minute(g.revokedAt))}` : "activo"}</td><td>${esc(minute(g.lastActivityAt))}</td>
+<td>${g.revokedAt ? "" : `<form method="post" action="/guests/${esc(g.id)}/revoke"><button class="danger">Revocar</button></form>`}</td></tr>`,
+        )
+        .join("")}</tbody></table>`
+    : `<p class="muted">Todavía no invitaste a nadie.</p>`;
+  const offered = offers.length
+    ? `<ul>${offers.map((o) => `<li><b>${esc(o.package)}</b>: ${esc([...(o.tabs.length ? [`pestañas ${o.tabs.join(", ")}`] : []), ...(o.stations.length ? [`estaciones ${o.stations.join(", ")}`] : []), ...(o.parts ? ["admite partes"] : [])].join(" · "))}</li>`).join("")}</ul>`
+    : `<p class="muted">Ningún paquete cargado ofrece pestañas o estaciones a invitados.</p>`;
+  const form = offers.length
+    ? `<form method="post" action="/guests"><label for="g-name">Nombre</label><input id="g-name" type="text" name="name" maxlength="60" required>
+<label for="g-solo">Alcance (un paquete, o paquete/pestaña separados por coma)</label><input id="g-solo" type="text" name="solo" required placeholder="${esc(offers[0]!.package)}">
+<label for="g-part">Parte (opcional)</label><input id="g-part" type="text" name="part" maxlength="60"><button class="primary">Invitar</button></form>`
+    : "";
+  return page(
+    "Invitados",
+    `<div class="card"><h1>Invitados</h1><p class="muted">Accesos al panel para otras personas, cada uno con su propia clave y limitado a lo que un paquete ofrece a invitados. No ven la línea, el estado de la fábrica, los secretos ni tus acciones.</p>${rows}</div>
+<div class="card"><h2>Invitar a alguien</h2>${offered}${form}</div>`,
+    { nonce, flash, active: "/guests" },
+  );
+}
+
+/** The step before inviting: what the new access reaches. */
+export function confirmInvitePage(asked: { name: string; solo: string; part?: string }, nonce: string): string {
+  const hidden = Object.entries(asked)
+    .filter(([, v]) => v)
+    .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v!)}">`)
+    .join("");
+  return page(
+    "Confirmar",
+    `<div class="card"><h1>¿Invitar a «${esc(asked.name)}»?</h1><p>Va a tener una clave propia para entrar al panel con alcance ${esc(asked.solo)}${asked.part ? `, solo la parte ${esc(asked.part)}` : ""}. El link se muestra una sola vez.</p>
+<form method="post" action="/guests">${hidden}<input type="hidden" name="confirm" value="1"><button class="primary">Sí, invitar</button></form>
+<p><a href="/guests">Cancelar</a></p></div>`,
+    { nonce, active: "/guests" },
+  );
+}
+
+/** The new guest's links, shown only on this answer: nobody can see them again. */
+export function guestCreatedPage(guest: Guest, links: { local?: string; remote?: string }, nonce: string): string {
+  const link = (label: string, url?: string) => (url ? `<p>${label}: <code>${esc(url)}</code></p>` : "");
+  return page(
+    "Invitado creado",
+    `<div class="card"><h1>Invitaste a ${esc(guest.name)}</h1><p class="muted">${esc(guest.id)} · ${esc(guestScopeText(guest))}</p>
+${link("En esta máquina", links.local)}${link("Desde el celular, por el túnel", links.remote)}${links.remote ? "" : `<p class="muted">El túnel no está abierto: para el link remoto abrilo con <code>zero panel remote on</code> y volvé a invitar.</p>`}
+<p class="bad">Copialo ahora: el link no se vuelve a mostrar. Si se pierde, revocá este acceso y creá otro.</p><p><a href="/guests">Volver a Invitados</a></p></div>`,
+    { nonce, active: "/guests" },
+  );
+}
+
+/** The step before revoking a guest: its key stops working at once. */
+export function confirmGuestRevokePage(guest: Guest, nonce: string): string {
+  return page(
+    "Confirmar",
+    `<div class="card"><h1>¿Revocar el acceso de «${esc(guest.name)}»?</h1><p>El invitado ${esc(guest.id)} deja de poder entrar al panel en este mismo momento.</p>
+<form method="post" action="/guests/${esc(guest.id)}/revoke"><input type="hidden" name="confirm" value="1"><button class="danger">Sí, revocar</button></form>
+<p><a href="/guests">Cancelar</a></p></div>`,
+    { nonce, active: "/guests" },
+  );
+}
+
+/** What a guest did in the panel, newest first. */
+export function guestLogPage(guest: Guest, entries: GuestLogEntry[], nonce: string): string {
+  const rows = entries.length
+    ? `<table><thead><tr><th>Cuándo (UTC)</th><th>Pedido</th><th>Estación</th><th>Resultado</th></tr></thead><tbody>${[...entries]
+        .reverse()
+        .map((e) => `<tr><td>${esc(minute(e.at))}</td><td>${esc(`${e.method} ${e.path}`)}</td><td>${esc(e.station ?? "")}</td><td${e.allowed ? "" : ` class="bad"`}>${e.allowed ? "permitido" : "sin acceso"}</td></tr>`)
+        .join("")}</tbody></table>`
+    : `<p class="muted">Todavía no hizo nada en el panel.</p>`;
+  return page(
+    `Registro de ${guest.name}`,
+    `<div class="card"><h1>Registro de ${esc(guest.name)}</h1><p class="muted">${esc(guest.id)} · ${esc(guestScopeText(guest))}${guest.revokedAt ? ` · revocado ${esc(minute(guest.revokedAt))}` : ""}</p>${rows}<p><a href="/guests">Volver a Invitados</a></p></div>`,
+    { nonce, active: "/guests" },
   );
 }
 
