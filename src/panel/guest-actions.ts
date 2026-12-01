@@ -76,7 +76,7 @@ export const guestRun = (ctx: FactoryContext, guest: Pick<Guest, "id">, ask: Gue
 export const guestUpload = (ctx: FactoryContext, guest: Guest, ask: GuestAsk & { file?: { name: string; content: Uint8Array } }): Promise<GuestAnswer> =>
   askAs(ctx, guest.id, "upload", ask, (asker, request, now) =>
     ask.file
-      ? uploadToStation(ctx, ask.station, { name: withoutKey(uploadName(ask.file.name), guest), content: ask.file.content, request, guest: asker }, now)
+      ? uploadToStation(ctx, ask.station, { name: uploadName(withoutKey(ask.file.name, guest)), content: ask.file.content, request, guest: asker }, now)
       : { ok: false, reason: "no llegó un archivo o pasa del máximo", aboutFile: true },
   );
 
