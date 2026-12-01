@@ -90,9 +90,9 @@ export function readTabData(dataDir: string, tab: Pick<PackageTab, "data">): Tab
   return parsed.success ? { state: "ok", items: parsed.data.items } : invalid;
 }
 
-/** The items someone limited to these scope values may see: exact matches only, none without `scope`. No limit: all of them. */
-export function visibleItems(items: TabItem[], scopes?: readonly string[]): TabItem[] {
-  return scopes ? items.filter((i) => i.scope !== undefined && scopes.includes(i.scope)) : items;
+/** The items someone limited to these scope values may see: exact matches only, none without `scope` (or `category`, for a package whose guests get parts). No limit: all of them. */
+export function visibleItems(items: TabItem[], scopes?: readonly string[], by: "scope" | "category" = "scope"): TabItem[] {
+  return scopes ? items.filter((i) => i[by] !== undefined && scopes.includes(i[by])) : items;
 }
 
 /** The real path of `file` inside the data folder when it is a regular file within MAX_DOWNLOAD_BYTES there, links resolved; it never throws. */
@@ -110,9 +110,9 @@ export function dataFile(dataDir: string, file: string): string | undefined {
 }
 
 /** The real path of a file the tab's current data lists with that exact `file`, in an item visible within `scopes` when given, under the same rules as `dataFile`; it never throws. */
-export function tabFile(dataDir: string, tab: Pick<PackageTab, "data">, file: string, scopes?: readonly string[]): string | undefined {
+export function tabFile(dataDir: string, tab: Pick<PackageTab, "data">, file: string, scopes?: readonly string[], by: "scope" | "category" = "scope"): string | undefined {
   const data = readTabData(dataDir, tab);
-  if (data.state !== "ok" || !visibleItems(data.items, scopes).some((i) => i.file === file)) return undefined;
+  if (data.state !== "ok" || !visibleItems(data.items, scopes, by).some((i) => i.file === file)) return undefined;
   return dataFile(dataDir, file);
 }
 
