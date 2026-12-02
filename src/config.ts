@@ -413,6 +413,8 @@ export const LineSchema = z.object({
   checkDependencies: z.boolean().default(false),
   /** Run zero's performance reviewer on every change, after security, and give build the `zero:performance` skill. Absent: off. */
   performance: z.boolean().optional(),
+  /** Run zero's accessibility reviewer on every change, after security, and give build the `zero:accessibility` skill. Absent: off. */
+  accessibility: z.boolean().optional(),
   /** The package that created this line on a local repository of its own (`ctx.repos.create`); idle stations leave it alone. */
   package: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "use lowercase letters, digits and dashes").optional(),
 });
@@ -582,14 +584,20 @@ export const FactorySchema = z
         if (agent.engine && !known.includes(agent.engine)) issue("engine", `el agente "${agent.name}" usa el motor "${agent.engine}", que no existe; motores conocidos: ${known.join(", ")}`);
       }
     };
-    // Zero's own performance reviewer takes its name on the lines that turn it on.
-    const performanceTaken = (agents: CustomAgent[], path: (string | number)[]) => {
-      for (const [i, agent] of agents.entries()) {
-        if (agent.name === PERFORMANCE_AGENT) ctx.addIssue({ code: "custom", path: [...path, i, "name"], message: `el agente "${PERFORMANCE_AGENT}" es el revisor de rendimiento de zero en las líneas con performance: true; elegí otro nombre` });
-      }
-    };
-    if (cfg.lines.some((l) => l.performance)) performanceTaken(cfg.agents, ["agents"]);
-    for (const [i, line] of cfg.lines.entries()) if (line.performance) performanceTaken(line.agents, ["lines", i, "agents"]);
+    // Zero's own reviewers take their names on the lines that turn them on.
+    const reserved = [
+      { name: PERFORMANCE_AGENT, on: (l: LineConfig) => l.performance, what: "el revisor de rendimiento de zero en las líneas con performance: true" },
+      { name: ACCESSIBILITY_AGENT, on: (l: LineConfig) => l.accessibility, what: "el revisor de accesibilidad de zero en las líneas con accessibility: true" },
+    ];
+    for (const r of reserved) {
+      const builtInTaken = (agents: CustomAgent[], path: (string | number)[]) => {
+        for (const [i, agent] of agents.entries()) {
+          if (agent.name === r.name) ctx.addIssue({ code: "custom", path: [...path, i, "name"], message: `el agente "${r.name}" es ${r.what}; elegí otro nombre` });
+        }
+      };
+      if (cfg.lines.some((l) => r.on(l))) builtInTaken(cfg.agents, ["agents"]);
+      for (const [i, line] of cfg.lines.entries()) if (r.on(line)) builtInTaken(line.agents, ["lines", i, "agents"]);
+    }
     checkAgents(cfg.agents, ["agents"], new Set());
     for (const [i, entry] of cfg.packages.entries()) {
       if (entry.engine && !known.includes(entry.engine)) ctx.addIssue({ code: "custom", path: ["packages", i, "engine"], message: `el paquete usa el motor "${entry.engine}", que no existe; motores conocidos: ${known.join(", ")}` });
@@ -721,6 +729,9 @@ export type LineAgent = CustomAgent & { origin: "factory" | "line" | "package" |
 /** The name of zero's own performance reviewer, and the skill it and build get on the lines with `performance: true`. */
 export const PERFORMANCE_AGENT = "performance";
 export const PERFORMANCE_SKILL = "zero:performance";
+/** The name of zero's own accessibility reviewer, and the skill it and build get on the lines with `accessibility: true`. */
+export const ACCESSIBILITY_AGENT = "accessibility";
+export const ACCESSIBILITY_SKILL = "zero:accessibility";
 
 /** Where zero's own instructions live: `agents/` of its installation, never a repository. */
 export const ZERO_AGENTS_DIR = fileURLToPath(new URL("../agents/", import.meta.url));
@@ -740,13 +751,29 @@ const performanceAgent = (): LineAgent => ({
   origin: "zero",
 });
 
+/** Zero's accessibility reviewer: read-only and blocking, so only its verified serious findings stop a change. */
+const accessibilityAgent = (): LineAgent => ({
+  name: ACCESSIBILITY_AGENT,
+  instructions: `${ACCESSIBILITY_AGENT}.md`,
+  type: "review",
+  after: "review",
+  access: "read",
+  blocking: true,
+  files: [],
+  maxTurns: 40,
+  timeoutMinutes: 15,
+  skills: [ACCESSIBILITY_SKILL],
+  origin: "zero",
+});
+
 /**
- * The custom agents of a line, in order: zero's performance reviewer when the line turns it on, the file's global
+ * The custom agents of a line, in order: zero's performance and accessibility reviewers when the line turns them on, the file's global
  * ones, those of the packages, then the line's own. Each type runs in this order at its own point of the line.
  */
-export function lineAgents(config: Pick<FactoryConfig, "agents" | "loadedPackages">, line: Pick<LineConfig, "agents" | "performance">): LineAgent[] {
+export function lineAgents(config: Pick<FactoryConfig, "agents" | "loadedPackages">, line: Pick<LineConfig, "agents" | "performance" | "accessibility">): LineAgent[] {
   return [
     ...(line.performance ? [performanceAgent()] : []),
+    ...(line.accessibility ? [accessibilityAgent()] : []),
     ...config.agents.map((a) => ({ ...a, origin: "factory" as const })),
     ...(config.loadedPackages?.agents ?? []).map((a) => ({ ...a, origin: "package" as const })),
     ...line.agents.map((a) => ({ ...a, origin: "line" as const })),

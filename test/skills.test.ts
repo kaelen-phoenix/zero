@@ -557,6 +557,65 @@ describe("zero's performance skill", () => {
   });
 });
 
+describe("zero's accessibility skill", () => {
+  const text = readFileSync("skills/accessibility/SKILL.md", "utf8");
+  const controls = text
+    .split(/^### /m)
+    .slice(1)
+    .map((block) => {
+      const field = (label: string) => block.split(/\r?\n/).find((l) => l.startsWith(`- **${label}:** `))?.slice(`- **${label}:** `.length).trim() ?? "";
+      return { title: block.split("\n")[0]!, detect: field("Detect"), fix: field("Fix"), sources: field("Sources").split(/,\s*/).filter(Boolean) };
+    });
+  const OFFICIAL = ["www.w3.org", "developer.mozilla.org", "web.dev"];
+
+  it("is listed among the available skills, by full name only", () => {
+    const accessibility = availableSkills({}, join(tempDir(), "missing")).find((s) => s.fullName === "zero:accessibility");
+    expect(accessibility).toMatchObject({ name: "accessibility", source: "zero" });
+    expect(accessibility!.description).toBeTruthy();
+    const available = availableSkills(parseFactory(""));
+    expect(resolveSkill("zero:accessibility", available)).toEqual({ skill: accessibility });
+    expect(resolveSkill("accessibility", available).skill).toBeUndefined();
+  });
+
+  it("is shown as zero's in the skill list", () => {
+    expect(formatSkills(skillList(testFactory({})))).toMatch(/^- zero:accessibility \(de zero\)$/m);
+  });
+
+  it("gives every control an identifier, detection, fix and https sources", () => {
+    expect(controls.length).toBeGreaterThanOrEqual(8);
+    for (const c of controls) {
+      expect(c.title).toMatch(/^A11Y-\d{2}: \S/);
+      expect(c.detect, c.title).not.toBe("");
+      expect(c.fix, c.title).not.toBe("");
+      expect(c.sources.length, c.title).toBeGreaterThan(0);
+      for (const s of c.sources) expect(s, c.title).toMatch(/^https:\/\//);
+    }
+    expect(new Set(controls.map((c) => c.title.split(":")[0])).size).toBe(controls.length);
+  });
+
+  it.each([
+    ["accessible name and alt text", /accessible name|alt/i],
+    ["form labels and errors", /label|form/i],
+    ["color contrast", /contrast/i],
+    ["visible focus and tab order", /focus|tab order/i],
+    ["ARIA only when native HTML is not enough", /ARIA/],
+    ["headings and landmarks", /heading|landmark/i],
+    ["reduced motion", /reduced motion|motion/i],
+    ["target size", /target size/i],
+  ])("covers %s as a control", (_topic, pattern) => {
+    expect(controls.some((c) => pattern.test(c.title))).toBe(true);
+  });
+
+  it("names WCAG 2.2's target size criterion", () => {
+    expect(text).toContain("2.5.8");
+  });
+
+  it("cites only official documentation", () => {
+    const hosts = new Set(controls.flatMap((c) => c.sources.map((s) => new URL(s).host)));
+    for (const host of hosts) expect(OFFICIAL, host).toContain(host);
+  });
+});
+
 describe("the build rule", () => {
   it("tells build not to introduce known performance problems", () => {
     const text = readFileSync("agents/build.md", "utf8");
