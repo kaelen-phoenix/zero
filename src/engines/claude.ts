@@ -47,7 +47,16 @@ export function claudeOptions(req: EngineRequest, abort: AbortController): Optio
     // Nor sign commits or pull requests as Claude: the factory's work is attributed to no AI (src/attribution.ts).
     settings: { disableAllHooks: true, autoMemoryEnabled: false, attribution: { commit: "", pr: "", sessionUrl: false } },
     strictMcpConfig: true,
-    env: { ...process.env, ...req.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    // Remote feature flags stay off too, so behaviour depends only on the installed version: CLAUDE_CODE_DISABLE_FEATURE_FLAGS
+    // since Claude Code 2.1.319, DISABLE_GROWTHBOOK before it. The fixed values go last so nothing turns them back on.
+    env: {
+      ...process.env,
+      ...req.env,
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1",
+      DISABLE_GROWTHBOOK: "1",
+    },
     allowedTools: TOOLS[req.access],
     ...(DENIED_TOOLS[req.access] && { disallowedTools: DENIED_TOOLS[req.access] }),
     permissionMode: "dontAsk",

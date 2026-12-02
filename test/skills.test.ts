@@ -235,11 +235,38 @@ describe("claude options", () => {
         expect(o.strictMcpConfig).toBe(true);
         expect(o.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
         expect(o.env?.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
+        expect(o.env?.CLAUDE_CODE_DISABLE_FEATURE_FLAGS).toBe("1");
+        expect(o.env?.DISABLE_GROWTHBOOK).toBe("1");
         expect(o.env?.ZERO_TEST_VAR).toBe("x");
         expect(o.settingSources).toEqual(["project"]);
       }
     } finally {
       delete process.env.ZERO_TEST_VAR;
+    }
+  });
+
+  it("keeps remote feature flags off whatever the request or process environment says", () => {
+    const saved = { flags: process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS, growthbook: process.env.DISABLE_GROWTHBOOK };
+    process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS = "0";
+    process.env.DISABLE_GROWTHBOOK = "0";
+    process.env.ZERO_TEST_VAR = "x";
+    try {
+      const env = { CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "0", DISABLE_GROWTHBOOK: "0", ANTHROPIC_API_KEY: "k" };
+      for (const access of ["read", "web", "write"] as const) {
+        const o = claudeOptions(req({ access, env }), new AbortController());
+        expect(o.env?.CLAUDE_CODE_DISABLE_FEATURE_FLAGS).toBe("1");
+        expect(o.env?.DISABLE_GROWTHBOOK).toBe("1");
+        expect(o.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+        expect(o.env?.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
+        expect(o.env?.ANTHROPIC_API_KEY).toBe("k");
+        expect(o.env?.ZERO_TEST_VAR).toBe("x");
+      }
+    } finally {
+      delete process.env.ZERO_TEST_VAR;
+      if (saved.flags === undefined) delete process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS;
+      else process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS = saved.flags;
+      if (saved.growthbook === undefined) delete process.env.DISABLE_GROWTHBOOK;
+      else process.env.DISABLE_GROWTHBOOK = saved.growthbook;
     }
   });
 });
