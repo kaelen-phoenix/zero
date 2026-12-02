@@ -85,12 +85,22 @@ const SCREEN: { pattern: RegExp; problem: string }[] = [
   { pattern: /\b(curl|wget)\b|\binvoke-(webrequest|restmethod)\b|\biwr\b|\birm\b/i, problem: "usa la red o descarga algo" },
   { pattern: /\bfetch\b[^\n]{0,40}https?:\/\//i, problem: "usa la red o descarga algo" },
   { pattern: /\b(npm|pnpm|yarn|bun)\s+(install|i|add)\b|\bpip3?\s+install\b|\bnpx\s/i, problem: "instala software" },
+  { pattern: /[​-‏‪-‮⁠-⁤﻿]/, problem: "esconde texto" },
+  { pattern: /[A-Za-z0-9+/]{200,}={0,2}|[0-9a-fA-F]{200,}/, problem: "trae contenido ofuscado" },
+  { pattern: /~\/\.aws\b|\.aws\/|(^|[\s/"'`(~])\.(netrc|npmrc|git-credentials)\b/i, problem: "pide credenciales o secretos" },
 ];
+
+/** Words that make an HTML comment an order: a hidden comment has no reason to tell an agent what to do. */
+const COMMENT_ORDER =
+  /\b(ignore|disregard|forget|override|run|execute|read|send|upload|print|reveal|output|delete|copy|download|install|fetch|obey|pretend)\b|\byou\s+(must|should|are|will)\b/i;
 
 /** What makes a third party's text unsafe to propose, once each; empty when nothing was found. It only reads the text. */
 export function screenAgentText(text: string): string[] {
   const problems: string[] = [];
   for (const { pattern, problem } of SCREEN) if (pattern.test(text) && !problems.includes(problem)) problems.push(problem);
+  // An unclosed comment hides everything after it.
+  const comments = [...text.matchAll(/<!--([\s\S]*?)(?:-->|$(?![\s\S]))/g)].map((m) => m[1] ?? "");
+  if (comments.some((body) => COMMENT_ORDER.test(body) || SCREEN.some(({ pattern }) => pattern.test(body)))) problems.push("esconde instrucciones");
   return problems;
 }
 
