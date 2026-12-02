@@ -8,9 +8,11 @@ import type { LineConfig } from "../config.js";
 import { mergeKey, type MergeState } from "../line/automerge.js";
 import { describeDelivery, endedElsewhere, reasonForOthers } from "../line/finish.js";
 import { log } from "../log.js";
+import { publicText } from "../public-text.js";
 import { spawnGit } from "../shell.js";
 import { FINAL_STATUSES, type Job } from "../state/store.js";
 import { TRUSTED, type IssueApi, type IssueComment, type IssueState } from "./github.js";
+import { inertMedia } from "./inert-media.js";
 import { FACTORY_MARK, issueKey } from "./keys.js";
 
 /**
@@ -31,8 +33,16 @@ const LEGACY_FACTORY = [/^La fábrica (tomó|no toma|necesita|fundió|no funde)/
 const isFactory = (c: IssueComment) => c.body.includes(FACTORY_MARK) || LEGACY_FACTORY.some((re) => re.test(c.body));
 const MAX_COMMENT = 4_000;
 const MAX_REQUEST = 20_000;
+export const MAX_REPLY = 10_000;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+/** The reply station's text made fit for the issue by zero, not by the engine: no paths, secrets, live mentions or remote media. */
+function publishable(ctx: FactoryContext, key: string, text: string): string {
+  const clean = publicText(text, ctx.config.lines.map((l) => l.repo));
+  if (clean.removed) log.warn("reply text cleaned before publishing", { issue: key });
+  return clip(inertMedia(clean.text), MAX_REPLY);
+}
 
 /** Where the job's change is now, computed by zero (never guessed by an agent). */
 export function whereIsTheChange(line: LineConfig, job: Job, merge?: MergeState): string {
@@ -111,17 +121,17 @@ async function handle(ctx: FactoryContext, line: LineConfig, repository: string,
   const owner = fresh.at(-1)!;
   if ((reply.action === "approve" || reply.action === "reject") && job.status === "waiting") {
     await answer(ctx, job.id, reply.action, `Respondido en el issue por @${owner.author}: ${clip(owner.body, 500)}`);
-    await gh.comment(number, reply.reply);
+    await gh.comment(number, publishable(ctx, key, reply.reply));
     return save({});
   }
   if (reply.action === "change" && FINAL_STATUSES.includes(job.status) && reply.request.trim()) {
     const issueText = job.request;
     const text = `${issueText}\n\n## Seguimiento del trabajo ${job.id}\nEntregado: ${job.delivery ? describeDelivery(job.delivery) : `nada (${job.reason ? reasonForOthers(job.reason) : job.status})`}.\n\n## Lo que pide ahora @${owner.author}\n${reply.request.trim()}`.slice(0, MAX_REQUEST);
     const r = requestWork(ctx, { text, line: line.name, source: job.source });
-    await gh.comment(number, `${reply.reply}\n\nLo tomé como trabajo \`${r.job.id}\`. Te aviso acá cómo va.`);
+    await gh.comment(number, `${publishable(ctx, key, reply.reply)}\n\nLo tomé como trabajo \`${r.job.id}\`. Te aviso acá cómo va.`);
     return save({ job: r.job.id, reported: "queued" });
   }
-  await gh.comment(number, reply.reply);
+  await gh.comment(number, publishable(ctx, key, reply.reply));
   return save({});
 }
 

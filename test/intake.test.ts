@@ -1,18 +1,22 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { answer, factoryStatus, requestWork, setIssueIntake, stop } from "../src/app.js";
 import { DEFAULT_SIGNATURE_TEXT, lineSignature, parseFactory } from "../src/config.js";
 import { formatStatus } from "../src/format.js";
 import { pollIssues, type Issue, type IssueApi, type IssueComment } from "../src/intake/github.js";
-import { whereIsTheChange, type Reply } from "../src/intake/comments.js";
+import { MAX_REPLY, whereIsTheChange, type Reply } from "../src/intake/comments.js";
 import { GithubHalted } from "../src/github-quota.js";
 import { FACTORY_MARK, issueKey } from "../src/intake/keys.js";
 import { askOwner, finalizeJob } from "../src/line/finish.js";
+import { log } from "../src/log.js";
 import { deliveryBody, runJob } from "../src/line/runner.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, run, simulatedBox, tempDir, testFactory, validSpec, writeTree } from "./helpers.js";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+});
 
 describe("pull requests start from the remote's base", () => {
   /** The owner's clone of a remote that moved on: a pull request was accepted on GitHub. */
@@ -290,8 +294,7 @@ describe("GitHub issues as requests", () => {
 
 describe("comments on an issue", () => {
   /** A delivered issue job, and a reply agent that answers with `reply` and records what it was told. */
-  async function delivered(reply: Partial<Reply> = {}) {
-    const ctx = issueFactory();
+  async function delivered(reply: Partial<Reply> = {}, ctx = issueFactory()) {
     const gh = fakeGitHub();
     gh.open(4, { title: "Idioma" });
     await pollIssues(ctx, () => gh.api);
@@ -343,6 +346,50 @@ describe("comments on an issue", () => {
     expect(gh.comments.at(-1)!.body).toBe(`Agrego el pie de página.\n\nLo tomé como trabajo \`${next.id}\`. Te aviso acá cómo va.`);
     await poll();
     expect(ctx.store.listJobs()).toHaveLength(2);
+  });
+
+  it("publishes the reply without local paths, secrets, live mentions or remote media, and warns without the text", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const token = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+    const ctx = issueFactory();
+    const repo = ctx.config.lines[0]!.repo;
+    const reply = `Avisale a @someone. Mirá ![](https://evil.example/?d=secreto) y <img src="https://evil.example/x">.\nToken: ${token}\nEl archivo está en ${repo}/src/app.ts`;
+    const { gh, poll } = await delivered({ reply }, ctx);
+    gh.say(4, "¿Dónde quedó?");
+    await poll();
+    const body = gh.comments.at(-1)!.body;
+    for (const path of [repo, repo.replace(/\\/g, "/"), repo.replace(/\//g, "\\")]) expect(body).not.toContain(path);
+    expect(body).toContain("(ruta local)");
+    expect(body).not.toContain(token);
+    expect(body).not.toContain("@someone");
+    expect(body).toContain("@​someone");
+    expect(body).not.toMatch(/(?<!\\)!\[/);
+    expect(body).toContain("!\\[");
+    expect(body).not.toContain("<img");
+    expect(body).toContain("&lt;img");
+    const cleaned = warn.mock.calls.filter(([msg]) => msg === "reply text cleaned before publishing");
+    expect(cleaned).toHaveLength(1);
+    expect(cleaned[0]![1]).toEqual({ issue: issueKey("kaelen/demo", 4) });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(repo.replace(/\\/g, "\\\\"));
+  });
+
+  it("clips a very long reply to MAX_REPLY", async () => {
+    const { gh, poll } = await delivered({ reply: "a".repeat(50_000) });
+    gh.say(4, "Contame todo");
+    await poll();
+    const body = gh.comments.at(-1)!.body;
+    expect(body.length).toBeLessThanOrEqual(MAX_REPLY + 1);
+    expect(body.endsWith("…")).toBe(true);
+  });
+
+  it("cleans only the agent's part of a follow-up, never the factory's fixed text", async () => {
+    vi.spyOn(log, "warn").mockImplementation(() => {});
+    const { ctx, gh, job, poll } = await delivered({ action: "change", reply: "Le aviso a @someone.", request: "Traducir el pie de página." });
+    gh.say(4, "Falta el pie de página");
+    await poll();
+    const next = ctx.store.listJobs().find((j) => j.id !== job.id)!;
+    const body = gh.comments.at(-1)!.body;
+    expect(body).toBe(`Le aviso a @​someone.\n\nLo tomé como trabajo \`${next.id}\`. Te aviso acá cómo va.`);
   });
 
   it("writes a stopped job's reason in the third person in the follow-up request", async () => {
