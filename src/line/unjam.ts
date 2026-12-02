@@ -11,7 +11,7 @@ import { log } from "../log.js";
 import { effectivePriority } from "../priority.js";
 import { FINAL_STATUSES, type Job, type Proposal, type Store } from "../state/store.js";
 import { startOfDay } from "../telemetry/metrics.js";
-import { checksBillingKey, checksOutageKey, mergeKey, pullRequestOf, type ChecksBilling, type ChecksOutage, type MergeState } from "./automerge.js";
+import { checksBillingKey, checksOutageKey, mergeKey, pullRequestOf, type Check, type ChecksBilling, type ChecksOutage, type MergeState } from "./automerge.js";
 import { pendingCleanups } from "./cleanup.js";
 import { deployKey, readDeploy } from "./deploy.js";
 import { discardResolved, type ResolvedClosure } from "./discard.js";
@@ -47,8 +47,20 @@ export interface Jam {
   url?: string;
   /** A pull request GitHub reports in conflict with its base branch. */
   conflict?: boolean;
-  /** Failed checks of a pull request's head, with the end of their GitHub Actions log when it could be read. */
-  checks?: { name: string; log?: string }[];
+  /**
+   * Failed checks of a pull request's head, with the end of their GitHub Actions log when it could be read and how the
+   * same check ends at the tip of the base branch when it runs there.
+   */
+  checks?: FailedCheck[];
+}
+
+/** How a check ends at the tip of the base branch. */
+export type BaseOutcome = "passes" | "fails" | "running";
+
+export interface FailedCheck {
+  name: string;
+  log?: string;
+  base?: { branch: string; outcome: BaseOutcome };
 }
 
 export const CAUSE_KINDS = ["code", "flaky-test", "ci", "github-account", "machine"] as const;
@@ -259,17 +271,35 @@ export function collectJams(ctx: FactoryContext, line: LineConfig, now: Date): J
   return jams.map((j) => ({ ...j, text: scrubLocal(j.text, line), ...(j.detail && { detail: scrubLocal(j.detail, line) }) }));
 }
 
-const checkBlock = (c: { name: string; log?: string }) => (c.log ? `failed check ${c.name}, end of its log:\n\`\`\`\n${c.log}\n\`\`\`` : `failed check ${c.name} (no log)`);
+const checkBlock = (c: FailedCheck) =>
+  [c.log ? `failed check ${c.name}, end of its log:\n\`\`\`\n${c.log}\n\`\`\`` : `failed check ${c.name} (no log)`, c.base ? `on the base branch ${c.base.branch}: ${c.base.outcome}` : ""].filter(Boolean).join("\n");
 const jamBlock = (j: Jam) => [`### ${j.id} (${j.kind})`, j.text, j.detail ?? "", ...(j.checks ?? []).map(checkBlock)].filter(Boolean).join("\n");
 
 /** Logs already read in a pass, one per repository and check name, so many pull requests failing the same check cost one read. */
 export type LogCache = Map<string, Promise<string | undefined>>;
 
+/** Checks of a base branch's tip already read in a pass, one per repository and base branch; undefined when the read failed. */
+export type BaseChecksCache = Map<string, Promise<Check[] | undefined>>;
+
+/**
+ * How the check `name` ends among the base's runs: it fails when a completed run that was not cancelled nor refused over
+ * billing failed, runs while one has not finished, and passes when every completed one passed. No run of that name, no outcome.
+ */
+export function baseOutcome(runs: Check[], name: string): BaseOutcome | undefined {
+  const mine = runs.filter((c) => c.name === name);
+  if (!mine.length) return undefined;
+  if (mine.some((c) => c.done && !c.ok && !c.cancelled && !c.billing)) return "fails";
+  if (mine.some((c) => !c.done)) return "running";
+  return mine.every((c) => c.ok) ? "passes" : undefined;
+}
+
 /**
  * The failed checks of each blocked pull request's head, with the end of their GitHub Actions log, read at most once per
- * repository and check name in the pass. Anything GitHub refuses or fails at leaves the jam as it was, or without a log.
+ * repository and check name in the pass, and how each ends at the tip of the pull request's base branch, whose checks
+ * are read at most once per repository and base branch in the pass. Anything GitHub refuses or fails at leaves the jam
+ * as it was, or without a log or a base outcome.
  */
-export async function withCheckLogs(line: LineConfig, jams: Jam[], merges: MergeApiFactory, cache: LogCache = new Map()): Promise<Jam[]> {
+export async function withCheckLogs(line: LineConfig, jams: Jam[], merges: MergeApiFactory, cache: LogCache = new Map(), bases: BaseChecksCache = new Map()): Promise<Jam[]> {
   const out: Jam[] = [];
   for (const jam of jams) {
     const pr = jam.kind === "pull-request" && jam.url ? pullRequestOf(jam.url) : undefined;
@@ -281,7 +311,21 @@ export async function withCheckLogs(line: LineConfig, jams: Jam[], merges: Merge
     try {
       const head = await api.pullRequest(pr.number);
       const failed = (await api.checks(head.headSha)).filter((c) => c.done && !c.ok);
-      const checks: { name: string; log?: string }[] = [];
+      const branch = head.base ?? line.baseBranch;
+      let base: Check[] | undefined;
+      if (failed.length) {
+        const key = `${pr.repository}\n${branch}`;
+        let read = bases.get(key);
+        if (!read) {
+          read = api.checks(branch).catch((err) => {
+            log.warn("unjam could not read the checks of the base branch", { line: line.name, repository: pr.repository, base: branch, error: String(err) });
+            return undefined;
+          });
+          bases.set(key, read);
+        }
+        base = await read;
+      }
+      const checks: FailedCheck[] = [];
       for (const name of new Set(failed.map((c) => c.name))) {
         const run = failed.find((c) => c.name === name && c.run !== undefined && !c.billing)?.run;
         let text: string | undefined;
@@ -297,7 +341,8 @@ export async function withCheckLogs(line: LineConfig, jams: Jam[], merges: Merge
           }
           text = await read;
         }
-        checks.push({ name, ...(text && { log: scrubLocal(text.slice(-LOG_CHARS), line) }) });
+        const outcome = base && baseOutcome(base, name);
+        checks.push({ name, ...(text && { log: scrubLocal(text.slice(-LOG_CHARS), line) }), ...(outcome && { base: { branch, outcome } }) });
       }
       out.push(checks.length ? { ...jam, checks } : jam);
     } catch (err) {
@@ -736,6 +781,7 @@ export async function unjamPass(ctx: FactoryContext, runAgent: AgentRunner, now:
   if (ctx.config.unjam === "off" || (!demand && (shift === "off" || !insideHours(shift, now)))) return undefined;
   const period = periodStart(shift, now);
   const logs: LogCache = new Map();
+  const bases: BaseChecksCache = new Map();
   await discardResolved(ctx, now, merges, demand?.closed);
   for (const line of ctx.config.lines) {
     if (line.package || (demand?.line !== undefined && line.name !== demand.line)) continue;
@@ -762,7 +808,7 @@ export async function unjamPass(ctx: FactoryContext, runAgent: AgentRunner, now:
     if (!demand) ctx.store.setKv(unjamPassKey(line.name), period.toISOString());
     let causes: Cause[] | undefined;
     try {
-      if (merges) jams = await withCheckLogs(line, jams, merges, logs);
+      if (merges) jams = await withCheckLogs(line, jams, merges, logs, bases);
       causes = await unjamLine(ctx, line, jams, runAgent, now, { maxBudgetUsd, signal });
     } catch (err) {
       log.warn("unjam failed", { line: line.name, error: String(err) });
@@ -858,6 +904,7 @@ export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner
   if (unjam === "off" || !unjam.urgentAfterHours) return 0;
   const after = unjam.urgentAfterHours * 3_600_000;
   const logs: LogCache = new Map();
+  const bases: BaseChecksCache = new Map();
   let ran = 0;
   await discardResolved(ctx, now, opts.merges);
   for (const line of ctx.config.lines) {
@@ -887,7 +934,7 @@ export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner
     ctx.store.setKv(unjamUrgentKey(line.name), now.toISOString());
     ran++;
     try {
-      if (opts.merges) jams = await withCheckLogs(line, jams, opts.merges, logs);
+      if (opts.merges) jams = await withCheckLogs(line, jams, opts.merges, logs, bases);
       log.info("unjam looks at a line during the day: a pull request is blocked too long", { line: line.name, hours: unjam.urgentAfterHours });
       await unjamLine(ctx, line, jams, runAgent, now, { maxBudgetUsd, signal: opts.signal });
     } catch (err) {

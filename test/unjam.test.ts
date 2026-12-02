@@ -186,14 +186,23 @@ describe("the daemon's idle run", () => {
 });
 
 describe("failed checks' logs", () => {
-  function fakeMerges(failedLog: (run: number, check: string) => Promise<string | undefined>) {
+  /** Heads are `sha<n>`; any other ref is the base branch, which answers `base` (no runs by default) or throws it. */
+  function fakeMerges(failedLog: (run: number, check: string) => Promise<string | undefined>, base: Check[] | Error = []) {
     const logs: [number, string][] = [];
+    const bases: string[] = [];
     const api: MergeApi = {
       pullRequest: async (n) => ({ open: true, merged: false, mergeable: true, headSha: `sha${n}` }),
-      checks: async (sha) => [
-        { name: "android", done: true, ok: false, run: Number(sha.slice(3)) * 100 },
-        { name: "lint", done: true, ok: true, run: 1 },
-      ],
+      checks: async (sha) => {
+        if (!sha.startsWith("sha")) {
+          bases.push(sha);
+          if (base instanceof Error) throw base;
+          return base;
+        }
+        return [
+          { name: "android", done: true, ok: false, run: Number(sha.slice(3)) * 100 },
+          { name: "lint", done: true, ok: true, run: 1 },
+        ];
+      },
       merge: async () => undefined,
       deleteBranch: async () => {},
       comment: async () => {},
@@ -203,7 +212,7 @@ describe("failed checks' logs", () => {
       },
     };
     const repos: string[] = [];
-    return { logs, repos, factory: (repository: string) => (repos.push(repository), api) };
+    return { logs, bases, repos, factory: (repository: string) => (repos.push(repository), api) };
   }
 
   it("reads one log per repository and check, and puts its end in the prompt", async () => {
@@ -245,6 +254,64 @@ describe("failed checks' logs", () => {
     await unjamPass(ctx, agents.runner, at(3), undefined, () => ({ ...api.factory("acme/tienda"), pullRequest: async () => Promise.reject(new Error("GitHub en pausa")) }));
     expect(agents.calls[0]!.prompt).toContain(`pr:${pr.id}`);
     expect(api.logs).toEqual([]);
+  });
+
+  describe("on the base branch", () => {
+    const run = async (base: Check[] | Error, prs = 1) => {
+      const { ctx } = factory();
+      const ids = Array.from({ length: prs }, (_, i) => blockedPr(ctx, i + 1).id);
+      const merges = fakeMerges(async () => "Gradle falló", base);
+      const agents = diagnosing([cause({ jams: ids.map((id) => `pr:${id}`) })]);
+      await unjamPass(ctx, agents.runner, at(3), undefined, merges.factory);
+      return { ctx, merges, prompt: agents.calls[0]!.prompt };
+    };
+
+    it("says the check passes there", async () => {
+      const { prompt } = await run([{ name: "android", done: true, ok: true }, { name: "lint", done: true, ok: false }]);
+      expect(prompt).toContain("failed check android, end of its log:\n```\nGradle falló\n```\non the base branch main: passes");
+    });
+
+    it("says the check fails there, even with another run of it passing", async () => {
+      const { prompt } = await run([{ name: "android", done: true, ok: true }, { name: "android", done: true, ok: false }]);
+      expect(prompt).toContain("on the base branch main: fails");
+      expect(prompt).not.toContain("main: passes");
+    });
+
+    it("says the check still runs there, ignoring a cancelled run", async () => {
+      const { prompt } = await run([{ name: "android", done: false, ok: false }, { name: "android", done: true, ok: false, cancelled: true }]);
+      expect(prompt).toContain("on the base branch main: running");
+    });
+
+    it("adds nothing when the base has no run of the check", async () => {
+      const { prompt } = await run([{ name: "lint", done: true, ok: true }]);
+      expect(prompt).toContain("failed check android, end of its log");
+      expect(prompt).not.toContain("on the base branch");
+    });
+
+    it("keeps the check and its log when the base cannot be read", async () => {
+      const { ctx, merges, prompt } = await run(new Error("502"));
+      expect(merges.bases).toEqual(["main"]);
+      expect(prompt).toContain("failed check android, end of its log:\n```\nGradle falló\n```");
+      expect(prompt).not.toContain("on the base branch");
+      expect(readDiagnosis(ctx.store, "tienda")!.causes).toHaveLength(1);
+    });
+
+    it("reads the base once for every pull request of the pass", async () => {
+      const { merges, prompt } = await run([{ name: "android", done: true, ok: true }], 3);
+      expect(merges.bases).toEqual(["main"]);
+      expect(prompt.split("on the base branch main: passes")).toHaveLength(4);
+    });
+
+    it("uses the pull request's own base branch", async () => {
+      const { ctx } = factory();
+      blockedPr(ctx, 1);
+      const merges = fakeMerges(async () => "log", [{ name: "android", done: true, ok: true }]);
+      const agents = diagnosing([]);
+      const api = merges.factory("acme/tienda");
+      await unjamPass(ctx, agents.runner, at(3), undefined, () => ({ ...api, pullRequest: async (n) => ({ ...(await api.pullRequest(n)), base: "develop" }) }));
+      expect(merges.bases).toEqual(["develop"]);
+      expect(agents.calls[0]!.prompt).toContain("on the base branch develop: passes");
+    });
   });
 });
 
