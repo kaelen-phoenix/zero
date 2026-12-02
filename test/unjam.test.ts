@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_ACCESS, agentName, quotaAttrs } from "../src/agent.js";
 import { ANDON_KEY, approveProposal, briefing, factoryStatus, monthlyReport, proposalsView, retryJob } from "../src/app.js";
@@ -51,6 +51,26 @@ describe("unjam station", () => {
     expect(AGENT_STATIONS).toContain("unjam");
     expect(AGENT_ACCESS.unjam).toBe("read");
     expect(existsSync(new URL("../agents/unjam.md", import.meta.url))).toBe(true);
+  });
+
+  it("asks for evidence before calling a test flaky", () => {
+    const prompt = readFileSync(new URL("../agents/unjam.md", import.meta.url), "utf8");
+    const diagnose = prompt.slice(prompt.indexOf("## How you diagnose"), prompt.indexOf("## Never"));
+    const rule = (needle: string) => diagnose.split("\n").find((l) => l.includes(needle)) ?? "";
+    expect(rule("same branch")).toContain("`flaky-test`");
+    expect(rule("same branch")).toContain("base branch");
+    expect(rule("same branch")).toContain("`diagnosis`");
+    expect(rule("in a row of the same test")).toContain("`code`");
+    expect(rule("in a row of the same test")).toContain("base branch");
+    expect(rule("temporary paths")).toMatch(/numbers.*temporary paths.*hashes/);
+    expect(rule("temporary paths")).toContain("error message");
+    for (const pattern of ["timing", "shared state", "order", "network"]) expect(rule("EBUSY")).toContain(pattern);
+    expect(rule("EBUSY")).toContain("`machine`");
+    expect(rule("several times")).toContain("`fix`");
+    expect(rule("several times")).toContain("retries");
+    const docs = readFileSync(new URL("../docs/agents/night-shift.md", import.meta.url), "utf8");
+    expect(docs).toContain("`flaky-test`");
+    expect(docs).toContain("EBUSY");
   });
 
   it("is on by default with two jobs a day, and can be turned off", () => {
