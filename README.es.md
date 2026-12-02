@@ -454,6 +454,18 @@ En una línea con la opción prendida (o en los globales, si alguna línea la ti
 zero rendimiento tienda      # audita la línea ahora; después, zero proposals
 ```
 
+### Revisión de accesibilidad (`accessibility`)
+
+Las interfaces hechas rápido dejan afuera a la gente por motivos conocidos: botones e imágenes sin nombre accesible, campos de formulario sin etiqueta o con errores que nadie anuncia, contraste bajo, un foco que no se ve o un orden de tabulación roto, ARIA donde alcanzaba con HTML nativo, encabezados y landmarks desordenados, animaciones que no respetan el movimiento reducido, objetivos demasiado chicos para tocarlos. zero trae una lista de controles de esas barreras, la skill `zero:accessibility`, armada solo desde documentación oficial (W3C/WAI con WCAG 2.2 y la guía de prácticas de ARIA, MDN, web.dev), con cómo detectar cada una en el código y cómo arreglarla. No se instala nada ni se manda nada afuera.
+
+Con `accessibility: true` en una línea:
+
+- **`build` recibe la lista.** La skill `zero:accessibility` se suma a sus skills en esa línea, con cualquier motor, después de `zero:performance` si están prendidas las dos opciones.
+- **Un revisor de accesibilidad lee cada cambio.** El agente `accessibility` propio de zero corre después de `security` (y después de `performance`, si está prendido) y antes de los demás revisores de la línea, en solo lectura, con la lista, y marca las barreras que agrega el cambio con el archivo, la línea y el arreglo concreto. Sus instrucciones son las de zero (`agents/accessibility.md` de su instalación), nunca las del repositorio.
+- **Solo frenan los problemas graves.** Como en `review`, solo un hallazgo verificado alto o crítico con confianza 8 o más devuelve el cambio a `build`; lo demás queda registrado y el cambio sigue.
+
+En una línea con la opción prendida (o en los globales, si alguna línea la tiene prendida), ningún otro agente puede llamarse `accessibility`.
+
 ## Panel en el navegador
 
 Con la fábrica en marcha, el panel muestra:
@@ -657,6 +669,7 @@ lines:
     allowedArtifacts: ["media/**"]   # opcional: rutas que esta línea versiona aunque parezcan producto de la operación
     checkDependencies: false  # opcional: consulta a OSV y deps.dev por las dependencias npm nuevas antes de la revisión
     performance: false        # opcional: el revisor de rendimiento de zero después de seguridad, y su lista de controles para build
+    accessibility: false      # opcional: el revisor de accesibilidad de zero después de seguridad, y su lista de controles para build
 ```
 
 Las skills se asignan también con `zero skill add <skill> --station <agente> [--line <línea>]`, `zero skill remove …` y `zero skill list` (el chat no las cambia). Con Claude se activan de forma nativa y el agente ve solo esas; con otros motores, zero agrega el texto del SKILL.md a sus instrucciones. Nunca cambian las herramientas de un agente: los de solo lectura leen la skill pero no ejecutan sus scripts, y en la caja se montan como solo lectura. Si una skill no está instalada, `zero status` lo avisa y el agente trabaja sin ella.

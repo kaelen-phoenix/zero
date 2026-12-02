@@ -454,6 +454,18 @@ On a line with the option on (or globally, when some line has it on), no other a
 zero rendimiento tienda      # audit the line now; then zero proposals
 ```
 
+### Accessibility review (`accessibility`)
+
+Interfaces built quickly leave people out for known reasons: buttons and images without an accessible name, form fields without a label or with errors nobody announces, low contrast, a focus you cannot see or a broken tab order, ARIA where native HTML was enough, headings and landmarks out of order, animations that ignore reduced motion, targets too small to hit. zero ships a checklist of those barriers, the `zero:accessibility` skill, built from official documentation only (W3C/WAI with WCAG 2.2 and the ARIA Authoring Practices Guide, MDN, web.dev), with how to detect each one in the code and how to fix it. Nothing is installed and nothing is sent outside.
+
+With `accessibility: true` on a line:
+
+- **`build` gets the checklist.** The `zero:accessibility` skill is added to its skills on that line, with any engine, after `zero:performance` when both options are on.
+- **An accessibility reviewer reads every change.** zero's own `accessibility` agent runs after `security` (and after `performance`, when it is on) and before the line's other reviewers, read-only, with the checklist, and points out the barriers the change adds with the file, the line and the concrete fix. Its instructions are zero's (`agents/accessibility.md` of its installation), never the repository's.
+- **Only serious problems stop the change.** Like `review`, only a verified high or critical finding with confidence 8 or more sends the change back to `build`; everything else is recorded and the change goes on.
+
+On a line with the option on (or globally, when some line has it on), no other agent may be named `accessibility`.
+
 ## Browser panel
 
 With the factory running, the panel shows:
@@ -658,6 +670,7 @@ lines:
     allowedArtifacts: ["media/**"]   # optional: paths this line versions though they look like operation output
     checkDependencies: false  # optional: ask OSV and deps.dev about new npm dependencies before review
     performance: false        # optional: zero's performance reviewer after security, and its checklist for build
+    accessibility: false      # optional: zero's accessibility reviewer after security, and its checklist for build
 ```
 
 Skills are also assigned with `zero skill add <skill> --station <agent> [--line <line>]`, `zero skill remove …` and `zero skill list` (the chat does not change them). With Claude they load natively and the agent sees only those; with other engines, zero appends the SKILL.md text to their instructions. They never change an agent's tools: read-only agents read the skill but do not run its scripts, and in the box they are mounted read-only. If a skill is not installed, `zero status` says so and the agent works without it.

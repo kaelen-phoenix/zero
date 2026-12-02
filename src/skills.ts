@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { PERFORMANCE_SKILL, type FactoryConfig } from "./config.js";
+import { ACCESSIBILITY_SKILL, PERFORMANCE_SKILL, type FactoryConfig } from "./config.js";
 import { log } from "./log.js";
 
 /** Stations staffed by an agent, which are the only ones that can get skills. */
@@ -163,11 +163,15 @@ export function skillView(ref: string, available: Skill[]): SkillView {
   return { name: ref, fullName: skill.fullName, ...(skill.description && { description: skill.description }) };
 }
 
-/** The global list for the agent plus the line's own, without duplicates; build on a line with `performance: true` also gets zero's performance skill. */
+/**
+ * The global list for the agent plus the line's own, without duplicates; build on a line with `performance: true` also
+ * gets zero's performance skill, and on one with `accessibility: true` zero's accessibility skill, in that order.
+ */
 export function assignedSkills(config: FactoryConfig, station: SkillStation, lineName?: string): string[] {
   const line = lineName ? config.lines.find((l) => l.name === lineName) : undefined;
   const performance = station === "build" && line?.performance ? [PERFORMANCE_SKILL] : [];
-  return [...new Set([...config.stations[station].skills, ...(line?.stations?.[station]?.skills ?? []), ...performance])];
+  const accessibility = station === "build" && line?.accessibility ? [ACCESSIBILITY_SKILL] : [];
+  return [...new Set([...config.stations[station].skills, ...(line?.stations?.[station]?.skills ?? []), ...performance, ...accessibility])];
 }
 
 /** One problem per assignment that does not resolve. */
