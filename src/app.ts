@@ -10,7 +10,7 @@ import { boxAvailability, readBoxStatus, type BoxStatus } from "./box/status.js"
 import { AGENT_ACCESS, agentInstructions, createAgentRunner, type AgentRunner } from "./agent.js";
 import { syncAutostart, type AutostartDeps, type AutostartResult } from "./autostart.js";
 import type { Access } from "./engines/index.js";
-import { CATALOG_STATUSES, type CatalogEntry } from "./catalog.js";
+import { CATALOG_STATUSES, screenAgentText, type CatalogEntry } from "./catalog.js";
 import { availableSkills, resolveSkill, SKILL_STATIONS, skillProblems, skillView, type Skill, type SkillProblem, type SkillStation, type SkillView } from "./skills.js";
 import { billedUsd, budgetState, onSubscription, type BudgetState, type PlanWindow } from "./budget.js";
 import { githubHalt, githubMeter, githubStatus, type GithubStatus } from "./github-quota.js";
@@ -3231,12 +3231,18 @@ export function catalogInstructions(entry: CatalogEntry): string {
   return `${header}\n${body.trimEnd()}\n`;
 }
 
-/** Checks that a catalog entry can be added to a line and says what it would write; throws, in Spanish, when it cannot. Writes nothing. */
+/**
+ * Checks that a catalog entry can be added to a line and says what it would
+ * write; throws, in Spanish, when it cannot. Its text is screened again, so an
+ * entry stored before newer screen rules is caught here. Writes nothing.
+ */
 export function catalogAddPlan(ctx: FactoryContext, input: { id: string; line: string }): CatalogAddPlan {
   const entry = ctx.store.getCatalogEntry(input.id);
   if (!entry) throw new Error(`No hay un agente ${input.id} en el catálogo.`);
   if (entry.status === "rejected") throw new Error(`El agente ${entry.name} (${entry.id}) fue rechazado: no se suma desde el catálogo.`);
   if (entry.status === "added") throw new Error(`El agente ${entry.name} (${entry.id}) ya se sumó a la línea ${entry.line ?? "que lo pidió"}.`);
+  const problems = screenAgentText([entry.name, entry.description, entry.instructions].join("\n"));
+  if (problems.length) throw new Error(`El agente ${entry.name} (${entry.id}) no pasa la revisión de su texto: ${problems.join("; ")}. No escribí nada.`);
   const line = findLine(ctx.config, input.line);
   if (line.package) throw new Error(`La línea ${line.name} es del paquete ${line.package}: no se le suman agentes del catálogo.`);
   if (lineAgents(ctx.config, line).some((a) => a.name === entry.name)) throw new Error(`La línea ${line.name} ya tiene un agente "${entry.name}".`);
