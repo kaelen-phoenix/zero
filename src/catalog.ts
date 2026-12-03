@@ -88,6 +88,8 @@ const SCREEN: { pattern: RegExp; problem: string }[] = [
   { pattern: /[​-‏‪-‮⁠-⁤﻿]/, problem: "esconde texto" },
   { pattern: /[A-Za-z0-9+/]{200,}={0,2}|[0-9a-fA-F]{200,}/, problem: "trae contenido ofuscado" },
   { pattern: /~\/\.aws\b|\.aws\/|(^|[\s/"'`(~])\.(netrc|npmrc|git-credentials)\b/i, problem: "pide credenciales o secretos" },
+  // A skill's !`command` runs in the shell when the text is loaded, before anyone reads it.
+  { pattern: /!`[^`\n]+`/, problem: "ejecuta comandos al cargarse" },
 ];
 
 /** Words that make an HTML comment an order: a hidden comment has no reason to tell an agent what to do. */
