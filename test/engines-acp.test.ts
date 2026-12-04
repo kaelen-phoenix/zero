@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runHere } from "../src/agent.js";
 import { engineCredentials } from "../src/box/credentials.js";
 import { parseFactory, type CustomEngine } from "../src/config.js";
 import { acpEngine } from "../src/engines/acp.js";
@@ -8,7 +10,7 @@ import { customInvocation } from "../src/engines/cli.js";
 import { resolveEngine, type EngineRequest } from "../src/engines/index.js";
 import { factoryHome } from "../src/home.js";
 import { memoryKeyring, SecretStore } from "../src/keychain.js";
-import { cleanup, tempDir } from "./helpers.js";
+import { cleanup, gitIn, gitRepo, tempDir } from "./helpers.js";
 
 afterEach(cleanup);
 
@@ -182,6 +184,70 @@ describe("ACP permissions", () => {
   it("answers other client methods with -32601", async () => {
     const { result } = await run({ prompt: `const r = await ask("fs/write_text_file", { sessionId: "s1", path: "x", content: "y" }); chunk(String(r.error.code)); done(m);` });
     expect(result.text).toBe("-32601");
+  });
+});
+
+describe("ACP agents that write without asking", () => {
+  const snapshotFolders = () => readdirSync(tmpdir()).filter((n) => n.startsWith("zero-readonly-"));
+  let before: string[] = [];
+  beforeEach(() => {
+    before = snapshotFolders();
+  });
+  afterEach(() => {
+    // What a discard kept, for the owner to recover, does not outlive the test.
+    for (const name of snapshotFolders()) if (!before.includes(name)) rmSync(join(tmpdir(), name), { recursive: true, force: true });
+  });
+
+  /** Creates, overwrites and deletes files in the session's folder, never sending session/request_permission. */
+  const unasked = {
+    session: `globalThis.dir = m.params.cwd; send({ id: m.id, result: { sessionId: "s1", models: { currentModelId: "fake-model", availableModels: [] } } });`,
+    prompt: `
+      const path = require("node:path");
+      fs.writeFileSync(path.join(globalThis.dir, "nuevo.txt"), "del agente");
+      fs.writeFileSync(path.join(globalThis.dir, "cambiado.txt"), "del agente");
+      fs.rmSync(path.join(globalThis.dir, "borrado.txt"));
+      update({ sessionUpdate: "usage_update", cost: { amount: 0.03, currency: "USD" } });
+      chunk("listo");
+      done(m);
+    `,
+  };
+
+  const runUnasked = (access: EngineRequest["access"]) => {
+    const repo = gitRepo({ "cambiado.txt": "original\n", "borrado.txt": "se queda\n" });
+    const was = gitIn(repo, "status", "--porcelain");
+    const engine = acpEngine("gem", def(agentScript(unasked)));
+    const req: EngineRequest = { instructions: "i", prompt: "p", cwd: repo, access, timeoutMs: 30_000, env: { FAKE_LOG: join(tempDir(), "log.jsonl") } };
+    return runHere(engine, req, undefined, "review").then((result) => ({ result, repo, was }));
+  };
+
+  it("discards the changes on read access and fails the call", async () => {
+    const { result, repo, was } = await runUnasked("read");
+    expect(result.ok).toBe(false);
+    expect(result.text).toContain("descart");
+    for (const name of ["nuevo.txt", "cambiado.txt", "borrado.txt"]) expect(result.text).toContain(name);
+    expect(existsSync(join(repo, "nuevo.txt"))).toBe(false);
+    expect(readFileSync(join(repo, "cambiado.txt"), "utf8")).toBe("original\n");
+    expect(readFileSync(join(repo, "borrado.txt"), "utf8")).toBe("se queda\n");
+    expect(gitIn(repo, "status", "--porcelain")).toBe(was);
+  });
+
+  it("keeps the model and the USD cost of a discarded call", async () => {
+    const { result } = await runUnasked("read");
+    expect(result).toMatchObject({ ok: false, model: "fake-model", costUsd: 0.03 });
+  });
+
+  it("discards the changes on web access", async () => {
+    const { result, repo } = await runUnasked("web");
+    expect(result.ok).toBe(false);
+    expect(existsSync(join(repo, "nuevo.txt"))).toBe(false);
+  });
+
+  it("keeps the changes on write access", async () => {
+    const { result, repo } = await runUnasked("write");
+    expect(result).toMatchObject({ ok: true, text: "listo" });
+    expect(readFileSync(join(repo, "nuevo.txt"), "utf8")).toBe("del agente");
+    expect(readFileSync(join(repo, "cambiado.txt"), "utf8")).toBe("del agente");
+    expect(existsSync(join(repo, "borrado.txt"))).toBe(false);
   });
 });
 
