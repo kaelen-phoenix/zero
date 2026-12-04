@@ -656,7 +656,7 @@ stations:                 # motor, modelo y tiempo límite por estación (opcion
   build: { skills: [pdf] }       # skills de tu Claude Code (personales o de plugins; `plugin:skill` si el nombre se repite)
 engines:                  # cualquier otro CLI de agentes, sin código; terminar sin imprimir nada cuenta como fallo
   gemini: { command: ["gemini", "-p", "{prompt}"], writeArgs: ["--yolo"], modelArgs: ["-m", "{model}"] }
-  gemini-acp: { command: ["gemini", "--experimental-acp"], protocol: acp }   # un agente que habla ACP: el pedido va por el protocolo
+  opencode-acp: { command: ["opencode", "acp"], protocol: acp }   # un agente que habla ACP: el pedido va por el protocolo
 lines:
   - name: tienda
     repo: ~/code/tienda
@@ -712,18 +712,17 @@ Lo que esto no cubre fuera de la caja: los archivos ignorados por git y sin segu
 
 ### Motores OpenCode y ACP
 
-`engine: opencode` maneja el CLI de OpenCode (`opencode run --format json`) con el proveedor en el que hayas iniciado sesión; `model` es el `proveedor/modelo` de OpenCode. Cualquier agente que hable Agent Client Protocol (ACP) por stdio, como `gemini --experimental-acp`, `opencode acp` o un adaptador ACP para Claude o Codex, se declara en `engines` con `protocol: acp`:
+`engine: opencode` maneja el CLI de OpenCode (`opencode run --format json`) con el proveedor en el que hayas iniciado sesión; `model` es el `proveedor/modelo` de OpenCode. Cualquier agente que hable Agent Client Protocol (ACP) por stdio, como `opencode acp` o un adaptador ACP para Claude o Codex, se declara en `engines` con `protocol: acp`:
 
 ```yaml
 engines:
-  gemini-acp:
-    command: ["gemini", "--experimental-acp"]
+  opencode-acp:
+    command: ["opencode", "acp"]
     protocol: acp
-    modelArgs: ["-m", "{model}"]
-    hosts: [generativelanguage.googleapis.com]
+    hosts: [api.anthropic.com]
 ```
 
-zero manda el pedido por el protocolo, nunca en la línea de comandos, así que una entrada ACP no puede usar `{prompt}`. Las estaciones de solo lectura siguen siendo de solo lectura porque zero mismo revisa la carpeta de trabajo alrededor de cada llamada y vuelve atrás lo que haya cambiado, como con Codex sin su sandbox; además, OpenCode recibe permisos que le niegan editar, correr comandos y usar la web, y zero rechaza los pedidos de permiso de un agente ACP para cualquier cosa que no sea leer, buscar o pensar. Terminar sin respuesta cuenta como fallo. Los dos informan el modelo que respondió y el costo cuando el agente lo dice, pero ninguno informa ventanas de uso de un plan, así que su gasto cuenta contra los topes en dólares (`usdPerDay`, `usdPerJob`). OpenCode todavía no puede trabajar dentro de la caja de aislamiento; un motor ACP recibe ahí sus `secrets` como cualquier motor propio.
+zero manda el pedido por el protocolo, nunca en la línea de comandos, así que una entrada ACP no puede usar `{prompt}`. Las estaciones de solo lectura siguen siendo de solo lectura porque zero mismo revisa la carpeta de trabajo alrededor de cada llamada y vuelve atrás lo que haya cambiado, como con Codex sin su sandbox; además, OpenCode recibe permisos que le niegan editar, correr comandos y usar la web, y zero rechaza los pedidos de permiso de un agente ACP para cualquier cosa que no sea leer, buscar o pensar. Muchos agentes ACP aprueban sus propias herramientas y nunca mandan `session/request_permission`, así que ese rechazo no los frena: en las estaciones de solo lectura lo que frena sus escrituras es que zero vuelve atrás los cambios después de la llamada, y la llamada falla. Terminar sin respuesta cuenta como fallo. Los dos informan el modelo que respondió y el costo cuando el agente lo dice, pero ninguno informa ventanas de uso de un plan, así que su gasto cuenta contra los topes en dólares (`usdPerDay`, `usdPerJob`). OpenCode todavía no puede trabajar dentro de la caja de aislamiento; un motor ACP recibe ahí sus `secrets` como cualquier motor propio.
 
 ### Motores de reemplazo (`fallback`)
 
