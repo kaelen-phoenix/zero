@@ -317,6 +317,12 @@ const JiraSiteSchema = z
   .transform((raw) => new URL(raw).origin);
 
 /** The platforms a line may say it runs on. */
+/** An archived line: only its name is read; the rest of its keys are kept as they were, for `zero line restore`. */
+export const ArchivedLineSchema = z.looseObject({
+  name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "use lowercase letters, digits and dashes"),
+  repo: z.string().optional(),
+});
+
 export const LINE_PLATFORMS = ["win32", "darwin", "linux"] as const;
 
 export const LineSchema = z.object({
@@ -555,6 +561,8 @@ export const FactorySchema = z
     /** Who authors the factory's commits on lines that do not say; zero is always the committer. */
     commitAuthor: z.enum(COMMIT_AUTHORS).default("zero"),
     lines: z.array(LineSchema).default([]),
+    /** Lines taken out of work with `zero line archive`: each entry keeps every key it had, and `zero line restore` puts it back. */
+    archivedLines: z.array(ArchivedLineSchema).default([]),
   })
   .superRefine((cfg, ctx) => {
     const known = [...BUILT_IN_ENGINES, ...Object.keys(cfg.engines)];
@@ -602,11 +610,19 @@ export const FactorySchema = z
     for (const [i, entry] of cfg.packages.entries()) {
       if (entry.engine && !known.includes(entry.engine)) ctx.addIssue({ code: "custom", path: ["packages", i, "engine"], message: `el paquete usa el motor "${entry.engine}", que no existe; motores conocidos: ${known.join(", ")}` });
     }
+    const archived = new Set<string>();
+    for (const [i, entry] of cfg.archivedLines.entries()) {
+      if (archived.has(entry.name)) ctx.addIssue({ code: "custom", path: ["archivedLines", i, "name"], message: `duplicate archived line "${entry.name}"` });
+      archived.add(entry.name);
+    }
     const seen = new Set<string>();
     for (const [i, line] of cfg.lines.entries()) {
       checkAgents(line.agents, ["lines", i, "agents"], new Set(cfg.agents.map((a) => a.name)));
       if (seen.has(line.name)) ctx.addIssue({ code: "custom", path: ["lines", i, "name"], message: `duplicate line "${line.name}"` });
       seen.add(line.name);
+      if (archived.has(line.name)) {
+        ctx.addIssue({ code: "custom", path: ["lines", i, "name"], message: `line "${line.name}" is also in archivedLines` });
+      }
       if (line.autoMerge && line.integrate !== "pull-request") {
         ctx.addIssue({ code: "custom", path: ["lines", i, "autoMerge"], message: `autoMerge needs integrate: pull-request (line "${line.name}")` });
       }
@@ -925,9 +941,16 @@ export function effectiveLevel(cfg: Pick<FactoryConfig, "level" | "isolation">, 
   return { level: "L2", configured: "L3", reason: `L3 necesita la caja lista: ${box.problems.join("; ")}. Mientras tanto ${AT_L2}.` };
 }
 
+/** Whether `name` is an archived line of the factory file. */
+export const isArchived = (cfg: Pick<FactoryConfig, "archivedLines">, name: string): boolean => cfg.archivedLines.some((a) => a.name === name);
+
+/** What is said when something asks for an archived line, in the owner's words. */
+export const archivedMessage = (name: string): string => `La línea "${name}" está archivada. \`zero line restore ${name}\` la vuelve a poner a trabajar.`;
+
 export function findLine(cfg: FactoryConfig, name?: string): LineConfig {
   if (name) {
     const line = cfg.lines.find((l) => l.name === name);
+    if (!line && isArchived(cfg, name)) throw new ConfigError(archivedMessage(name));
     if (!line) throw new ConfigError(`No existe la línea "${name}". Líneas: ${cfg.lines.map((l) => l.name).join(", ") || "ninguna"}.`);
     return line;
   }

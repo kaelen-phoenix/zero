@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -6,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { ANDON_KEY, confirmRemoteAction, pendingRemoteActions, remoteChatClients, requestWork, revokeRemoteChatClient, setRemoteMcp } from "../src/app.js";
+import { parseFactory } from "../src/config.js";
 import type { MergeApi } from "../src/line/automerge.js";
 import { askOwner, finalizeJob } from "../src/line/finish.js";
 import { ACCESS_TTL_MS, REMOTE_MCP_KEY } from "../src/mcp/oauth.js";
@@ -443,6 +445,43 @@ describe("delicate actions from the remote chat", () => {
     clients.push(client);
     expect(textOf(await client.callTool({ name: "zero_discard", arguments: { job: job.id } }))).toContain("quedó detenido");
     expect(p.ctx.store.getJob(job.id)).toMatchObject({ status: "stopped", reason: "Lo descartaste vos." });
+    expect(pendingRemoteActions(p.ctx)).toEqual([]);
+  });
+
+  it("holds a line archive until it is confirmed, and refuses at once what cannot be archived", async () => {
+    const p = await panel();
+    const c = await connect(p);
+    const client = await mcpClient(p, c.access);
+    expect(textOf(await client.callTool({ name: "zero_line_archive", arguments: { line: "nope" } }))).toContain('No existe la línea "nope"');
+    expect(pendingRemoteActions(p.ctx)).toEqual([]);
+
+    const queued = requestWork(p.ctx, { text: "en cola" }).job;
+    const answer = textOf(await client.callTool({ name: "zero_line_archive", arguments: { line: "tienda" } }));
+    const [held] = pendingRemoteActions(p.ctx);
+    expect(held).toMatchObject({ tool: "zero_line_archive", args: { line: "tienda" }, client: c.client });
+    expect(held!.text).toContain("archivar la línea tienda");
+    expect(answer).toContain(`zero mcp confirmar ${held!.id}`);
+    expect(readFileSync(p.ctx.home.config, "utf8")).not.toContain("archivedLines");
+    expect(p.ctx.store.getJob(queued.id)?.status).toBe("queued");
+
+    const done = await confirmRemoteAction(p.ctx, held!.id);
+    expect(done).toMatchObject({ ok: true, text: expect.stringContaining("Línea tienda archivada") });
+    expect(parseFactory(readFileSync(p.ctx.home.config, "utf8")).archivedLines.map((l) => l.name)).toEqual(["tienda"]);
+    expect(p.ctx.store.getJob(queued.id)?.status).toBe("stopped");
+  });
+
+  it("leaves stdio as it was: zero_line_archive archives at once", async () => {
+    const p = await panel();
+    const server = createZeroMcpServer(p.ctx.home, { autoStart: false });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b);
+    const client = new Client({ name: "test", version: "1" });
+    await client.connect(a);
+    clients.push(client);
+    expect(textOf(await client.callTool({ name: "zero_line_archive", arguments: { line: "tienda" } }))).toContain("Línea tienda archivada");
+    const file = parseFactory(readFileSync(p.ctx.home.config, "utf8"));
+    expect(file.archivedLines.map((l) => l.name)).toEqual(["tienda"]);
+    expect(file.lines).toEqual([]);
     expect(pendingRemoteActions(p.ctx)).toEqual([]);
   });
 
