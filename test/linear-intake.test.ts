@@ -182,6 +182,22 @@ describe("Linear intake", () => {
     expect(linear.completed).toEqual([]);
   });
 
+  it("cleans a failure reason's local paths and mentions before telling it", async () => {
+    const ctx = linearFactory();
+    const repo = ctx.config.lines[0]!.repo;
+    const linear = fakeLinear();
+    linear.add(12);
+    await pollLinear(ctx, () => linear.api);
+    await finalizeJob(ctx, jobsOf(ctx)[0]!, "failed", { reason: `falló ${repo}/src/a.ts\navisale a @someone` });
+    await pollLinear(ctx, () => linear.api);
+    const body = linear.comments.at(-1)!.body;
+    expect(body).toContain("no se pudo completar:");
+    expect(body).not.toContain(repo);
+    expect(body).not.toContain(repo.replace(/\\/g, "/"));
+    expect(body).toContain("(ruta local)");
+    expect(body).not.toContain("@someone");
+  });
+
   it("tells a stop", async () => {
     const ctx = linearFactory();
     const linear = fakeLinear();

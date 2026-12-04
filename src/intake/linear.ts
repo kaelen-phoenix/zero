@@ -179,7 +179,7 @@ async function reportLinearIssues(ctx: FactoryContext, team: string, api: Linear
     const job = state.job ? ctx.store.getJob(state.job) : undefined;
     if (!job) continue;
     const issueId = key.slice(prefix.length);
-    const update = report(job, { replyHere: false });
+    const update = report(job, { replyHere: false, repos: ctx.config.lines.map((l) => l.repo) });
     if (update && update.key !== state.reported) {
       await comment(issueId, update.body);
       state = { ...state, reported: update.key };

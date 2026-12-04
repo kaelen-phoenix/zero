@@ -258,6 +258,19 @@ describe("the Jira issue shows its job", () => {
     expect(jira.comments[0]!.body).toContain("no compila");
   });
 
+  it("cleans a failure reason's local paths and mentions before telling it", async () => {
+    const { ctx, jira, job } = await taken();
+    const repo = ctx.config.lines[0]!.repo;
+    await finalizeJob(ctx, ctx.store.getJob(job.id)!, "failed", { reason: `falló ${repo}/src/a.ts\navisale a @someone` });
+    await pollJira(ctx, () => jira.api);
+    const body = jira.comments.at(-1)!.body;
+    expect(body).not.toContain(repo);
+    expect(body).not.toContain(repo.replace(/\\/g, "/"));
+    expect(body).toContain("(ruta local)");
+    expect(body).not.toContain("@someone");
+    expect(body).toContain("@\u200bsomeone");
+  });
+
   it("tells a stop once", async () => {
     const { ctx, jira, job } = await taken();
     await finalizeJob(ctx, ctx.store.getJob(job.id)!, "stopped", { reason: "Lo detuviste vos." });
