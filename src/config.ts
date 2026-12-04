@@ -56,6 +56,8 @@ const NightShiftSchema = z.union([
       autonomy: AutonomySchema.default("propose"),
       /** Jobs the night shift opens on its own per local day, across every line; past it, proposals wait for the owner. */
       maxAutoJobsPerDay: z.number().int().min(0).default(3),
+      /** Pending scout proposals at which a line's scout stops calling the model; unjam proposals do not count. */
+      maxPendingProposals: z.number().int().min(0).default(10),
     })
     .strict(),
 ]);
@@ -404,7 +406,14 @@ export const LineSchema = z.object({
     .strict()
     .optional(),
   /** How far the night shift goes on its own on this line; absent: the global `nightShift.autonomy`. */
-  nightShift: z.object({ autonomy: AutonomySchema }).strict().optional(),
+  nightShift: z
+    .object({
+      autonomy: AutonomySchema.optional(),
+      /** This line's pending-proposal cap; absent: the global `nightShift.maxPendingProposals`. */
+      maxPendingProposals: z.number().int().min(0).optional(),
+    })
+    .strict()
+    .optional(),
   /** This line's signature; replaces the global one entirely. */
   signature: SignatureSchema.optional(),
   /** This line's own agents, after the global ones. */
@@ -504,7 +513,7 @@ export const FactorySchema = z
       })
       .prefault({}),
     /** Absent: on, at any hour the factory is idle. */
-    nightShift: NightShiftSchema.default({ autonomy: "propose", maxAutoJobsPerDay: 3 }),
+    nightShift: NightShiftSchema.default({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 }),
     /** Absent: on, one note per line with a research skill per day. */
     research: ResearchSchema.default({ topics: [], perLinePerDay: 1, usdPerRun: 2, autonomy: "propose" }),
     /** Absent: on, with the night shift's gates, at most two jobs a day. */
@@ -818,6 +827,11 @@ export const AGENT_STATIONS: readonly StationName[] = ["spec", "build", "review"
 /** How far the night shift goes on its own on a line: the line's own setting, else the global one. */
 export function lineAutonomy(config: Pick<FactoryConfig, "nightShift">, line: Pick<LineConfig, "nightShift">): Autonomy {
   return line.nightShift?.autonomy ?? (config.nightShift === "off" ? "propose" : config.nightShift.autonomy);
+}
+
+/** Pending scout proposals at which the line's scout stops calling the model: the line's own cap, else the global one. */
+export function linePendingCap(config: Pick<FactoryConfig, "nightShift">, line: Pick<LineConfig, "nightShift">): number {
+  return line.nightShift?.maxPendingProposals ?? (config.nightShift === "off" ? 10 : config.nightShift.maxPendingProposals);
 }
 
 /** Who authors a line's commits: the line's own setting, else the global one. */
