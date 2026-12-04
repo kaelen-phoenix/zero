@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createAgentRunner, runHere, type AgentRunner, type EngineExecute } from "./agent.js";
-import { linePaused } from "./line-pause.js";
+import { activeJobs, linePaused } from "./line-pause.js";
 import { ANDON_KEY, currentBox, daemonInfo, DAEMON_KEY, LAUNCH_KEY, readGate, SHUTDOWN_KEY, STOPPED_KEY, waitsForBox, type DaemonStopReason, type FactoryContext, type StopRecord } from "./app.js";
 import { egressPolicy } from "./box/egress.js";
 import { budgetState } from "./budget.js";
@@ -817,7 +817,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
             continue;
           }
           const runningJobs = [...running.keys()].map((id) => store.getJob(id)).filter((j): j is Job => j !== undefined);
-          if (waitsItsTurn(job, runningJobs, store.listJobs({ status: ["queued", "running"] }), at)) continue;
+          if (waitsItsTurn(job, runningJobs, activeJobs(store), at)) continue;
           const busy = [...running.values()].some((r) => r.line === job.line);
           if (busy) continue;
           const line = ctx.config.lines.find((l) => l.name === job.line);

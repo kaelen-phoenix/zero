@@ -4,7 +4,7 @@ import { ANDON_KEY, type FactoryContext } from "../app.js";
 import { budgetState, pickEngine, type EngineChoice } from "../budget.js";
 import { AGENT_STATIONS, businessSkills, type LineConfig } from "../config.js";
 import { scrub } from "../intake/proposals.js";
-import { linePaused, pausedProblem } from "../line-pause.js";
+import { activeJobs, linePaused, pausedProblem } from "../line-pause.js";
 import { log } from "../log.js";
 import type { ResearchNote, Store } from "../state/store.js";
 import { dailyBudgetReached, startOfDay } from "../telemetry/metrics.js";
@@ -163,7 +163,7 @@ export async function researchLine(ctx: FactoryContext, line: LineConfig, skill:
 }
 
 /** Owner work queued or running: research steps aside. */
-const ownerWork = (store: Store) => store.listJobs({ status: ["queued", "running"], limit: 1 }).length > 0;
+const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
  * Research while the factory is idle: each research skill of each line gets

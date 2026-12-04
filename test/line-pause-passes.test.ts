@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { requestInvestigation, requestUnjam } from "../src/app.js";
+import { requestInvestigation, requestUnjam, requestWork } from "../src/app.js";
 import { pollIssues, type Issue, type IssueApi } from "../src/intake/github.js";
 import { pollJira } from "../src/intake/jira.js";
 import { intakeProblemKey, jiraProblemKey, linearProblemKey } from "../src/intake/keys.js";
@@ -109,6 +109,21 @@ describe("the night shift skips a paused line", () => {
     expect(agents.calls.map((c) => c.line)).toEqual(["otra"]);
   });
 
+  it("a paused line's queued request does not keep the night shift from the active line", async () => {
+    const ctx = twoLines();
+    pauseLine(ctx, "newoman");
+    requestWork(ctx, { text: "espera", line: "newoman" });
+    const scout = fakeAgents({ scout: () => ({ output: { proposals: [] } }) });
+    await scoutPass(ctx, scout.runner, at(3));
+    expect(scout.calls.map((c) => c.line)).toEqual(["otra"]);
+
+    // Owner work of an active line still goes first.
+    requestWork(ctx, { text: "primero", line: "otra" });
+    const later = fakeAgents({ scout: () => ({ output: { proposals: [] } }) });
+    await scoutPass(ctx, later.runner, at(3, 0, 30));
+    expect(later.calls).toEqual([]);
+  });
+
   it("research runs only for the active line", async () => {
     const ctx = twoLines({ stations: { research: { skills: ["investigar"] } } });
     pauseLine(ctx, "newoman");
@@ -136,6 +151,7 @@ describe("the night shift skips a paused line", () => {
       urgent.store.setKv(mergeKey(job.id), JSON.stringify({ status: "blocked", why: "fallaron los checks", blockedSince: at(0).toISOString() }));
     }
     pauseLine(urgent, "newoman");
+    requestWork(urgent, { text: "espera", line: "newoman" });
     const urgentAgents = fakeAgents({ unjam: () => ({ output: { causes: [] } }) });
     await urgentUnjamPass(urgent, urgentAgents.runner, at(3), { running: 0 });
     expect(urgentAgents.calls.map((c) => c.line)).toEqual(["otra"]);

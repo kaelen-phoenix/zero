@@ -5,7 +5,7 @@ import { billedUsd, budgetState, pickEngine } from "../budget.js";
 import { lineAutonomy, type Autonomy, type FactoryConfig, type LineConfig } from "../config.js";
 import { othersSpentSince } from "../coord/spend.js";
 import { lineRepository, TRUSTED, type Issue, type IssueApi } from "../intake/github.js";
-import { linePaused } from "../line-pause.js";
+import { activeJobs, linePaused } from "../line-pause.js";
 import { log } from "../log.js";
 import type { Job, Proposal, ResearchNote, Store } from "../state/store.js";
 import { AGENT_SPAN, isIdleCall, ON_DEMAND_ATTR, PACKAGE_AGENT_PREFIX, startOfDay } from "../telemetry/metrics.js";
@@ -292,7 +292,7 @@ export async function scoutIssues(ctx: FactoryContext, line: LineConfig, api?: (
 }
 
 /** Owner work queued or running: the night shift steps aside. */
-const ownerWork = (store: Store) => store.listJobs({ status: ["queued", "running"], limit: 1 }).length > 0;
+const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
  * The night shift: while the factory is idle, inside its hours and with quota

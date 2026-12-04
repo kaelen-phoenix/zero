@@ -1,6 +1,6 @@
 import { findLine } from "./config.js";
 import type { FactoryContext } from "./app.js";
-import type { Store } from "./state/store.js";
+import type { Job, Store } from "./state/store.js";
 
 /** A paused line's kv key; the value is when the pause started (ISO). It lives in state.db, never in the factory file. */
 export const linePauseKey = (line: string) => `line-paused:${line}`;
@@ -12,6 +12,19 @@ export function linePaused(store: Store, line: string): string | undefined {
 
 /** Why a run asked for on demand cannot look at a paused line. */
 export const pausedProblem = (line: string) => `la línea "${line}" está en pausa: reanudala con zero line resume ${line}`;
+
+/**
+ * Queued or running jobs that keep the factory busy: queued jobs of a paused line wait for it to resume,
+ * so they never hold back other lines' work, the night shift or the daytime unjam.
+ */
+export function activeJobs(store: Store, status: ("queued" | "running")[] = ["queued", "running"]): Job[] {
+  const paused = new Map<string, boolean>();
+  const isPaused = (line: string) => {
+    if (!paused.has(line)) paused.set(line, !!linePaused(store, line));
+    return paused.get(line)!;
+  };
+  return store.listJobs({ status, limit: -1 }).filter((j) => j.status !== "queued" || !isPaused(j.line));
+}
 
 export interface PausedLine {
   line: string;

@@ -7,7 +7,7 @@ import { installBehind, installHasMerged, readInstallFreshness } from "../instal
 import { readSelfUpdate } from "../self-update.js";
 import { lineRepository } from "../intake/github.js";
 import { intakeProblemKey, jiraProblemKey, linearProblemKey, securityAlertsProblemKey } from "../intake/keys.js";
-import { linePaused, pausedProblem } from "../line-pause.js";
+import { activeJobs, linePaused, pausedProblem } from "../line-pause.js";
 import { log } from "../log.js";
 import { effectivePriority } from "../priority.js";
 import { FINAL_STATUSES, type Job, type Proposal, type Store } from "../state/store.js";
@@ -769,7 +769,7 @@ export interface UnjamDemand {
 }
 
 /** Owner work queued or running: the unjam station steps aside. */
-const ownerWork = (store: Store) => store.listJobs({ status: ["queued", "running"], limit: 1 }).length > 0;
+const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
  * The unjam station while the factory is idle, with the night shift's gates and its shared spending cap: every line
@@ -913,7 +913,7 @@ export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner
     // Checked again before every line, so owner work that arrives mid-pass goes first.
     if (opts.signal?.aborted || ctx.store.getKv(ANDON_KEY) === "on") return ran;
     if (opts.running >= ctx.config.concurrency) return ran;
-    if (ctx.store.listJobs({ status: ["queued"], limit: -1 }).some((j) => effectivePriority(j, now) !== "baja")) return ran;
+    if (activeJobs(ctx.store, ["queued"]).some((j) => effectivePriority(j, now) !== "baja")) return ran;
     const last = ctx.store.getKv(unjamUrgentKey(line.name));
     if (last && now.getTime() - Date.parse(last) < after) continue;
     let jams = collectJams(ctx, line, now);

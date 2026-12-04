@@ -6,6 +6,7 @@ import { ANDON_KEY, type FactoryContext } from "../app.js";
 import { budgetState, pickEngine } from "../budget.js";
 import { acceptFindings, type CatalogFinding } from "../catalog.js";
 import { lineAgents, type LineConfig } from "../config.js";
+import { activeJobs } from "../line-pause.js";
 import { log } from "../log.js";
 import type { Store } from "../state/store.js";
 import { insideHours, periodStart, scoutSpent } from "./scout.js";
@@ -96,7 +97,7 @@ export async function recruitRun(ctx: FactoryContext, runAgent: AgentRunner, now
 }
 
 /** Owner work queued or running: the recruiter steps aside. */
-const ownerWork = (store: Store) => store.listJobs({ status: ["queued", "running"], limit: 1 }).length > 0;
+const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
  * The recruiter while the factory is idle: at most once every

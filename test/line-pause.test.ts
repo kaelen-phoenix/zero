@@ -76,6 +76,16 @@ describe("a paused line's jobs", () => {
     expect(ctx.store.getJob(waits.id)!.status).toBe("delivered");
   });
 
+  it("do not hold back a low-priority job of another line", async () => {
+    const ctx = factory();
+    pauseLine(ctx, "newoman");
+    const waits = requestWork(ctx, { text: "espera", line: "newoman" }).job;
+    const low = requestWork(ctx, { text: "de a poco", line: "otra", priority: "baja" }).job;
+    await runDaemon(ctx, { once: true, pollMs: 10, agentRunner: () => builder().runner });
+    expect(ctx.store.getJob(low.id)!.status).toBe("delivered");
+    expect(ctx.store.getJob(waits.id)!.status).toBe("queued");
+  });
+
   it("a request for a paused line is queued and says it waits", () => {
     const ctx = factory();
     pauseLine(ctx, "newoman");
