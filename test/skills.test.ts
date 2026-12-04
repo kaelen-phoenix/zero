@@ -433,8 +433,12 @@ describe("skills per agent", () => {
       expect(card("spec")).toContain("No tiene skills asignadas.");
       expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
       expect(html).not.toContain("<script>alert(1)");
-      // The side menu's collapse checkbox is the only input: it changes nothing but the menu.
-      for (const tag of ["<form", "<button", "<input"]) expect(html.replace('<input type="checkbox" id="nav-toggle" class="nav-toggle">', "")).not.toContain(tag);
+      // Besides each line's archive button (which only asks for confirmation), the side menu's
+      // collapse checkbox is the only input: skills cannot be changed from the page.
+      const archive = /<form method="post" action="\/lines\/archive"><input type="hidden" name="line" value="[^"]*"><button>Archivar<\/button><\/form>/g;
+      expect(html.match(archive)).toHaveLength(1);
+      const rest = html.replace(archive, "").replace('<input type="checkbox" id="nav-toggle" class="nav-toggle">', "");
+      for (const tag of ["<form", "<button", "<input"]) expect(rest).not.toContain(tag);
       const before = readFileSync(ctx.home.config, "utf8");
       const r = await fetch(base + "/agents", { method: "POST", headers: { cookie, origin: base, "content-type": "application/x-www-form-urlencoded" }, body: "skill=pdf", redirect: "manual" });
       expect(r.status).toBe(404);
