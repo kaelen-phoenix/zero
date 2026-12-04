@@ -1,0 +1,13 @@
+# Tasks
+
+## 1. Implementación
+
+- [ ] 1.1 In src/line/spec.ts specProblems, for feasible specs: for each requirement's scenarios, push a problem like `requirement "<name>" scenario "<scenario name>" has an empty when` (and the same for then) when `when`/`then` is blank after trim().
+- [ ] 1.2 In specProblems, push one problem per blank entry of spec.tasks (for example `task <n> is blank`), and inside the existing stages loop push `stage <i> "<title>" has a blank task` for each blank stage task.
+- [ ] 1.3 In specProblems, push `a feasible spec needs at least one task` when spec.tasks has no entries and no stage has tasks. Keep the infeasible early return unchanged. Keep the order of the existing problems so current tests keep matching (put the new checks after the existing ones, or make sure test/line-parts.test.ts:55 and :87-89 still pass with toEqual).
+- [ ] 1.4 Leave the `Implementar ${spec.title}` fallback in renderOpenSpecChange alone; it is now only a defensive default.
+- [ ] 1.5 Add tests in test/line-parts.test.ts (describe 'spec station output') for each new rule: blank when, empty then, blank top-level task, blank stage task, no tasks without stages (rejected), no top-level tasks with staged tasks (accepted), infeasible with no tasks (accepted), and validSpec() still clean.
+- [ ] 1.6 Add a bullet to agents/spec.md, before the 'Leave the network smarter' bullet, that tells the station to self-review before emitting its output. It covers: the categories scope, terminology consistent with the code, edge cases, non-functional requirements and integrations; for each partial or missing one, picking the most reasonable interpretation and recording it in `risks`; every requirement has a task and every task serves a requirement (and a stage when there are `stages`); flagging vague or untestable requirements and fixing them; flagging clashes with MUST conventions of AGENTS.md or openspec/specs/; moving what enlarges the change to `followUps`. Do not mention or install Spec Kit or any third-party tool, and keep the title line and the other bullets unchanged.
+- [ ] 1.7 Add a test in test/agents.test.ts ('instrucciones de los agentes') that finds the self-review line of agents/spec.md and checks that it contains those category names, `risks`, `followUps`, AGENTS.md and openspec/specs/.
+- [ ] 1.8 In docs/agents/production-line.md, add a sentence to the src/line/ paragraph saying that specProblems also rejects, without a model, blank scenario `when`/`then`, blank tasks (top-level and per stage) and feasible specs without any task, and that agents/spec.md carries the self-review checklist.
+- [ ] 1.9 Run npm run typecheck, npm test and npx openspec validate --all.
