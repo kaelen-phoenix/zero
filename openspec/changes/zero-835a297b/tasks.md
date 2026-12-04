@@ -2,13 +2,13 @@
 
 ## 1. Etapa 1: Pausa básica: estado, CLI, daemon y status
 
-- [ ] 1.1 Crear src/line-pause.ts (kv `line-paused:<nombre>`, linePaused, pausedLines, pauseLine, resumeLine).
-- [ ] 1.2 Agregar `zero line pause|resume <línea>` a src/cli.ts y a la ayuda.
-- [ ] 1.3 Hacer que el bucle de cola de src/daemon.ts saltee los trabajos de líneas en pausa sin finalizarlos.
-- [ ] 1.4 Agregar el aviso de pausa al texto de requestWork.
-- [ ] 1.5 Agregar FactoryStatus.pausedLines y la línea en formatStatus.
-- [ ] 1.6 Tests: pausa/reanudación/idempotencia/error, daemon once con dos líneas, requestWork y formatStatus.
-- [ ] 1.7 Cambio OpenSpec zero-835a297b (proposal, tasks, specs/factory-daemon/spec.md) y docs/agents/daemon.md.
+- [x] 1.1 Crear src/line-pause.ts (kv `line-paused:<nombre>`, linePaused, pausedLines, pauseLine, resumeLine).
+- [x] 1.2 Agregar `zero line pause|resume <línea>` a src/cli.ts y a la ayuda.
+- [x] 1.3 Hacer que el bucle de cola de src/daemon.ts saltee los trabajos de líneas en pausa sin finalizarlos.
+- [x] 1.4 Agregar el aviso de pausa al texto de requestWork.
+- [x] 1.5 Agregar FactoryStatus.pausedLines y la línea en formatStatus.
+- [x] 1.6 Tests: pausa/reanudación/idempotencia/error, daemon once con dos líneas, requestWork y formatStatus.
+- [x] 1.7 Cambio OpenSpec zero-835a297b (proposal, tasks, specs/factory-daemon/spec.md) y docs/agents/daemon.md.
 
 ## 2. Etapa 2: Las pasadas respetan la pausa
 

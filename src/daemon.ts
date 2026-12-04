@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createAgentRunner, runHere, type AgentRunner, type EngineExecute } from "./agent.js";
+import { linePaused } from "./line-pause.js";
 import { ANDON_KEY, currentBox, daemonInfo, DAEMON_KEY, LAUNCH_KEY, readGate, SHUTDOWN_KEY, STOPPED_KEY, waitsForBox, type DaemonStopReason, type FactoryContext, type StopRecord } from "./app.js";
 import { egressPolicy } from "./box/egress.js";
 import { budgetState } from "./budget.js";
@@ -827,6 +828,8 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
             continue;
           }
           if (boxWait) continue;
+          // A paused line's jobs stay queued, as they are, until it is resumed.
+          if (linePaused(store, line.name)) continue;
           // The read-only check there would take the job's branch and integration for the call's doing.
           if (beingGuarded(line.repo)) {
             startable = true;

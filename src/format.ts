@@ -646,6 +646,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
     `Fábrica: ${s.andon ? "DETENIDA (andon)" : daemonState(s.daemon, s.running.length, now)} · nivel ${s.level.level}${s.level.configured !== s.level.level ? ` (configurado ${s.level.configured})` : ""}`,
   ];
   if (s.level.reason) out.push(`  ${s.level.reason}`);
+  for (const p of s.pausedLines) out.push(`Línea ${p.line} en pausa desde ${resetTime(p.since, now)} · ${p.queued} ${p.queued === 1 ? "trabajo espera" : "trabajos esperan"} en la cola (zero line resume ${p.line})`);
   if ((s.daemonProcesses?.length ?? 0) > 1) out.push(`AVISO: hay ${s.daemonProcesses!.length} procesos daemon de zero en esta máquina (${s.daemonProcesses!.join(", ")}). Pueden tomar el mismo trabajo, salvo que uno sea de otra fábrica porque usás otro ZERO_HOME; si no, terminá a mano el que sobra.`);
   if (s.isolation === "container") {
     const st = s.box.status;

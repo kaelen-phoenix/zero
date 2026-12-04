@@ -50,6 +50,7 @@ import { closedCause, FAILED_DAYS, onDemandProblem, readDiagnosis, readUnjamRequ
 import { auditProblem, PERFORMANCE_AUDIT_REQUEST_KEY, readPerformanceAuditRequest, readPerformanceAuditRun, type PerformanceAuditRequest } from "./line/performance.js";
 import { readResearchRequest, readResearchRuns, RESEARCH_REQUEST_KEY, researchBudgetReached, researchOnDemandProblem, scrubLocal, type ResearchRequest, type ResearchRunRecord } from "./line/research.js";
 import { isPriority, PRIORITIES, storedPriority, type JobPriority } from "./priority.js";
+import { linePaused, pausedLines, type PausedLine } from "./line-pause.js";
 import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow } from "./state/store.js";
 import { ageText, billingLine, formatDiscard, formatEgressSites, formatFactoryJob, formatJob, formatMerge, formatProposalDecision, formatRequest, formatResearchNotes, guestAccessText, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END, selfUpdateTargetText, sentLine, sentState } from "./format.js";
 import { log } from "./log.js";
@@ -364,6 +365,8 @@ export function requestWork(ctx: FactoryContext, input: RequestInput): RequestRe
     level.level === "L0" || level.level === "L1"
       ? "Primero armo la especificación y te la muestro para que la apruebes."
       : `La fábrica lo especifica, lo construye, lo verifica y ${integration} sola${level.level === "L2" ? "; solo te consulta si toca algo protegido o se agota el presupuesto" : ""}.`;
+  const paused = linePaused(ctx.store, line.name);
+  if (paused) return { job, level, next: `La línea ${line.name} está en pausa desde ${paused}: el pedido espera en la cola hasta que la reanudes con zero line resume ${line.name}. ${next}` };
   return { job, level, next };
 }
 
@@ -586,6 +589,8 @@ export interface FactoryStatus {
   /** Zero daemons found on the machine; only `zero status` looks for them. */
   daemonProcesses?: number[];
   andon: boolean;
+  /** Lines paused with `zero line pause`, with when they were paused and their queued jobs. */
+  pausedLines: PausedLine[];
   budget: BudgetState;
   today: Metrics;
   running: Job[];
@@ -1040,6 +1045,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     ...(byHand.length && { packagesByHand: byHand }),
     daemon: daemonStatus(ctx, now),
     andon: ctx.store.getKv(ANDON_KEY) === "on",
+    pausedLines: pausedLines(ctx),
     budget: budgetState(ctx.store, ctx.config, now),
     today: computeMetrics(ctx.store, startOfDay(now), now),
     running: ctx.store.listJobs({ status: ["running"] }),
