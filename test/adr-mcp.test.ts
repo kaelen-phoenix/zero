@@ -42,6 +42,11 @@ describe("docs/adr/0004-servidores-mcp.md", () => {
     expect(file).toContain("catálogo");
   });
 
+  it("keeps MCP servers with remote content away from write stations", () => {
+    const decision = read().split("## Decisión")[1]!.split("\n## ")[0]!;
+    for (const word of ["write", "build", "contenido remoto", "terceros", "índice de documentación", "local", "lectura"]) expect(decision).toContain(word);
+  });
+
   it("lists at least three next requests", () => {
     const lines = read().split("\n");
     const at = lines.findIndex((l) => /^#+ .*Próximos pedidos/.test(l));

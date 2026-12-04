@@ -32,6 +32,7 @@ Where each part of the code lives and how it behaves, one file per area:
 - The README is kept in both languages: English in `README.md` and Spanish in `README.es.md`, with the same structure and the same code blocks (`test/docs.test.ts` checks it). Every documentation change is made in both; what zero shows the owner (CLI, panel, chat) stays in Spanish.
 - Engine-specific behaviour stays in `src/engines/`; nothing else may assume a vendor.
 - Guarantees are enforced by zero, never trusted to an engine: read-only stations, timeouts, schema validation, verify gate, protected paths, citation checks, isolation box, egress gate.
+- Stations with write access (build and custom build agents) never get MCP servers that bring remote third-party content; a documentation index, if any, is local and for read stations only (docs/adr/0004-servidores-mcp.md).
 - The chat may only tighten egress rules (block); allowing a site or changing the mode is for the owner on the terminal or in the file.
 - Nothing installs software or needs admin without the owner's explicit consent. Secrets never go in argv, files or logs.
 - The line never blocks on the owner: questions park a job, carry a timeout and a default answer, and approvals resume from a checkpoint.

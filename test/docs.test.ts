@@ -654,6 +654,13 @@ describe("AGENTS.md", () => {
     }
   });
 
+  it("keeps MCP servers with remote content away from write stations", () => {
+    const conventions = read("AGENTS.md").split("## Conventions")[1]!;
+    const rules = conventions.split("\n").filter((l) => l.includes("MCP") && l.includes("write"));
+    expect(rules).toHaveLength(1);
+    for (const word of ["remote", "build", "docs/adr/0004-servidores-mcp.md"]) expect(rules[0]).toContain(word);
+  });
+
   it("asks each change to write in the file of its area", () => {
     const conventions = read("AGENTS.md").split("## Conventions")[1]!;
     expect(conventions.split("\n").find((l) => l.includes("docs/agents/") && /\barea\b/.test(l))).toBeDefined();
