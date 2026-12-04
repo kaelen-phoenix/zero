@@ -73,6 +73,18 @@ describe("instrucciones de los agentes", () => {
     expect(Buffer.byteLength(text, "utf8")).toBeLessThan(7000);
   });
 
+  it("build mantiene AGENTS.md corto y cambia los README juntos", () => {
+    const rule = agent("build").split("\n").find((l) => l.startsWith("- ") && l.includes("AGENTS.md"));
+    expect(rule).toBeDefined();
+    for (const word of ["the code does not show", "guarantees", "conventions", "replace or delete", "implementation details", "README.md", "README.es.md", "together"]) expect(rule).toContain(word);
+  });
+
+  it("review reporta AGENTS.md desactualizado como hallazgo bajo", () => {
+    const rule = agent("review").split("\n").find((l) => l.startsWith("- ") && l.includes("AGENTS.md"));
+    expect(rule).toBeDefined();
+    for (const word of ["contradicts", "diff", "`low`"]) expect(rule).toContain(word);
+  });
+
   it("review acota sus hallazgos", () => {
     const text = agent("review");
     expect(text).toContain("did not touch");
