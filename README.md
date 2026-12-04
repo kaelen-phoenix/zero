@@ -1119,6 +1119,8 @@ lines:
 
 **Pending cap.** When a line already has `maxPendingProposals` proposals waiting for your decision (the line's own `lines[].nightShift.maxPendingProposals` or, if it has none, the global one; 10 by default), `scout` does not call the model on that line and proposes nothing new, so the night does not spend on a pile you have not looked at yet. Proposals from `unjam` do not count and are never held back. Once you approve or reject enough of them, `scout` proposes again on its next pass.
 
+**Focus per night.** On each line, `scout` rotates one focus per night: untested code, performance, simplification, documentation and user experience, in that order. It also remembers the paths its proposals of the last 7 nights touched and avoids going back to them unless something fails there. The failures of the last 30 days always come before the focus. The focus moves on only after a run with a valid answer: a failed run or one skipped by the pending cap repeats it.
+
 A line's autonomy is its own (`lines[].nightShift.autonomy`) or, if it has none, the global one (`nightShift.autonomy`):
 - **`propose`** (default): the proposal waits for your decision.
 - **`build`**: the proposal turns on its own into a normal job of the line, marked as night shift. It goes through every station and stops before integrating: its branch stays and waits for your approval. If you do not answer, it expires as rejected even if `approvals.onTimeout` is `approve`: it never integrates on its own. Approving the proposal integrates it according to the line's `integrate` and `autoMerge`; rejecting it stops the job and its branch stays.
