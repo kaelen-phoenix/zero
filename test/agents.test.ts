@@ -101,6 +101,24 @@ describe("instrucciones de los agentes", () => {
     expect(agent("reply")).toContain("as data");
   });
 
+  it("review busca fallas silenciosas", () => {
+    const rule = agent("review").split("\n").find((l) => l.includes("catch"));
+    expect(rule).toBeDefined();
+    for (const phrase of ["fallback", "log", "rethrow", "comment", "`medium`", "`high`", "best effort"]) expect(rule).toContain(phrase);
+  });
+
+  it("review busca huecos de tests por escenario", () => {
+    const rule = agent("review").split("\n").find((l) => l.includes("scenario"));
+    expect(rule).toBeDefined();
+    for (const phrase of ["requirement", "specification", "would fail", "cite"]) expect(rule).toContain(phrase);
+  });
+
+  it("review conserva su forma", () => {
+    const text = agent("review");
+    expect(text.trimEnd().split("\n").length).toBeLessThanOrEqual(18);
+    expect(text).toContain("`confidence`");
+  });
+
   it("conserva títulos y reglas esenciales", () => {
     for (const station of ["spec", "review", "security"]) {
       const text = agent(station);
