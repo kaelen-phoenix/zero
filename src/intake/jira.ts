@@ -217,7 +217,7 @@ async function reportIssues(ctx: FactoryContext, site: string, project: string, 
     let state = JSON.parse(raw) as JiraIssueState;
     const issueKey = key.slice(key.lastIndexOf("/") + 1);
     const job = state.job ? ctx.store.getJob(state.job) : undefined;
-    const update = job && report(job, { replyHere: false });
+    const update = job && report(job, { replyHere: false, repos: ctx.config.lines.map((l) => l.repo) });
     if (update && update.key !== state.reported) {
       await say(issueKey, update.body);
       state = { ...state, reported: update.key, ...(update.key === "delivered" && { closing: true }) };

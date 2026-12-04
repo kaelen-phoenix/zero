@@ -4,10 +4,12 @@ import type { LineConfig } from "../config.js";
 import { GithubHalted, isRateLimit } from "../github-quota.js";
 import { describeDelivery, endedElsewhere, reasonForOthers, STOPPED_BY_YOU } from "../line/finish.js";
 import { githubRepository } from "../line/integrate.js";
+import { publicText } from "../public-text.js";
 import { tryGit } from "../shell.js";
 import { FINAL_STATUSES, type Job } from "../state/store.js";
 import type { AgentRunner } from "../agent.js";
 import { answerComments } from "./comments.js";
+import { inertMedia } from "./inert-media.js";
 import { FACTORY_MARK, intakeProblemKey, issueKey, PROPOSAL_LABEL } from "./keys.js";
 
 /**
@@ -142,21 +144,28 @@ export function lineRepository(line: LineConfig): string | undefined {
 
 export const quote = (text: string) => text.split("\n").map((l) => `> ${l}`).join("\n");
 
+/** Longest failure reason quoted on an issue; past it the reason is clipped with `…`. */
+export const MAX_REPORT_REASON = 10_000;
+
+/** Text an agent or a trace wrote, made fit for the issue by zero: no paths, secrets, live mentions or remote media (inertMedia last). */
+const forIssue = (text: string, repos: string[]) => inertMedia(publicText(text, repos).text);
+
 /**
  * What the issue is told when its job reaches a status worth telling, once per status (and per question).
  * With `replyHere: false` (a tracker whose later comments the factory does not read, and that is not GitHub: Linear, Jira) the texts
  * invite no answer on the issue and do not mention GitHub.
  * A job that ended because another machine of the factory has it tells nothing: that machine reports.
  */
-export function report(job: Job, opts: { replyHere?: boolean } = {}): { key: string; body: string } | undefined {
+export function report(job: Job, opts: { replyHere?: boolean; repos?: string[] } = {}): { key: string; body: string } | undefined {
   if (endedElsewhere(job)) return undefined;
   const replyHere = opts.replyHere ?? true;
+  const repos = opts.repos ?? [];
   const id = `\`${job.id}\``;
   if (job.status === "waiting" && job.question) {
     const timeout = job.question.onTimeout === "approve" ? "se aprueba" : "se rechaza";
     return {
       key: `waiting:${job.question.askedAt}`,
-      body: `La fábrica necesita tu respuesta en el trabajo ${id}:\n\n${quote(job.question.text)}\n\n${replyHere ? `Respondé comentando acá ("aprobado" o "rechazado"), desde el panel o el chat` : "Respondé desde el panel o el chat"} (\`zero approve ${job.id}\`, o con \`--reject\`). Si nadie responde antes de ${job.question.expiresAt.slice(0, 16).replace("T", " ")} UTC, ${timeout}.`,
+      body: `La fábrica necesita tu respuesta en el trabajo ${id}:\n\n${quote(forIssue(job.question.text, repos))}\n\n${replyHere ? `Respondé comentando acá ("aprobado" o "rechazado"), desde el panel o el chat` : "Respondé desde el panel o el chat"} (\`zero approve ${job.id}\`, o con \`--reject\`). Si nadie responde antes de ${job.question.expiresAt.slice(0, 16).replace("T", " ")} UTC, ${timeout}.`,
     };
   }
   if (job.status === "delivered" && job.delivery) {
@@ -170,7 +179,11 @@ export function report(job: Job, opts: { replyHere?: boolean } = {}): { key: str
           : "";
     return { key: "delivered", body: `Listo: ${describeDelivery(job.delivery)}.${local}` };
   }
-  if (job.status === "failed") return { key: "failed", body: `El trabajo ${id} no se pudo completar:\n\n${quote(job.reason ?? "(sin detalle)")}\n\nPara volver a pedirlo, sacale y volvele a poner la etiqueta.` };
+  if (job.status === "failed") {
+    const reason = forIssue(job.reason ?? "(sin detalle)", repos);
+    const clipped = reason.length > MAX_REPORT_REASON ? `${reason.slice(0, MAX_REPORT_REASON)}…` : reason;
+    return { key: "failed", body: `El trabajo ${id} no se pudo completar:\n\n${quote(clipped)}\n\nPara volver a pedirlo, sacale y volvele a poner la etiqueta.` };
+  }
   if (job.status === "stopped") {
     const why = reasonForOthers(job.reason ?? STOPPED_BY_YOU);
     return { key: "stopped", body: `El trabajo ${id} se detuvo. ${why}${/[.!?…]$/.test(why) ? "" : "."}` };
@@ -218,7 +231,7 @@ async function reportIssues(ctx: FactoryContext, repository: string, gh: IssueAp
   for (const [key, raw] of ctx.store.kvWithPrefix(`issue:${repository}#`)) {
     const state = JSON.parse(raw) as IssueState;
     const job = state.job ? ctx.store.getJob(state.job) : undefined;
-    const update = job && report(job);
+    const update = job && report(job, { repos: ctx.config.lines.map((l) => l.repo) });
     if (!update || update.key === state.reported) continue;
     await gh.comment(Number(key.slice(key.lastIndexOf("#") + 1)), update.body);
     ctx.store.setKv(key, JSON.stringify({ ...state, reported: update.key } satisfies IssueState));
