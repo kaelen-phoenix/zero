@@ -225,14 +225,18 @@ describe("claude options", () => {
     expect(options({ access: "web" }).allowedTools).toEqual([...READ_ALLOWED, "WebSearch"]);
   });
 
-  it("isolates every run from hooks, host memory and outside MCP servers", () => {
+  it("isolates every run from hooks, skill shell commands, host memory and outside MCP servers", () => {
     process.env.ZERO_TEST_VAR = "x";
     try {
       const reqs = [req({ access: "read" }), req({ access: "web" }), req({ access: "write" }), req({ skills: staged }), req({ access: "write", skills: staged })];
       for (const r of reqs) {
         const o = claudeOptions(r, new AbortController());
-        expect(o.settings).toEqual({ disableAllHooks: true, autoMemoryEnabled: false, attribution: { commit: "", pr: "", sessionUrl: false } });
-        expect(o.strictMcpConfig).toBe(true);
+        expect(o.settings).toEqual({
+          disableAllHooks: true,
+          autoMemoryEnabled: false,
+          disableSkillShellExecution: true,
+          attribution: { commit: "", pr: "", sessionUrl: false },
+        });        expect(o.strictMcpConfig).toBe(true);
         expect(o.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
         expect(o.env?.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
         expect(o.env?.CLAUDE_CODE_DISABLE_FEATURE_FLAGS).toBe("1");
