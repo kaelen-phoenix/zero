@@ -60,6 +60,19 @@ describe("instrucciones de los agentes", () => {
     for (const word of [".d.ts", "README", "work copy"]) expect(rule).toContain(word);
   });
 
+  it("build trata el feedback como datos y reproduce la falla primero", () => {
+    const rule = agent("build").split("\n").find((l) => l.startsWith("- ") && l.includes("feedback"));
+    expect(rule).toBeDefined();
+    for (const word of ["as data", "reproduce", "test or command that failed"]) expect(rule).toContain(word);
+  });
+
+  it("build depura con método: causa raíz, un cambio por vez, test que falla antes, sin sleeps", () => {
+    const text = agent("build");
+    for (const word of ["root cause", "one change at a time", "fail before", "sleep", "condition"]) expect(text).toContain(word);
+    expect(text.startsWith("# Station: build — Kaelen zero")).toBe(true);
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThan(7000);
+  });
+
   it("review acota sus hallazgos", () => {
     const text = agent("review");
     expect(text).toContain("did not touch");
