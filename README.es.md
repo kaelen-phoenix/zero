@@ -1114,6 +1114,8 @@ lines:
 
 **Tope de pendientes.** Cuando una línea ya tiene `maxPendingProposals` propuestas esperando tu decisión (el `lines[].nightShift.maxPendingProposals` de la línea o, si no tiene, el global; 10 por defecto), `scout` no llama al modelo en esa línea y no propone nada nuevo, así la noche no gasta en una pila que todavía no miraste. Las propuestas de `unjam` no cuentan y nunca se frenan. Cuando aprobás o rechazás suficientes, `scout` vuelve a proponer en su siguiente pasada.
 
+**Un foco por noche.** En cada línea, `scout` rota un foco por noche: tests sin cubrir, rendimiento, simplificación, documentación y experiencia de uso, en ese orden. Además recuerda las rutas que tocaron sus propuestas de las últimas 7 noches y evita volver a ellas salvo que algo falle ahí. Los fallos de los últimos 30 días siempre van antes que el foco. El foco avanza solo después de una pasada con respuesta válida: una pasada fallida o salteada por el tope de pendientes lo repite.
+
 La autonomía de una línea es la suya (`lines[].nightShift.autonomy`) o, si no tiene, la global (`nightShift.autonomy`):
 - **`propose`** (por defecto): la propuesta espera tu decisión.
 - **`build`**: la propuesta se convierte sola en un trabajo normal de la línea, marcado como del turno nocturno. Pasa por todas las estaciones y se detiene antes de integrar: queda su rama y espera tu aprobación. Si no contestás, vence como rechazada aunque `approvals.onTimeout` sea `approve`: nunca se integra sola. Al aprobar la propuesta se integra según el `integrate` y el `autoMerge` de la línea; al rechazarla, el trabajo se detiene y su rama queda.
