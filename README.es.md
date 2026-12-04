@@ -1101,6 +1101,7 @@ nightShift:               # o `nightShift: off` para apagarlo
   hours: "22:00-06:00"    # opcional: solo en ese horario (cruza la medianoche); sin hours, cuando la fábrica está libre
   autonomy: propose       # propose · build · auto, para las líneas sin autonomía propia
   maxAutoJobsPerDay: 3    # trabajos que el turno abre solo por día, sumando todas las líneas
+  maxPendingProposals: 10 # scout se frena en una línea con tantas propuestas pendientes (0 = nunca propone)
 limits:
   usdPerNight: 1          # solo si se paga por uso: las llamadas por plan no cuentan
 research:
@@ -1108,8 +1109,10 @@ research:
 lines:
   - name: tienda
     repo: ~/code/tienda
-    nightShift: { autonomy: auto }   # opcional: la autonomía de esta línea
+    nightShift: { autonomy: auto, maxPendingProposals: 3 }   # opcional: la autonomía y el tope de pendientes de esta línea
 ```
+
+**Tope de pendientes.** Cuando una línea ya tiene `maxPendingProposals` propuestas esperando tu decisión (el `lines[].nightShift.maxPendingProposals` de la línea o, si no tiene, el global; 10 por defecto), `scout` no llama al modelo en esa línea y no propone nada nuevo, así la noche no gasta en una pila que todavía no miraste. Las propuestas de `unjam` no cuentan y nunca se frenan. Cuando aprobás o rechazás suficientes, `scout` vuelve a proponer en su siguiente pasada.
 
 La autonomía de una línea es la suya (`lines[].nightShift.autonomy`) o, si no tiene, la global (`nightShift.autonomy`):
 - **`propose`** (por defecto): la propuesta espera tu decisión.

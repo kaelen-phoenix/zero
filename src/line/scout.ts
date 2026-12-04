@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AgentRunner } from "../agent.js";
 import { ANDON_KEY, proposalRequest, requestWork, type FactoryContext } from "../app.js";
 import { billedUsd, budgetState, pickEngine } from "../budget.js";
-import { lineAutonomy, type Autonomy, type FactoryConfig, type LineConfig } from "../config.js";
+import { lineAutonomy, linePendingCap, type Autonomy, type FactoryConfig, type LineConfig } from "../config.js";
 import { othersSpentSince } from "../coord/spend.js";
 import { lineRepository, TRUSTED, type Issue, type IssueApi } from "../intake/github.js";
 import { log } from "../log.js";
@@ -140,6 +140,13 @@ export function filterProposals(ideas: Idea[], taken: string[], protectedPaths: 
 
 /** One scout run on one line: asks the agent, then stores only what zero accepts. */
 export async function scoutLine(ctx: FactoryContext, line: LineConfig, runAgent: AgentRunner, now: Date, maxBudgetUsd?: number, issues: Issue[] = []): Promise<number> {
+  // Unjam proposals answer jams and are never held back, so they do not count either.
+  const pending = ctx.store.listProposals({ line: line.name, status: ["pending"] }).filter((p) => p.origin !== "unjam").length;
+  const cap = linePendingCap(ctx.config, line);
+  if (pending >= cap) {
+    log.info("scout skipped: too many pending proposals", { line: line.name, pending, cap });
+    return 0;
+  }
   const posts = await ctx.townhall.recall({ line: line.name, limit: ctx.config.townhall.recallLimit });
   const memory = posts.length ? posts.map((p) => `- [${p.kind}] ${p.topic}: ${p.body}`).join("\n") : "(empty)";
   const taken = ctx.store.listProposals({ line: line.name, status: ["pending", "rejected", "approved", "reverted"] }).map((p) => p.title);

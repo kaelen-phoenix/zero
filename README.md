@@ -1102,6 +1102,7 @@ nightShift:               # or `nightShift: off` to turn it off
   hours: "22:00-06:00"    # optional: only in those hours (crosses midnight); without hours, whenever the factory is free
   autonomy: propose       # propose · build · auto, for lines without their own autonomy
   maxAutoJobsPerDay: 3    # jobs the shift opens on its own per day, across all lines
+  maxPendingProposals: 10 # scout stops on a line with this many pending proposals (0 = never proposes)
 limits:
   usdPerNight: 1          # only for pay-per-use: plan calls do not count
 research:
@@ -1109,8 +1110,10 @@ research:
 lines:
   - name: tienda
     repo: ~/code/tienda
-    nightShift: { autonomy: auto }   # optional: this line's autonomy
+    nightShift: { autonomy: auto, maxPendingProposals: 3 }   # optional: this line's autonomy and pending cap
 ```
+
+**Pending cap.** When a line already has `maxPendingProposals` proposals waiting for your decision (the line's own `lines[].nightShift.maxPendingProposals` or, if it has none, the global one; 10 by default), `scout` does not call the model on that line and proposes nothing new, so the night does not spend on a pile you have not looked at yet. Proposals from `unjam` do not count and are never held back. Once you approve or reject enough of them, `scout` proposes again on its next pass.
 
 A line's autonomy is its own (`lines[].nightShift.autonomy`) or, if it has none, the global one (`nightShift.autonomy`):
 - **`propose`** (default): the proposal waits for your decision.

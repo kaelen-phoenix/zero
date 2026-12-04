@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_ACCESS } from "../src/agent.js";
 import { lineServices } from "../src/billing/records.js";
-import { AGENT_STATIONS, ConfigError, editFactory, effectiveLevel, findLine, FIXED_STATIONS, lineAutonomy, parseFactory } from "../src/config.js";
+import { AGENT_STATIONS, ConfigError, editFactory, effectiveLevel, findLine, FIXED_STATIONS, lineAutonomy, linePendingCap, parseFactory } from "../src/config.js";
 import { factoryHome } from "../src/home.js";
 import { addLine, detectClients, detectCommands, initFactory, slug } from "../src/init.js";
 import { SKILL_STATIONS } from "../src/skills.js";
@@ -197,7 +197,7 @@ describe("detection", () => {
 describe("night shift configuration", () => {
   it("defaults to on, at any hour, proposing", () => {
     const cfg = parseFactory("");
-    expect(cfg.nightShift).toEqual({ autonomy: "propose", maxAutoJobsPerDay: 3 });
+    expect(cfg.nightShift).toEqual({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 });
     expect(cfg.limits.usdPerNight).toBe(1);
     expect(cfg.stations.scout).toMatchObject({ maxTurns: 40, timeoutMinutes: 15 });
   });
@@ -215,6 +215,24 @@ describe("night shift configuration", () => {
     );
     expect(cfg.lines.map((l) => lineAutonomy(cfg, l))).toEqual(["auto", "auto", "propose", "propose"]);
     expect(lineAutonomy(parseFactory("nightShift: { autonomy: build }"), { nightShift: undefined })).toBe("build");
+  });
+
+  it("caps pending proposals per line, the line's own value first", () => {
+    const cfg = parseFactory(
+      [
+        "nightShift: { autonomy: build, maxPendingProposals: 10 }",
+        "lines:",
+        "  - { name: a, repo: /r/a, nightShift: { maxPendingProposals: 2 } }",
+        "  - { name: b, repo: /r/b }",
+      ].join("\n"),
+    );
+    expect(cfg.lines.map((l) => linePendingCap(cfg, l))).toEqual([2, 10]);
+    expect(lineAutonomy(cfg, cfg.lines[0]!)).toBe("build");
+    expect(linePendingCap(parseFactory("nightShift: off"), { nightShift: undefined })).toBe(10);
+    for (const bad of ["-1", "1.5"]) {
+      expect(() => parseFactory(`nightShift: { maxPendingProposals: ${bad} }`)).toThrow(ConfigError);
+      expect(() => parseFactory(`lines:\n  - { name: a, repo: /r/a, nightShift: { maxPendingProposals: ${bad} } }`)).toThrow(ConfigError);
+    }
   });
 
   it("turns off", () => {
