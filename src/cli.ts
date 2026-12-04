@@ -13,10 +13,11 @@ import { onSubscription } from "./budget.js";
 import { findLine } from "./config.js";
 import { gitCloneLine, type LineCloner } from "./coord/lines.js";
 import { githubIssues, lineRepository } from "./intake/github.js";
+import { archiveLine, removeLine, restoreLine } from "./line/archive.js";
 import { discardJob } from "./line/discard.js";
 import { gitCredential, githubToken } from "./line/integrate.js";
 import { runDaemon } from "./daemon.js";
-import { formatAdoptions, formatTrain, formatDiscard, formatDrill, formatEgress, formatGuestLog, formatGuests, formatInvitation, formatJob, formatMerge, formatPendingActions, formatProposalDecision, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
+import { formatAdoptions, formatArchive, formatRemove, formatRestore, formatTrain, formatDiscard, formatDrill, formatEgress, formatGuestLog, formatGuests, formatInvitation, formatJob, formatMerge, formatPendingActions, formatProposalDecision, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
 import { factoryHome } from "./home.js";
 import { addLine, initFactory } from "./init.js";
 import { pauseLine, resumeLine } from "./line-pause.js";
@@ -116,6 +117,11 @@ Fábrica:
   zero line add [ruta]           Agrega un repositorio como línea   [--name <nombre>]
   zero line pause <línea>        Pausa una línea: no empieza trabajos nuevos en ella
   zero line resume <línea>       Reanuda una línea en pausa
+  zero line archive <línea>      Archiva la línea: deja de tomar trabajo, detiene lo que tenía en cola y cierra sus propuestas
+                                 pendientes; su historial queda guardado
+  zero line restore <línea>      Vuelve a poner a trabajar una línea archivada, tal como estaba
+  zero line remove <línea> [-y]  Elimina la línea y todo su historial (trabajos, propuestas, notas); pide confirmación.
+                                 No toca la carpeta del repositorio ni GitHub
   zero repo crear <nombre|cuenta/nombre> [--publico] [--pedido "<texto>"] [--verify "<comando>"]... [--setup "<comando>"]... [-y]
                                  Crea el repositorio en GitHub (privado salvo --publico), lo clona en ZERO_HOME/projects, lo suma
                                  como línea (con pull requests) y abre el primer trabajo con --pedido; muestra el plan y pide tu
@@ -352,6 +358,20 @@ async function main(argv: string[]): Promise<number> {
         const { text, code } = shutdownOutcome(await shutdownFactory(ctx));
         console.log(text);
         return code;
+      }
+      case "line": {
+        if (!rest[1] || (rest[0] !== "archive" && rest[0] !== "restore" && rest[0] !== "remove")) break;
+        if (rest[0] === "remove") {
+          const ask = interactiveConfirm();
+          try {
+            console.log(formatRemove(await removeLine(ctx, rest[1], { confirm: values.yes ? async () => true : ask.confirm, say: (text) => console.log(text) })));
+          } finally {
+            ask.close();
+          }
+          return 0;
+        }
+        console.log(rest[0] === "archive" ? formatArchive(await archiveLine(ctx, rest[1])) : formatRestore(await restoreLine(ctx, rest[1])));
+        return 0;
       }
       case "request": {
         const text = rest.join(" ");

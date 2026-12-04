@@ -3,7 +3,8 @@ import { closeSync, createReadStream, fstatSync, openSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answerAnywhere, confirmRemoteAction, createProject, decideProposal, projectPlan, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory, type ProjectCreator, type ProjectInput, type RequestResult, type RequestSent } from "../app.js";
 import { onSubscription } from "../budget.js";
-import { formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
+import { formatArchive, formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
+import { archiveLine, archiveRefusal } from "../line/archive.js";
 import { mergeKey, type MergeState } from "../line/automerge.js";
 import { discardJob } from "../line/discard.js";
 import { pauseLine, resumeLine } from "../line-pause.js";
@@ -16,7 +17,7 @@ import { confirmGuestRevokePage, guestInvitedPage, guestsPage } from "./guest-ad
 import { guestRun, guestStations, guestUpload, type GuestAnswer } from "./guest-actions.js";
 import { guestHomePage, guestNotFoundPage, guestNotice, guestTabPage, guestTooLargePage, type GuestMenu } from "./guest-pages.js";
 import { findGuestByCookie, findGuestByKey, guestAccess, guestCookie, recordGuestEvent, touchGuest, type Guest } from "./guests.js";
-import { aboutPage, agentsPage, briefingPage, confirmCatalogPage, confirmMergePage, confirmProjectPage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, factoryJobPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, projectPage, projectResultPage, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type ProjectForm, type StationUploads } from "./html.js";
+import { aboutPage, agentsPage, briefingPage, confirmArchivePage, confirmCatalogPage, confirmMergePage, confirmProjectPage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, factoryJobPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, projectPage, projectResultPage, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type ProjectForm, type StationUploads } from "./html.js";
 import { sessionFor } from "./key.js";
 
 const COOKIE = "zero_panel";
@@ -145,7 +146,7 @@ function returnTo(path: string): string {
   if (path.startsWith("/packages")) return "/packages";
   if (path.startsWith("/remote-chat")) return "/remote-chat";
   if (path.startsWith("/guests")) return "/guests";
-  if (path.startsWith("/agents")) return "/agents";
+  if (path.startsWith("/agents") || path.startsWith("/lines")) return "/agents";
   if (path.startsWith("/control-room")) return "/control-room";
   return path.startsWith("/egress") ? "/egress" : "/";
 }
@@ -688,6 +689,15 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       if (form.get("confirm") !== "1") return send(res, 200, confirmCatalogPage(catalogAddPlan(ctx, input), nonce), nonce);
       const r = await addFromCatalog(ctx, { ...input, confirm: async () => true });
       return back(res, "/agents", r.text);
+    }
+    if (path === "/lines/archive") {
+      const line = form.get("line") ?? "";
+      // Archiving stops the line's queued work and closes its proposals, so the first press only asks for confirmation;
+      // what cannot be archived is refused before asking.
+      const refusal = archiveRefusal(ctx, line);
+      if (refusal) throw new Error(refusal);
+      if (form.get("confirm") !== "1") return send(res, 200, confirmArchivePage(line, nonce), nonce);
+      return back(res, "/agents", formatArchive(await archiveLine(ctx, line)));
     }
     if (path === "/agents/catalog/reject") return back(res, "/agents", rejectCatalogEntry(ctx, { id: form.get("id") ?? "", note: form.get("note") || undefined }));
     if (path === "/packages/run") {

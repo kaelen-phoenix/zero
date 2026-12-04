@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parseDocument, stringify } from "yaml";
-import { parseFactory, type LineConfig } from "./config.js";
+import { archivedMessage, isArchived, parseFactory, type LineConfig } from "./config.js";
 import type { FactoryHome } from "./home.js";
 import { onPath, tryGit } from "./shell.js";
 
@@ -98,6 +98,7 @@ export async function addLine(home: FactoryHome, path: string, name?: string): P
   const cfg = parseFactory(doc.toString());
   const entry = { ...line, name: name ?? line.name };
   if (cfg.lines.some((l) => l.name === entry.name)) throw new Error(`Ya existe la línea "${entry.name}".`);
+  if (isArchived(cfg, entry.name)) throw new Error(archivedMessage(entry.name));
   if (!doc.has("lines")) doc.set("lines", doc.createNode([]));
   doc.addIn(["lines"], doc.createNode(entry));
   const next = doc.toString();

@@ -5,8 +5,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { answerAnywhere, decideProposal, holdRemoteAction, type RemoteAction, briefing, listProposals, listResearchNotes, requestFromResearchNote, requestInvestigation, requestStationRun, requestUnjam, requestUpdate, uploadToStation, type UploadContent, waitResearchStart, waitStationStart, waitUnjamStart, waitUpdate, egressReport, ensureDaemon as startDaemon, factoryStatus, getJob, jobElsewhere, jobText, linesWithSkills, mergePullRequest, monthlyReport, openFactory, proposalsElsewhere, requestAnywhere, resume, reviveDaemon, setEgressRule, stop, trace, type FactoryContext, type MergeApiFactory } from "../app.js";
 import { onSubscription } from "../budget.js";
-import { formatDiscard, formatEgress, formatJob, formatMerge, formatProposalDecision, formatProposals, formatRequest, formatResearchNotes, formatStatus, researchNotice } from "../format.js";
+import { formatArchive, formatDiscard, formatEgress, formatJob, formatMerge, formatProposalDecision, formatProposals, formatRequest, formatResearchNotes, formatStatus, researchNotice } from "../format.js";
 import type { FactoryHome } from "../home.js";
+import { archiveLine, archiveRefusal } from "../line/archive.js";
 import { discardJob, discardRefusal } from "../line/discard.js";
 import { pauseLine, resumeLine } from "../line-pause.js";
 import { takeUntoldResearch } from "../line/research.js";
@@ -410,6 +411,24 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
         const refusal = discardRefusal(getJob(ctx, job));
         if (refusal) throw new Error(refusal);
         return delicate(ctx, { tool: "zero_discard", args: { job, ...(reason && { reason }) } }, async () => formatDiscard(await discardJob(ctx, job, { reason, via: "chat", api: opts.merges })));
+      }),
+  );
+
+  tool(
+    "zero_line_archive",
+    {
+      title: "Archivar una línea",
+      description:
+        "Take a line (project) out of work: it stops taking new jobs, issues, alerts and night-shift work, its queued and waiting jobs end stopped and its pending proposals are closed; its history is kept and the owner brings it back with `zero line restore <line>`. A line with a running job has to have it stopped first; package lines cannot be archived. Only when the owner asks for it.",
+      inputSchema: { line: z.string().describe("Project (line) name.") },
+      annotations: { destructiveHint: true },
+    },
+    ({ line }) =>
+      withFactory(home, (ctx) => {
+        // What can be refused now is never held for the person in charge to confirm.
+        const refusal = archiveRefusal(ctx, line);
+        if (refusal) throw new Error(refusal);
+        return delicate(ctx, { tool: "zero_line_archive", args: { line } }, async () => formatArchive(await archiveLine(ctx, line)));
       }),
   );
 
