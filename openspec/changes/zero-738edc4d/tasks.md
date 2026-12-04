@@ -18,8 +18,8 @@
 
 ## 3. Etapa 3: Chat, panel y documentación
 
-- [ ] 3.1 src/app.ts: RemoteAction `zero_line_archive` with describeRemoteAction and confirmRemoteAction cases.
-- [ ] 3.2 src/mcp/server.ts: `zero_line_archive` tool (act scope, destructiveHint, refusals answered at once, delicate over remote); update the tool list in test/interface.test.ts.
-- [ ] 3.3 Panel: Archivar button on non-package line cards in agentsPage, confirmArchivePage, and POST /lines/archive with two-step confirm redirecting to /agents.
-- [ ] 3.4 Tests for the local MCP tool, the held remote action plus its confirmation, and the panel's two-step archive.
-- [ ] 3.5 Docs: docs/agents/core.md and docs/agents/panel.md; README.md and README.es.md next to `zero line add`, in both languages with the same structure; run typecheck and tests.
+- [x] 3.1 src/app.ts: RemoteAction `zero_line_archive` with describeRemoteAction and confirmRemoteAction cases.
+- [x] 3.2 src/mcp/server.ts: `zero_line_archive` tool (act scope, destructiveHint, refusals answered at once, delicate over remote); update the tool list in test/interface.test.ts.
+- [x] 3.3 Panel: Archivar button on non-package line cards in agentsPage, confirmArchivePage, and POST /lines/archive with two-step confirm redirecting to /agents.
+- [x] 3.4 Tests for the local MCP tool, the held remote action plus its confirmation, and the panel's two-step archive.
+- [x] 3.5 Docs: docs/agents/core.md and docs/agents/panel.md; README.md and README.es.md next to `zero line add`, in both languages with the same structure; run typecheck and tests.

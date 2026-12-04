@@ -43,6 +43,7 @@ import { githubToken } from "./line/integrate.js";
 import { signedMerges } from "./signature.js";
 import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
 import { drillFiles, runDrill, specPath, type DrillDeps, type DrillResult } from "./line/drill.js";
+import { archiveLine } from "./line/archive.js";
 import { discardJob } from "./line/discard.js";
 import { jobStage, type Spec } from "./line/spec.js";
 import type { DeployState } from "./line/deploy.js";
@@ -51,7 +52,7 @@ import { auditProblem, PERFORMANCE_AUDIT_REQUEST_KEY, readPerformanceAuditReques
 import { readResearchRequest, readResearchRuns, RESEARCH_REQUEST_KEY, researchBudgetReached, researchOnDemandProblem, scrubLocal, type ResearchRequest, type ResearchRunRecord } from "./line/research.js";
 import { isPriority, PRIORITIES, storedPriority, type JobPriority } from "./priority.js";
 import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow } from "./state/store.js";
-import { ageText, billingLine, formatDiscard, formatEgressSites, formatFactoryJob, formatJob, formatMerge, formatProposalDecision, formatRequest, formatResearchNotes, guestAccessText, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END, selfUpdateTargetText, sentLine, sentState } from "./format.js";
+import { ageText, billingLine, formatArchive, formatDiscard, formatEgressSites, formatFactoryJob, formatJob, formatMerge, formatProposalDecision, formatRequest, formatResearchNotes, guestAccessText, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END, selfUpdateTargetText, sentLine, sentState } from "./format.js";
 import { log } from "./log.js";
 import { createGuest, guestLabel, guestNameKey, guestView, listGuests, MAX_GUEST_NAME, MAX_SCOPE_VALUE, recordGuestEvent, removeGuest, type GuestGrant, type GuestView } from "./panel/guests.js";
 import { panelKey, panelLink, rotatePanelKey } from "./panel/key.js";
@@ -1086,7 +1087,7 @@ export interface FactoryGuide {
   /** What each policy event does at the effective level. */
   policy: { event: PolicyEvent; decision: PolicyDecision }[];
   agents: AgentGuide[];
-  lines: (Pick<LineConfig, "name" | "repo" | "baseBranch" | "verify" | "integrate" | "autoMerge" | "issues"> & { agents: AgentListEntry[] })[];
+  lines: (Pick<LineConfig, "name" | "repo" | "baseBranch" | "verify" | "integrate" | "autoMerge" | "issues" | "package"> & { agents: AgentListEntry[] })[];
 }
 
 const POLICY_EVENTS: PolicyEvent[] = ["spec-ready", "before-integrate", "protected-path", "budget-exceeded", "egress-suspicious"];
@@ -1124,7 +1125,7 @@ export async function factoryGuide(ctx: FactoryContext): Promise<FactoryGuide> {
         };
       }),
     ),
-    lines: cfg.lines.map(({ name, repo, baseBranch, verify, integrate, autoMerge, issues }) => ({ name, repo, baseBranch, verify, integrate, autoMerge, issues, agents: agentList(ctx, name)[0]!.agents })),
+    lines: cfg.lines.map(({ name, repo, baseBranch, verify, integrate, autoMerge, issues, package: pkg }) => ({ name, repo, baseBranch, verify, integrate, autoMerge, issues, ...(pkg && { package: pkg }), agents: agentList(ctx, name)[0]!.agents })),
   };
 }
 
@@ -2854,7 +2855,8 @@ export type RemoteAction =
   | { tool: "zero_update"; args: Record<string, never> }
   /** `askedAt` ties it to the question it was asked for, when the job is on another machine. */
   | { tool: "zero_answer"; args: { job: string; decision: "approve" | "reject"; note?: string; askedAt?: string } }
-  | { tool: "zero_repo_create"; args: { name: string; publico?: boolean; pedido?: string } };
+  | { tool: "zero_repo_create"; args: { name: string; publico?: boolean; pedido?: string } }
+  | { tool: "zero_line_archive"; args: { line: string } };
 
 export type PendingRemoteAction = RemoteAction & { id: string; client?: string; clientName?: string; createdAt: string; expiresAt: string; text: string };
 
@@ -2883,6 +2885,8 @@ export function describeRemoteAction(a: RemoteAction): string {
       const pedido = a.args.pedido?.replace(/[\s\p{Cc}]+/gu, " ").trim();
       return `crear el repositorio ${a.args.publico ? "público" : "privado"} ${a.args.name} en GitHub y sumarlo como línea${pedido ? `, con el primer trabajo "${pedido}"` : ""}`;
     }
+    case "zero_line_archive":
+      return `archivar la línea ${a.args.line}, deteniendo sus trabajos en cola y cerrando sus propuestas pendientes`;
   }
 }
 
@@ -2959,6 +2963,8 @@ export async function confirmRemoteAction(ctx: FactoryContext, id: string, opts:
       const r = await (opts.project ?? createProject)(ctx, { name, ...(publico && { publico }), ...(pedido && { pedido }), confirm: async () => true });
       return { ok: r.ok, text: r.text, ...(r.job && { job: r.job }) };
     }
+    case "zero_line_archive":
+      return { ok: true, text: formatArchive(await archiveLine(ctx, held.args.line)) };
   }
 }
 

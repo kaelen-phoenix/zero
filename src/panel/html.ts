@@ -1269,6 +1269,19 @@ ${plan.copied ? `<p>También da crédito a ${webLink(e.source)} (licencia ${esc(
   );
 }
 
+/** The step before archiving a line: it stops its queued work and closes its pending proposals, so the owner reads that and confirms. */
+export function confirmArchivePage(line: string, nonce: string): string {
+  return page(
+    "Confirmar",
+    `<div class="card"><h1>¿Archivar la línea ${esc(line)}?</h1>
+<p>Deja de tomar trabajo nuevo, issues, alertas y turno noche. Sus trabajos en cola o esperando terminan detenidos y sus propuestas pendientes quedan rechazadas.</p>
+<p class="muted">Su historial queda guardado: <code>zero line restore ${esc(line)}</code> la vuelve a poner a trabajar tal como estaba. No toca el repositorio ni GitHub.</p>
+<form method="post" action="/lines/archive"><input type="hidden" name="line" value="${esc(line)}"><input type="hidden" name="confirm" value="1"><button class="primary">Sí, archivarla</button></form>
+<p><a href="/agents">Cancelar</a></p></div>`,
+    { nonce, active: "/agents" },
+  );
+}
+
 export function agentsPage(g: FactoryGuide, nonce: string, catalog: CatalogEntry[] = [], flash?: string): string {
   const agents = g.agents
     .map((a) => {
@@ -1295,7 +1308,11 @@ ${agentSkillsSection(a.skills)}
 <li>${l.autoMerge ? "Se funde sola cuando GitHub dice que está lista." : "No se funde sola."}</li>
 <li>${l.issues ? `Toma issues de GitHub con la etiqueta <b>${esc(l.issues.label)}</b>.` : "No toma issues de GitHub."}</li>
 <li>Rutas protegidas: ${codes(g.limits.protectedPaths, "ninguna")}</li>
-${lineAgentItems(l.agents)}</ul></div>`,
+${lineAgentItems(l.agents)}</ul>${
+            l.package
+              ? ""
+              : `<form method="post" action="/lines/archive"><input type="hidden" name="line" value="${esc(l.name)}"><button>Archivar</button></form>`
+          }</div>`,
         )
         .join("")
     : `<div class="card muted">Todavía no hay líneas. Agregá una con <code>zero line add</code>.</div>`;

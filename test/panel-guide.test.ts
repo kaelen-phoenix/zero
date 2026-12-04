@@ -62,7 +62,10 @@ describe("panel guide pages", () => {
     const p = await panel();
     for (const path of ["/about", "/agents"]) {
       // The side menu's collapse checkbox is the only input: it changes nothing but the menu.
-      const html = (await p.text(path)).replace('<input type="checkbox" id="nav-toggle" class="nav-toggle">', "");
+      // A line's Archivar button only leads to a confirmation page (test/panel-archive.test.ts).
+      const html = (await p.text(path))
+        .replace('<input type="checkbox" id="nav-toggle" class="nav-toggle">', "")
+        .replace(/<form method="post" action="\/lines\/archive"><input type="hidden" name="line" value="[^"]*"><button>Archivar<\/button><\/form>/g, "");
       for (const tag of ["<form", "<textarea", "<input", "<select"]) expect(html).not.toContain(tag);
     }
     const before = readFileSync(p.ctx.home.config, "utf8");
