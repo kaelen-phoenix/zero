@@ -40,6 +40,12 @@ describe("instrucciones de los agentes", () => {
     expect(rule).toContain("`followUps`");
   });
 
+  it("spec se autorrevisa antes de entregar", () => {
+    const rule = agent("spec").split("\n").find((l) => l.includes("self-review"));
+    expect(rule).toBeDefined();
+    for (const phrase of ["scope", "terminology", "edge cases", "non-functional requirements", "integrations", "`risks`", "`followUps`", "AGENTS.md", "openspec/specs/"]) expect(rule).toContain(phrase);
+  });
+
   it("build cuida el presupuesto y retoma intentos previos", () => {
     const text = agent("build");
     expect(text).toContain("budget");
