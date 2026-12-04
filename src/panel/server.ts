@@ -6,6 +6,7 @@ import { onSubscription } from "../budget.js";
 import { formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
 import { mergeKey, type MergeState } from "../line/automerge.js";
 import { discardJob } from "../line/discard.js";
+import { pauseLine, resumeLine } from "../line-pause.js";
 import { log } from "../log.js";
 import { createRemoteMcp, isRemoteMcpPath } from "../mcp/http.js";
 import { downloadName, MAX_DOWNLOAD_BYTES } from "../package-tabs.js";
@@ -451,7 +452,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     if (req.method === "GET") {
       if (path === "/line/events") return openStream(req, res, sessionFor(key), lineFeed);
       if (path === "/control-room/events") return openStream(req, res, sessionFor(key), controlFeed);
-      if (path === "/") return send(res, 200, overviewPage(factoryStatus(ctx), requestLines(ctx), nonce, flash), nonce);
+      if (path === "/") return send(res, 200, overviewPage(factoryStatus(ctx), requestLines(ctx), nonce, flash, ctx.config.lines.map((l) => l.name)), nonce);
       if (path === "/line") {
         // The fragment is what the page's script fetches to update its rows in place.
         if (url.searchParams.get("fragment") === "1") return send(res, 200, lineView(productionLine(ctx)), nonce);
@@ -574,6 +575,16 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       if (form.get("state") === "off") resume(ctx);
       else await stop(ctx);
       return back(res, "/", form.get("state") === "off" ? "Fábrica reanudada." : "Fábrica detenida: nada nuevo empieza hasta que la reanudes.");
+    }
+    if (path === "/lines/pause") {
+      const line = form.get("line") ?? "";
+      let text: string;
+      try {
+        text = (form.get("state") === "off" ? resumeLine(ctx, line) : pauseLine(ctx, line)).text;
+      } catch (err) {
+        text = err instanceof Error ? err.message : String(err);
+      }
+      return back(res, "/", text);
     }
     if (path === "/unjam") {
       const r = requestUnjam(ctx, form.get("line") || undefined, ctx.now?.());

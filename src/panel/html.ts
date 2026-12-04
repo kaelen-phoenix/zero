@@ -393,7 +393,20 @@ function researchSummaryCard(r: ResearchOnDemand): string {
   return `<div class="card"><h2>Investigación</h2>${researchPending(r)}${last ? `<p>Última investigación a demanda: ${researchRunText(last)}</p>` : ""}<p><a href="/research">Ver la investigación</a></p></div>`;
 }
 
-export function overviewPage(s: FactoryStatus, lines: string[], nonce: string, flash?: string): string {
+/** This machine's lines, each with its pause and the form to pause or resume it. */
+function linesCard(s: FactoryStatus, own: string[]): string {
+  if (!own.length) return "";
+  const row = (line: string) => {
+    const p = s.pausedLines.find((l) => l.line === line);
+    const state = p ? `<span class="bad">en pausa desde ${esc(resetTime(p.since))}</span> · ${p.queued} ${p.queued === 1 ? "trabajo espera" : "trabajos esperan"} en la cola` : "trabajando";
+    const button = p ? `<button class="primary" name="state" value="off">Reanudar</button>` : `<button name="state" value="on">Pausar</button>`;
+    return `<li><b>${esc(line)}</b> · ${state}<form method="post" action="/lines/pause"><input type="hidden" name="line" value="${esc(line)}">${button}</form></li>`;
+  };
+  return `<div class="card"><h2>Líneas</h2><p class="muted">Una línea en pausa no empieza trabajos nuevos ni funde sus pull requests; los pedidos esperan en la cola.</p><ul>${own.map(row).join("")}</ul></div>`;
+}
+
+/** `own` are this machine's lines, the ones it can pause; `lines` are also the ones a request may name elsewhere. */
+export function overviewPage(s: FactoryStatus, lines: string[], nonce: string, flash?: string, own: string[] = lines): string {
   const t = s.today;
   const state = s.andon ? `<span class="bad">DETENIDA (andon)</span>` : s.daemon.alive ? `<span class="ok">en marcha</span>` : s.daemon.lockHeld ? `<span class="bad">no responde${s.daemon.pid ? ` (proceso ${s.daemon.pid})` : ""}</span>` : s.daemon.state === "crashed" ? `<span class="bad">se cayó</span>` : "apagada";
   const box =
@@ -445,6 +458,7 @@ ${s.jira.map((j) => `<p class="muted">Issues de Jira: ${esc(j.line)} toma los is
 <form method="post" action="/andon">${s.andon ? `<button class="primary" name="state" value="off">Reanudar la fábrica</button>` : `<button class="danger" name="state" value="on">Detener la fábrica (andon)</button>`}</form></div>
 ${waiting ? `<h2>Esperando tu respuesta</h2>${waiting}` : ""}
 ${list("Trabajando", s.running, all("running"))}${list("En cola", s.queued, all("queued"))}${list("Últimos terminados", s.recent, s.jobs && recentJobs(s.jobs))}
+${linesCard(s, own)}
 ${unjamCard(s.unjam)}
 ${researchSummaryCard(s.research)}
 <div class="card"><h2>Pedir un trabajo</h2>

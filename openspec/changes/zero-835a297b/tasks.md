@@ -20,7 +20,7 @@
 
 ## 3. Etapa 3: Chat, panel y README
 
-- [ ] 3.1 Agregar las herramientas MCP zero_line_pause y zero_line_resume.
-- [ ] 3.2 Mostrar las líneas en pausa en el panel, con el formulario por línea y la ruta POST /lines/pause.
-- [ ] 3.3 Tests de la herramienta MCP y de la ruta del panel.
-- [ ] 3.4 Documentar los comandos en README.md y README.es.md con la misma estructura (test/docs.test.ts) y en docs/agents/panel.md.
+- [x] 3.1 Agregar las herramientas MCP zero_line_pause y zero_line_resume.
+- [x] 3.2 Mostrar las líneas en pausa en el panel, con el formulario por línea y la ruta POST /lines/pause.
+- [x] 3.3 Tests de la herramienta MCP y de la ruta del panel.
+- [x] 3.4 Documentar los comandos en README.md y README.es.md con la misma estructura (test/docs.test.ts) y en docs/agents/panel.md.
