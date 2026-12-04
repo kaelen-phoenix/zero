@@ -133,6 +133,33 @@ describe("zero init", () => {
     expect(parseFactory(text).lines.map((l) => l.name)).toEqual(["web"]);
     await expect(addLine(home, gitRepo(), "web")).rejects.toThrow(/Ya existe/);
   });
+
+  it("refuses to add a line with an archived name", async () => {
+    const home = factoryHome(tempDir());
+    await initFactory(home, tempDir(), () => false);
+    await editFactory(home.config, (doc) => doc.set("archivedLines", doc.createNode([{ name: "web", repo: "/work/web" }])));
+    await expect(addLine(home, gitRepo(), "web")).rejects.toThrow(/archivada.*zero line restore web/);
+    expect(parseFactory(readFileSync(home.config, "utf8")).lines).toEqual([]);
+  });
+});
+
+describe("archived lines", () => {
+  it("keep every key of their entry", () => {
+    const cfg = parseFactory("archivedLines:\n  - name: web\n    repo: /work/web\n    baseBranch: dev\n    verify: [npm test]\n");
+    expect(cfg.lines).toEqual([]);
+    expect(cfg.archivedLines).toEqual([{ name: "web", repo: "/work/web", baseBranch: "dev", verify: ["npm test"] }]);
+  });
+
+  it("cannot also be active", () => {
+    expect(() => parseFactory("lines:\n  - name: web\n    repo: /work/web\narchivedLines:\n  - name: web\n    repo: /work/web\n")).toThrow(ConfigError);
+    expect(() => parseFactory("archivedLines:\n  - name: web\n  - name: web\n")).toThrow(ConfigError);
+  });
+
+  it("are refused by name with how to restore them", () => {
+    const cfg = parseFactory("lines:\n  - name: api\n    repo: /work/api\narchivedLines:\n  - name: web\n    repo: /work/web\n");
+    expect(() => findLine(cfg, "web")).toThrow(/archivada.*`zero line restore web`/);
+    expect(findLine(cfg, "api").name).toBe("api");
+  });
 });
 
 describe("factory home", () => {

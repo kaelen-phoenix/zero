@@ -2,12 +2,12 @@
 
 ## 1. Etapa 1: Archivar y restaurar desde la terminal
 
-- [ ] 1.1 src/config.ts: add `archivedLines` to the schema (entries keep every key), add the duplicate-name checks, and make `findLine` say an archived line is archived and how to restore it.
-- [ ] 1.2 src/init.ts addLine, src/app.ts addLineEntry/addPackageLine/addSharedLine, and src/coord/lines.ts: refuse or skip names in archivedLines.
-- [ ] 1.3 New src/line/archive.ts: archiveRefusal, archiveLine (refusals first; move the YAML node to archivedLines with editConfig; stop queued and waiting jobs through finalizeJob; reject pending proposals with no townhall lesson) and restoreLine (move the node back, validated by editFactory).
-- [ ] 1.4 src/app.ts: leave archived lines' jobs out of status `recent`, leave archived lines out of the default monthlyReport, and still scrub their repos.
-- [ ] 1.5 src/format.ts formatArchive/formatRestore; src/cli.ts `zero line archive|restore` after openFactory, plus help text.
-- [ ] 1.6 Tests: test/line-archive.test.ts and test/config.test.ts cases for archive, refusals, restore round-trip, reserved names, the request refusal, status and report.
+- [x] 1.1 src/config.ts: add `archivedLines` to the schema (entries keep every key), add the duplicate-name checks, and make `findLine` say an archived line is archived and how to restore it.
+- [x] 1.2 src/init.ts addLine, src/app.ts addLineEntry/addPackageLine/addSharedLine, and src/coord/lines.ts: refuse or skip names in archivedLines.
+- [x] 1.3 New src/line/archive.ts: archiveRefusal, archiveLine (refusals first; move the YAML node to archivedLines with editConfig; stop queued and waiting jobs through finalizeJob; reject pending proposals with no townhall lesson) and restoreLine (move the node back, validated by editFactory).
+- [x] 1.4 src/app.ts: leave archived lines' jobs out of status `recent`, leave archived lines out of the default monthlyReport, and still scrub their repos.
+- [x] 1.5 src/format.ts formatArchive/formatRestore; src/cli.ts `zero line archive|restore` after openFactory, plus help text.
+- [x] 1.6 Tests: test/line-archive.test.ts and test/config.test.ts cases for archive, refusals, restore round-trip, reserved names, the request refusal, status and report.
 
 ## 2. Etapa 2: Eliminar una línea del todo
 

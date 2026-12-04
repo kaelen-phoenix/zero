@@ -15,7 +15,7 @@ import { availableSkills, resolveSkill, SKILL_STATIONS, skillProblems, skillView
 import { billedUsd, budgetState, onSubscription, type BudgetState, type PlanWindow } from "./budget.js";
 import { githubHalt, githubMeter, githubStatus, type GithubStatus } from "./github-quota.js";
 import { daemonLockHeld } from "./daemon-lock.js";
-import { ACCESSIBILITY_AGENT, AGENT_STATIONS, agentInstructionsPath, editFactory, effectiveLevel, findLine, FIXED_STATIONS, lineAgents, lineAutonomy, lineSignature, NPM_NAME, PERFORMANCE_AGENT, SiteSchema, type Autonomy, type BoxAvailability, type EffectiveLevel, type FactoryConfig, type LineConfig, type LineEntry, type LoadedPackage, type PackageEntry, type PackageProblem, type PackageStation, type StationName } from "./config.js";
+import { ACCESSIBILITY_AGENT, AGENT_STATIONS, agentInstructionsPath, archivedMessage, editFactory, effectiveLevel, findLine, FIXED_STATIONS, isArchived, lineAgents, lineAutonomy, lineSignature, NPM_NAME, PERFORMANCE_AGENT, SiteSchema, type Autonomy, type BoxAvailability, type EffectiveLevel, type FactoryConfig, type LineConfig, type LineEntry, type LoadedPackage, type PackageEntry, type PackageProblem, type PackageStation, type StationName } from "./config.js";
 import { Octokit } from "@octokit/rest";
 import { SecretStore } from "./keychain.js";
 import { factoryHome, inContainer, type FactoryHome } from "./home.js";
@@ -388,6 +388,8 @@ export function requestAnywhere(ctx: FactoryContext, input: RequestInput): Reque
   const { lines } = ctx.config;
   const published = publishedElsewhere(ctx);
   const name = input.line ?? (!lines.length && published.length === 1 ? published[0]!.name : undefined);
+  // Archived here, it stays out of work: not even another machine's copy takes it.
+  if (name && isArchived(ctx.config, name)) throw new Error(archivedMessage(name));
   const away = published.find((r) => r.name === name);
   if (!away) {
     if (name && published.length && !lines.some((l) => l.name === name)) throw new Error(`No existe la línea "${name}". Líneas: ${requestLines(ctx).join(", ")}.`);
@@ -1045,7 +1047,11 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     running: ctx.store.listJobs({ status: ["running"] }),
     queued: ctx.store.listJobs({ status: ["queued"] }),
     waiting: ctx.store.listJobs({ status: ["waiting"] }),
-    recent: ctx.store.finishedSince(new Date(now.getTime() - 7 * 86_400_000)).slice(-5).reverse(),
+    recent: ctx.store
+      .finishedSince(new Date(now.getTime() - 7 * 86_400_000))
+      .filter((j) => !isArchived(ctx.config, j.line))
+      .slice(-5)
+      .reverse(),
   };
 }
 
@@ -1189,12 +1195,13 @@ export function monthlyReport(ctx: FactoryContext, input: { line?: string; month
     .filter((j) => FINAL_STATUSES.includes(j.status) && Date.parse(j.finishedAt!) < to.getTime())
     .sort((a, b) => a.finishedAt!.localeCompare(b.finishedAt!) || a.id.localeCompare(b.id));
   const configured = ctx.config.lines.map((l) => l.name);
-  const retired = [...new Set(finished.map((j) => j.line))].filter((l) => !configured.includes(l)).sort();
+  // An archived line is out of the default report; asked for by name, it is still reported.
+  const retired = [...new Set(finished.map((j) => j.line))].filter((l) => !configured.includes(l) && (l === input.line || !isArchived(ctx.config, l))).sort();
   const names = input.line ? [input.line] : [...configured, ...retired];
   if (input.line && !configured.includes(input.line) && !retired.includes(input.line)) {
     throw new Error(`La línea "${input.line}" no está configurada y no tiene trabajos terminados en ${month}.`);
   }
-  const allRepos = ctx.config.lines.map((l) => l.repo);
+  const allRepos = [...ctx.config.lines.map((l) => l.repo), ...ctx.config.archivedLines.flatMap((l) => (l.repo ? [l.repo] : []))];
   return {
     month,
     lines: names.map((name) => {
@@ -3031,7 +3038,7 @@ export function skillList(ctx: FactoryContext): SkillList {
 }
 
 /** Edits the factory file and keeps `ctx.config` with what its packages bring. */
-async function editConfig(ctx: FactoryContext, edit: Parameters<typeof editFactory>[1]): Promise<FactoryConfig> {
+export async function editConfig(ctx: FactoryContext, edit: Parameters<typeof editFactory>[1]): Promise<FactoryConfig> {
   return withPackages(await editFactory(ctx.home.config, edit), ctx.home);
 }
 
@@ -3051,6 +3058,7 @@ export async function addPackageLine(ctx: FactoryContext, input: PackageLineInpu
 }
 
 async function addLineEntry(ctx: FactoryContext, entry: LineEntry): Promise<void> {
+  if (isArchived(ctx.config, entry.name)) throw new Error(archivedMessage(entry.name));
   ctx.config = await editConfig(ctx, (doc) => {
     if (doc.hasIn(["lines"])) doc.addIn(["lines"], doc.createNode(entry));
     else doc.setIn(["lines"], doc.createNode([entry]));

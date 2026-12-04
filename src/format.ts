@@ -22,6 +22,7 @@ import { releaseTag } from "./releases.js";
 import type { SelfUpdateEntry, SelfUpdateRetry, SelfUpdateTarget, UpdateRunRecord } from "./self-update.js";
 import { effectivePriority, storedPriority } from "./priority.js";
 import type { CatalogEntry, CatalogStatus, CatalogType } from "./catalog.js";
+import type { ArchiveOutcome } from "./line/archive.js";
 import { FINAL_STATUSES, type AlertSeverity, type GuestEvent, type Job, type Proposal, type ResearchNote } from "./state/store.js";
 import type { EgressSite, EgressSummary } from "./telemetry/metrics.js";
 
@@ -251,6 +252,16 @@ export function formatProposalDecision(id: string, r: ProposalOutcome): string {
   if ("sent" in r) return r.sent;
   return "rejected" in r ? `Propuesta ${r.rejected.id} rechazada y archivada.` : `Propuesta ${id} aprobada.\n${formatRequest(r.approved)}`;
 }
+
+/** What archiving a line did, for the CLI and the chat. */
+export function formatArchive(r: ArchiveOutcome): string {
+  const lines = [`Línea ${r.line} archivada: ya no toma trabajo nuevo. \`zero line restore ${r.line}\` la vuelve a poner a trabajar.`];
+  if (r.stopped.length) lines.push(`Trabajos detenidos: ${r.stopped.join(", ")}.`);
+  if (r.rejected.length) lines.push(`Propuestas cerradas: ${r.rejected.join(", ")}.`);
+  return lines.join("\n");
+}
+
+export const formatRestore = (r: { line: string }): string => `Línea ${r.line} restaurada: vuelve a tomar trabajo. Su historial quedó como estaba.`;
 
 /** Where a decision or a request for another machine stands. */
 export function sentState(e: OutboxEntry): string {

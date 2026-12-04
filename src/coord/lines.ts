@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { addSharedLine, renameFolder, type FactoryContext } from "../app.js";
-import { ownedBy, type FactoryConfig, type LineConfig } from "../config.js";
+import { isArchived, ownedBy, type FactoryConfig, type LineConfig } from "../config.js";
 import { githubHalt } from "../github-quota.js";
 import { killTree } from "../leftovers.js";
 import { githubRepository } from "../line/integrate.js";
@@ -260,6 +260,8 @@ export async function linesPass(ctx: FactoryContext, api: CoordApi, opts: LinesO
     if (!coordReady(ctx)) break;
     // Its own record says nothing to it: a line taken out of this machine's file stays out.
     if (record.machine === machine.id) continue;
+    // An archived name stays reserved: `zero line restore` brings it back, never a clone.
+    if (isArchived(ctx.config, record.name)) continue;
     const last = readLineState(store, record.name);
     if (last?.state === "cloned") continue;
     const save = (state: LineState["state"], why?: string) =>
