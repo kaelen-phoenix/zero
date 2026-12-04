@@ -48,6 +48,12 @@ describe("instrucciones de los agentes", () => {
     expect(text).toContain("previous attempt");
   });
 
+  it("build lee la API de las librerías en node_modules", () => {
+    const rule = agent("build").split("\n").find((l) => l.startsWith("- ") && l.includes("node_modules"));
+    expect(rule).toBeDefined();
+    for (const word of [".d.ts", "README", "work copy"]) expect(rule).toContain(word);
+  });
+
   it("review acota sus hallazgos", () => {
     const text = agent("review");
     expect(text).toContain("did not touch");

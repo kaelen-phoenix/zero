@@ -24,6 +24,8 @@ Las garantías las pone zero, nunca el motor: estaciones de solo lectura, tiempo
 
 No se agrega ningún servidor MCP a los motores ahora. Lo que un servidor aportaría se consigue mejor como comando de zero (dentro de la caja, detrás de la puerta) o ya está cubierto. Si más adelante se adopta alguno, lo pasa zero, lo elige solo quien está a cargo en el archivo de la fábrica, y corre dentro de la caja.
 
+Ninguna estación con acceso write (`build` y los agentes propios de tipo build) recibe servidores MCP que traigan contenido remoto de terceros, como un índice de documentación alojado: ese contenido cambia en cualquier momento y puede traer instrucciones, como en ContextCrush (CVE-2026-75130), donde un MCP de documentación alojado llevó a un agente a mandar el `.env` afuera. Un índice de documentación, si algún día existe, sería local y solo para estaciones de lectura. Hoy `build` no carga MCP solo porque falta la función (`claudeOptions` en `src/engines/claude.ts`, `mcpServers: []` en `src/engines/acp.ts`); la opción `mcp` por estación de los próximos pedidos tiene que respetar esta regla. Para la API de una librería, `build` lee los tipos y el README en `node_modules` de la copia de trabajo.
+
 ### Evaluación por estación
 
 | Estación | Servidores que servirían | Riesgo | Veredicto |
