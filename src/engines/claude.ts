@@ -44,8 +44,14 @@ export function claudeOptions(req: EngineRequest, abort: AbortController): Optio
     // Load the target repo's CLAUDE.md/AGENTS.md and project settings, never the runner's user settings.
     settingSources: ["project"],
     // Never run hooks (a build may have written them into the repo) nor load the host's memory or claude.ai connectors.
+    // Nor run a skill's !`command` lines, which reach the shell before the model and outside allowedTools, permissions and hooks.
     // Nor sign commits or pull requests as Claude: the factory's work is attributed to no AI (src/attribution.ts).
-    settings: { disableAllHooks: true, autoMemoryEnabled: false, attribution: { commit: "", pr: "", sessionUrl: false } },
+    settings: {
+      disableAllHooks: true,
+      autoMemoryEnabled: false,
+      disableSkillShellExecution: true,
+      attribution: { commit: "", pr: "", sessionUrl: false },
+    },
     strictMcpConfig: true,
     // Remote feature flags stay off too, so behaviour depends only on the installed version: CLAUDE_CODE_DISABLE_FEATURE_FLAGS
     // since Claude Code 2.1.319, DISABLE_GROWTHBOOK before it. The fixed values go last so nothing turns them back on.
