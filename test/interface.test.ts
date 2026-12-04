@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { factoryStatus, requestWork, stop } from "../src/app.js";
 import { formatStatus } from "../src/format.js";
 import { installClaude, manualInstructions, serverCommand } from "../src/install.js";
+import { linePaused } from "../src/line-pause.js";
 import { createZeroMcpServer } from "../src/mcp/server.js";
 import { cleanup, gitRepo, tempDir, testFactory } from "./helpers.js";
 
@@ -29,7 +30,7 @@ describe("chat interface (MCP)", () => {
   it("offers the factory's tools", async () => {
     const { client } = await connect(testFactory({ lines: [{ name: "demo", repo: gitRepo() }] }));
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["zero_answer", "zero_briefing", "zero_discard", "zero_egress", "zero_egress_block", "zero_investigate", "zero_line_archive", "zero_lines", "zero_merge", "zero_monthly_report", "zero_package_run", "zero_package_upload", "zero_proposal_decide", "zero_proposals", "zero_repo_create", "zero_request", "zero_research", "zero_research_request", "zero_resume", "zero_status", "zero_stop", "zero_trace", "zero_unjam", "zero_update"]);
+    expect(names).toEqual(["zero_answer", "zero_briefing", "zero_discard", "zero_egress", "zero_egress_block", "zero_investigate", "zero_line_archive", "zero_line_pause", "zero_line_resume", "zero_lines", "zero_merge", "zero_monthly_report", "zero_package_run", "zero_package_upload", "zero_proposal_decide", "zero_proposals", "zero_repo_create", "zero_request", "zero_research", "zero_research_request", "zero_resume", "zero_status", "zero_stop", "zero_trace", "zero_unjam", "zero_update"]);
   });
 
   it("lists and decides scout proposals", async () => {
@@ -69,6 +70,17 @@ describe("chat interface (MCP)", () => {
     expect((await call("zero_stop", { job: job.id })).text).toContain("Estado: detenido");
     expect((await call("zero_stop")).text).toContain("Fábrica detenida");
     expect(factoryStatus(ctx).andon).toBe(true);
+  });
+
+  it("pauses and resumes a line", async () => {
+    const ctx = testFactory({ lines: [{ name: "newoman", repo: gitRepo() }] });
+    const { call } = await connect(ctx);
+    expect((await call("zero_line_pause", { line: "newoman" })).text).toContain("Línea newoman en pausa");
+    expect(linePaused(ctx.store, "newoman")).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect((await call("zero_line_pause", { line: "newoman" })).text).toContain("ya estaba en pausa");
+    expect(await call("zero_line_pause", { line: "no-existe" })).toMatchObject({ isError: true, text: expect.stringContaining("newoman") });
+    expect((await call("zero_line_resume", { line: "newoman" })).text).toContain("Línea newoman reanudada");
+    expect(linePaused(ctx.store, "newoman")).toBeUndefined();
   });
 
   it("reports the same numbers as the CLI", async () => {

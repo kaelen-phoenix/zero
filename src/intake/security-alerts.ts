@@ -3,6 +3,7 @@ import { requestWork, type FactoryContext } from "../app.js";
 import type { LineConfig } from "../config.js";
 import { SEVERITY_TEXT } from "../format.js";
 import { GithubHalted, isRateLimit } from "../github-quota.js";
+import { linePaused } from "../line-pause.js";
 import { FINAL_STATUSES, type AlertSeverity, type Job } from "../state/store.js";
 import { lineRepository, MAX_REQUEST } from "./github.js";
 import { securityAlertKey, securityAlertsKey, securityAlertsProblemKey } from "./keys.js";
@@ -191,7 +192,7 @@ function snapshot(ctx: FactoryContext, repository: string, alerts: DependabotAle
 export async function pollSecurityAlerts(ctx: FactoryContext, api: (repository: string, line: LineConfig) => AlertApi | undefined): Promise<void> {
   for (const line of ctx.config.lines) {
     // A package's local repository has no GitHub remote to read.
-    if (line.securityAlerts.mode === "off" || line.package) continue;
+    if (line.securityAlerts.mode === "off" || line.package || linePaused(ctx.store, line.name)) continue;
     const repository = lineRepository(line);
     if (!repository) continue;
     const problem = securityAlertsProblemKey(line.name);

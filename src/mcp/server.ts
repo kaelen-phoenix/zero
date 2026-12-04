@@ -9,6 +9,7 @@ import { formatArchive, formatDiscard, formatEgress, formatJob, formatMerge, for
 import type { FactoryHome } from "../home.js";
 import { archiveLine, archiveRefusal } from "../line/archive.js";
 import { discardJob, discardRefusal } from "../line/discard.js";
+import { pauseLine, resumeLine } from "../line-pause.js";
 import { takeUntoldResearch } from "../line/research.js";
 import { log } from "../log.js";
 import { invalidNameText, validRepositoryName } from "../project.js";
@@ -439,6 +440,32 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
         resume(ctx);
         const started = autoStart && (await ensureDaemon(ctx));
         return `Fábrica reanudada.${started ? " La encendí." : ""}`;
+      }),
+  );
+
+  tool(
+    "zero_line_pause",
+    {
+      title: "Pausar una línea",
+      description:
+        "Pause one line (project): the factory starts no new work in it (no issues, requests, alerts, scout, research or unjam) and does not merge or update its pull requests; requests for it wait in the queue until zero_line_resume. Only when the owner asks for it.",
+      inputSchema: { line: z.string().describe("The line name.") },
+    },
+    ({ line }) => withFactory(home, (ctx) => pauseLine(ctx, line).text),
+  );
+
+  tool(
+    "zero_line_resume",
+    {
+      title: "Reanudar una línea",
+      description: "Resume a line paused with zero_line_pause; its queued jobs start as usual.",
+      inputSchema: { line: z.string().describe("The line name.") },
+    },
+    ({ line }) =>
+      withFactory(home, async (ctx) => {
+        const r = resumeLine(ctx, line);
+        const started = r.changed && autoStart && (await ensureDaemon(ctx));
+        return `${r.text}${started ? " La fábrica estaba apagada: la encendí." : ""}`;
       }),
   );
 

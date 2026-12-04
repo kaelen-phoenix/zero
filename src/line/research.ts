@@ -4,6 +4,7 @@ import { ANDON_KEY, type FactoryContext } from "../app.js";
 import { budgetState, pickEngine, type EngineChoice } from "../budget.js";
 import { AGENT_STATIONS, businessSkills, type LineConfig } from "../config.js";
 import { scrub } from "../intake/proposals.js";
+import { activeJobs, linePaused, pausedProblem } from "../line-pause.js";
 import { log } from "../log.js";
 import type { ResearchNote, Store } from "../state/store.js";
 import { dailyBudgetReached, startOfDay } from "../telemetry/metrics.js";
@@ -162,7 +163,7 @@ export async function researchLine(ctx: FactoryContext, line: LineConfig, skill:
 }
 
 /** Owner work queued or running: research steps aside. */
-const ownerWork = (store: Store) => store.listJobs({ status: ["queued", "running"], limit: 1 }).length > 0;
+const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
  * Research while the factory is idle: each research skill of each line gets
@@ -176,6 +177,7 @@ export async function researchPass(ctx: FactoryContext, runAgent: AgentRunner, n
   const day = startOfDay(now);
   const last = (line: string, skill: string) => ctx.store.getKv(researchedKey(line, skill)) ?? "";
   const due = researchLines(ctx.config.lines)
+    .filter((line) => !linePaused(ctx.store, line.name))
     .flatMap((line) => [...new Set(line.stations!.research!.skills)].map((skill) => ({ line, skill })))
     .filter(({ line, skill }) => last(line.name, skill) < day.toISOString() && notesSince(ctx.store, line.name, skill, day) < research.perLinePerDay)
     .sort((a, b) => last(a.line.name, a.skill).localeCompare(last(b.line.name, b.skill)));
@@ -274,9 +276,10 @@ export function researchOnDemandProblem(ctx: FactoryContext, name?: string): str
   const names = lines.map((l) => l.name).join(", ");
   if (name === undefined) {
     if (!lines.length) return "la fábrica no tiene líneas para investigar";
-    return lines.length === 1 ? undefined : `hay varias líneas: decí para cuál es. Líneas: ${names}`;
+    if (lines.length === 1) return linePaused(ctx.store, lines[0]!.name) ? pausedProblem(lines[0]!.name) : undefined;
+    return `hay varias líneas: decí para cuál es. Líneas: ${names}`;
   }
-  if (lines.some((l) => l.name === name)) return undefined;
+  if (lines.some((l) => l.name === name)) return linePaused(ctx.store, name) ? pausedProblem(name) : undefined;
   if (ctx.config.lines.some((l) => l.name === name)) return `la línea "${name}" es de un paquete: ahí no se investiga`;
   return `no existe la línea "${name}". Líneas: ${names || "ninguna"}`;
 }

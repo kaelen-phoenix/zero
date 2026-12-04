@@ -20,6 +20,7 @@ import { runDaemon } from "./daemon.js";
 import { formatAdoptions, formatArchive, formatRemove, formatRestore, formatTrain, formatDiscard, formatDrill, formatEgress, formatGuestLog, formatGuests, formatInvitation, formatJob, formatMerge, formatPendingActions, formatProposalDecision, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
 import { factoryHome } from "./home.js";
 import { addLine, initFactory } from "./init.js";
+import { pauseLine, resumeLine } from "./line-pause.js";
 import { install } from "./install.js";
 import { log } from "./log.js";
 import { serveStdio } from "./mcp/server.js";
@@ -114,6 +115,8 @@ Panel en el navegador:
 
 Fábrica:
   zero line add [ruta]           Agrega un repositorio como línea   [--name <nombre>]
+  zero line pause <línea>        Pausa una línea: no empieza trabajos nuevos en ella
+  zero line resume <línea>       Reanuda una línea en pausa
   zero line archive <línea>      Archiva la línea: deja de tomar trabajo, detiene lo que tenía en cola y cierra sus propuestas
                                  pendientes; su historial queda guardado
   zero line restore <línea>      Vuelve a poner a trabajar una línea archivada, tal como estaba
@@ -311,6 +314,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case "line": {
+      if (rest[0] === "pause" || rest[0] === "resume") break;
       if (rest[0] !== "add") break;
       const line = await addLine(home, rest[1] ?? process.cwd(), values.name);
       console.log(`Línea "${line.name}" agregada: ${line.repo} (rama ${line.baseBranch}, verificación: ${line.verify.join(", ") || "ninguna"})`);
@@ -468,6 +472,11 @@ async function main(argv: string[]): Promise<number> {
         console.log(r.text);
         if (await ensureDaemon(ctx)) console.log("La fábrica estaba apagada: la encendí.");
         console.log((await waitPerformanceAudit(ctx, r.requestedAt, { timeoutMs: STATION_WAIT_MS })).text);
+        return 0;
+      }
+      case "line": {
+        if ((rest[0] !== "pause" && rest[0] !== "resume") || !rest[1]) break;
+        console.log((rest[0] === "pause" ? pauseLine(ctx, rest[1]) : resumeLine(ctx, rest[1])).text);
         return 0;
       }
       case "resume":

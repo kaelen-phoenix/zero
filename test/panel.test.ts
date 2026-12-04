@@ -12,6 +12,7 @@ import { askOwner, finalizeJob } from "../src/line/finish.js";
 import { jobPage, markdown } from "../src/panel/html.js";
 import { panelKey, rotatePanelKey, sessionFor } from "../src/panel/key.js";
 import { createPanelServer } from "../src/panel/server.js";
+import { linePaused } from "../src/line-pause.js";
 import { log } from "../src/log.js";
 import type { Job } from "../src/state/store.js";
 import { downloadCloudflared, downloadPlan, readTunnelState, REMOTE_URL_KEY, TUNNEL_STATE_KEY, tunnelKeeper } from "../src/panel/tunnel.js";
@@ -213,6 +214,25 @@ describe("panel pages and actions", () => {
     expect(offered({ status: "delivered", delivery }, "blocked")).toBe(true);
     expect(offered({ status: "delivered", delivery }, "merged")).toBe(false);
     expect(offered({ status: "delivered", delivery }, "closed")).toBe(false);
+  });
+
+  it("pauses and resumes a line", async () => {
+    const p = await panel();
+    requestWork(p.ctx, { text: "x" });
+    expect(await (await p.get("/")).text()).toContain('action="/lines/pause"');
+    const paused = await p.post("/lines/pause", { line: "tienda", state: "on" });
+    expect(paused.status).toBe(303);
+    expect(decodeURIComponent(paused.headers.get("location")!)).toContain("Línea tienda en pausa");
+    expect(linePaused(p.ctx.store, "tienda")).toBeDefined();
+    const html = await (await p.get("/")).text();
+    expect(html).toContain("en pausa desde");
+    expect(html).toContain("1 trabajo espera en la cola");
+    const resumed = await p.post("/lines/pause", { line: "tienda", state: "off" });
+    expect(decodeURIComponent(resumed.headers.get("location")!)).toContain("Línea tienda reanudada");
+    expect(linePaused(p.ctx.store, "tienda")).toBeUndefined();
+    const unknown = await p.post("/lines/pause", { line: "no-existe", state: "on" });
+    expect(decodeURIComponent(unknown.headers.get("location")!)).toContain("tienda");
+    expect(linePaused(p.ctx.store, "no-existe")).toBeUndefined();
   });
 
   it("pulls the andon cord and edits the egress rules", async () => {

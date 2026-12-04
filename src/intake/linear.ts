@@ -1,5 +1,6 @@
 import { requestWork, type FactoryContext } from "../app.js";
 import { lineSignature, type LineConfig } from "../config.js";
+import { linePaused } from "../line-pause.js";
 import { signText } from "../signature.js";
 import { FINAL_STATUSES } from "../state/store.js";
 import { MAX_REQUEST, report } from "./github.js";
@@ -200,7 +201,7 @@ async function reportLinearIssues(ctx: FactoryContext, team: string, api: Linear
  */
 export async function pollLinear(ctx: FactoryContext, api: (line: LineConfig) => LinearApi | undefined): Promise<void> {
   for (const line of ctx.config.lines) {
-    if (!line.linear) continue;
+    if (!line.linear || linePaused(ctx.store, line.name)) continue;
     const problem = linearProblemKey(line.name);
     const linear = api(line);
     if (!linear) {

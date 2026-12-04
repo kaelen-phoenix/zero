@@ -7,6 +7,7 @@ import { installBehind, installHasMerged, readInstallFreshness } from "../instal
 import { readSelfUpdate } from "../self-update.js";
 import { lineRepository } from "../intake/github.js";
 import { intakeProblemKey, jiraProblemKey, linearProblemKey, securityAlertsProblemKey } from "../intake/keys.js";
+import { activeJobs, linePaused, pausedProblem } from "../line-pause.js";
 import { log } from "../log.js";
 import { effectivePriority } from "../priority.js";
 import { FINAL_STATUSES, type Job, type Proposal, type Store } from "../state/store.js";
@@ -768,7 +769,7 @@ export interface UnjamDemand {
 }
 
 /** Owner work queued or running: the unjam station steps aside. */
-const ownerWork = (store: Store) => store.listJobs({ status: ["queued", "running"], limit: 1 }).length > 0;
+const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
  * The unjam station while the factory is idle, with the night shift's gates and its shared spending cap: every line
@@ -784,7 +785,7 @@ export async function unjamPass(ctx: FactoryContext, runAgent: AgentRunner, now:
   const bases: BaseChecksCache = new Map();
   await discardResolved(ctx, now, merges, demand?.closed);
   for (const line of ctx.config.lines) {
-    if (line.package || (demand?.line !== undefined && line.name !== demand.line)) continue;
+    if (line.package || linePaused(ctx.store, line.name) || (demand?.line !== undefined && line.name !== demand.line)) continue;
     // Checked again before every line, so owner work that arrives mid-pass goes first.
     if (signal?.aborted) return CUT.shutdown;
     if (ctx.store.getKv(ANDON_KEY) === "on") return CUT.andon;
@@ -825,7 +826,7 @@ export function onDemandProblem(ctx: FactoryContext, name?: string): string | un
   if (ctx.config.unjam === "off") return "el destrabador está apagado (unjam: off en el archivo de la fábrica)";
   const lines = ctx.config.lines.filter((l) => !l.package);
   if (name === undefined) return lines.length ? undefined : "la fábrica no tiene líneas para destrabar";
-  if (lines.some((l) => l.name === name)) return undefined;
+  if (lines.some((l) => l.name === name)) return linePaused(ctx.store, name) ? pausedProblem(name) : undefined;
   if (ctx.config.lines.some((l) => l.name === name)) return `la línea "${name}" es de un paquete: el destrabador no la mira`;
   return `no existe la línea "${name}". Líneas: ${lines.map((l) => l.name).join(", ") || "ninguna"}`;
 }
@@ -908,11 +909,11 @@ export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner
   let ran = 0;
   await discardResolved(ctx, now, opts.merges);
   for (const line of ctx.config.lines) {
-    if (line.package) continue;
+    if (line.package || linePaused(ctx.store, line.name)) continue;
     // Checked again before every line, so owner work that arrives mid-pass goes first.
     if (opts.signal?.aborted || ctx.store.getKv(ANDON_KEY) === "on") return ran;
     if (opts.running >= ctx.config.concurrency) return ran;
-    if (ctx.store.listJobs({ status: ["queued"], limit: -1 }).some((j) => effectivePriority(j, now) !== "baja")) return ran;
+    if (activeJobs(ctx.store, ["queued"]).some((j) => effectivePriority(j, now) !== "baja")) return ran;
     const last = ctx.store.getKv(unjamUrgentKey(line.name));
     if (last && now.getTime() - Date.parse(last) < after) continue;
     let jams = collectJams(ctx, line, now);
