@@ -56,6 +56,32 @@ describe("spec station output", () => {
     expect(specProblems(validSpec({ feasible: false, reason: "needs prod access", requirements: [] }))).toEqual([]);
   });
 
+  it("rejects scenarios with an empty when or then", () => {
+    const withScenario = (when: string, then: string) =>
+      validSpec({ requirements: [{ name: "Health check", text: "The service SHALL answer.", scenarios: [{ name: "Alive", when, then }] }] });
+    const blankWhen = specProblems(withScenario(" ", "the response status is 200"));
+    expect(blankWhen).toHaveLength(1);
+    expect(blankWhen[0]).toMatch(/Health check/);
+    expect(blankWhen[0]).toMatch(/\bwhen\b/);
+    const emptyThen = specProblems(withScenario("a client requests GET /health", ""));
+    expect(emptyThen).toHaveLength(1);
+    expect(emptyThen[0]).toMatch(/Health check/);
+    expect(emptyThen[0]).toMatch(/\bthen\b/);
+    expect(specProblems(validSpec())).toEqual([]);
+  });
+
+  it("rejects blank tasks, top-level and per stage", () => {
+    expect(specProblems(validSpec({ tasks: ["Add the route", " "] }))).toEqual([expect.stringMatching(/blank task/)]);
+    const staged = specProblems(validSpec({ stages: [{ title: "Base", tasks: ["a"] }, { title: "Vista", tasks: [""] }] }));
+    expect(staged).toContainEqual(expect.stringMatching(/stage 2.*blank task/));
+  });
+
+  it("requires a task on feasible specs, from tasks or stages", () => {
+    expect(specProblems(validSpec({ tasks: [] }))).toEqual(["a feasible spec needs at least one task"]);
+    expect(specProblems(validSpec({ tasks: [], stages: [{ title: "Base", tasks: ["a"] }, { title: "Vista", tasks: ["b"] }] }))).toEqual([]);
+    expect(specProblems(validSpec({ feasible: false, reason: "needs prod access", requirements: [], tasks: [] }))).toEqual([]);
+  });
+
   it("renders a change that `openspec validate` accepts", async () => {
     const root = tempDir("zero-openspec-");
     writeTree(root, { "openspec/config.yaml": "schema: spec-driven\n" });
