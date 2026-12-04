@@ -68,15 +68,26 @@ export function specProblems(spec: Spec): string[] {
   for (const r of spec.requirements) {
     if (!/\b(SHALL|MUST)\b/.test(r.text)) problems.push(`requirement "${r.name}" must contain the keyword SHALL or MUST`);
     if (!r.scenarios.length) problems.push(`requirement "${r.name}" needs at least one scenario`);
+    for (const s of r.scenarios) {
+      if (!s.when.trim()) problems.push(`requirement "${r.name}" scenario "${s.name}" has an empty when`);
+      if (!s.then.trim()) problems.push(`requirement "${r.name}" scenario "${s.name}" has an empty then`);
+    }
   }
+  spec.tasks.forEach((t, i) => {
+    if (!t.trim()) problems.push(`task ${i + 1} is a blank task`);
+  });
   if (spec.stages) {
     if (spec.stages.length < 2) problems.push("stages, when present, must have at least 2 stages");
     if (spec.stages.length > MAX_STAGES) problems.push(`stages must be at most ${MAX_STAGES}; specify the first coherent part and put the rest in followUps`);
     spec.stages.forEach((s, i) => {
       if (!s.title.trim()) problems.push(`stage ${i + 1} has an empty title`);
       if (!s.tasks.length) problems.push(`stage ${i + 1} "${s.title}" has no tasks`);
+      s.tasks.forEach((t, j) => {
+        if (!t.trim()) problems.push(`stage ${i + 1} "${s.title}" task ${j + 1} is a blank task`);
+      });
     });
   }
+  if (!spec.tasks.length && !specStages(spec).some((s) => s.tasks.length)) problems.push("a feasible spec needs at least one task");
   return problems;
 }
 
