@@ -2,6 +2,7 @@ import { Octokit } from "@octokit/rest";
 import { requestWork, type FactoryContext } from "../app.js";
 import type { LineConfig } from "../config.js";
 import { GithubHalted, isRateLimit } from "../github-quota.js";
+import { linePaused } from "../line-pause.js";
 import { describeDelivery, endedElsewhere, reasonForOthers, STOPPED_BY_YOU } from "../line/finish.js";
 import { githubRepository } from "../line/integrate.js";
 import { tryGit } from "../shell.js";
@@ -231,7 +232,8 @@ async function reportIssues(ctx: FactoryContext, repository: string, gh: IssueAp
  */
 export async function pollIssues(ctx: FactoryContext, api: (repository: string, line: LineConfig) => IssueApi | undefined, opts: { runAgent?: AgentRunner } = {}): Promise<void> {
   for (const line of ctx.config.lines) {
-    if (!line.issues) continue;
+    // A paused line takes nothing and says nothing until it resumes.
+    if (!line.issues || linePaused(ctx.store, line.name)) continue;
     const problem = intakeProblemKey(line.name);
     const repository = lineRepository(line);
     const gh = repository && api(repository, line);

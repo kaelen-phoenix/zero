@@ -10,6 +10,9 @@ export function linePaused(store: Store, line: string): string | undefined {
   return store.getKv(linePauseKey(line)) || undefined;
 }
 
+/** Why a run asked for on demand cannot look at a paused line. */
+export const pausedProblem = (line: string) => `la línea "${line}" está en pausa: reanudala con zero line resume ${line}`;
+
 export interface PausedLine {
   line: string;
   since: string;

@@ -12,11 +12,11 @@
 
 ## 2. Etapa 2: Las pasadas respetan la pausa
 
-- [ ] 2.1 Saltear las líneas en pausa en las pasadas de issues de GitHub, Linear, Jira y alertas de Dependabot.
-- [ ] 2.2 Saltearlas en scoutPass, researchPass (researchLines), unjamPass, urgentUnjamPass y el destrabe a demanda. Hacer que requestUnjam y requestInvestigation rechacen una línea en pausa.
-- [ ] 2.3 Saltear los trabajos de líneas en pausa en pollMerges (sin fundir, actualizar ni reintentar).
-- [ ] 2.4 Tests de cada grupo con los fakes existentes (fakeGitHub, fakeAgents, MergeApi falsa).
-- [ ] 2.5 Documentar en docs/agents/intake.md, night-shift.md y auto-merge.md.
+- [x] 2.1 Saltear las líneas en pausa en las pasadas de issues de GitHub, Linear, Jira y alertas de Dependabot.
+- [x] 2.2 Saltearlas en scoutPass, researchPass (researchLines), unjamPass, urgentUnjamPass y el destrabe a demanda. Hacer que requestUnjam y requestInvestigation rechacen una línea en pausa.
+- [x] 2.3 Saltear los trabajos de líneas en pausa en pollMerges (sin fundir, actualizar ni reintentar).
+- [x] 2.4 Tests de cada grupo con los fakes existentes (fakeGitHub, fakeAgents, MergeApi falsa).
+- [x] 2.5 Documentar en docs/agents/intake.md, night-shift.md y auto-merge.md.
 
 ## 3. Etapa 3: Chat, panel y README
 

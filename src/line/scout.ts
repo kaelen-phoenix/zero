@@ -5,6 +5,7 @@ import { billedUsd, budgetState, pickEngine } from "../budget.js";
 import { lineAutonomy, type Autonomy, type FactoryConfig, type LineConfig } from "../config.js";
 import { othersSpentSince } from "../coord/spend.js";
 import { lineRepository, TRUSTED, type Issue, type IssueApi } from "../intake/github.js";
+import { linePaused } from "../line-pause.js";
 import { log } from "../log.js";
 import type { Job, Proposal, ResearchNote, Store } from "../state/store.js";
 import { AGENT_SPAN, isIdleCall, ON_DEMAND_ATTR, PACKAGE_AGENT_PREFIX, startOfDay } from "../telemetry/metrics.js";
@@ -305,7 +306,7 @@ export async function scoutPass(ctx: FactoryContext, runAgent: AgentRunner, now:
   const period = periodStart(shift, now);
   for (const line of ctx.config.lines) {
     // A package's own repository is its station's business, not the night shift's.
-    if (line.package) continue;
+    if (line.package || linePaused(ctx.store, line.name)) continue;
     if (ctx.store.getKv(scoutedKey(line.name)) === period.toISOString()) continue;
     // Checked again before every line, so owner work that arrives mid-pass goes first.
     if (ownerWork(ctx.store) || ctx.store.getKv(ANDON_KEY) === "on") return;

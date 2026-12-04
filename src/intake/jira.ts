@@ -1,5 +1,6 @@
 import { requestWork, type FactoryContext } from "../app.js";
 import { lineSignature, type LineConfig } from "../config.js";
+import { linePaused } from "../line-pause.js";
 import { signText } from "../signature.js";
 import { FINAL_STATUSES } from "../state/store.js";
 import { MAX_REQUEST, report } from "./github.js";
@@ -237,7 +238,7 @@ async function reportIssues(ctx: FactoryContext, site: string, project: string, 
  */
 export async function pollJira(ctx: FactoryContext, api: (line: LineConfig, credentials: JiraCredentials) => JiraApi | undefined): Promise<void> {
   for (const line of ctx.config.lines) {
-    if (!line.jira) continue;
+    if (!line.jira || linePaused(ctx.store, line.name)) continue;
     const problem = jiraProblemKey(line.name);
     try {
       const [email, token] = JIRA_SECRETS.map((s) => ctx.secrets.get(s));

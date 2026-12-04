@@ -2,6 +2,7 @@ import { Octokit } from "@octokit/rest";
 import type { FactoryContext } from "../app.js";
 import type { LineConfig } from "../config.js";
 import { GithubHalted, isRateLimit } from "../github-quota.js";
+import { linePaused } from "../line-pause.js";
 import { log } from "../log.js";
 import { FACTORY_MARK } from "../intake/keys.js";
 import { spawnGit, tryGit } from "../shell.js";
@@ -1131,6 +1132,8 @@ export async function pollMerges(ctx: FactoryContext, api: (repository: string, 
     if (repository && holds(JSON.parse(ctx.store.getKv(mergeKey(job.id)) ?? "{}") as MergeState, now)) refreshing.add(repository);
   }
   for (const job of watchedJobs(ctx)) {
+    // A paused line's pull requests stay as they are: no merge, refresh or retry until it resumes.
+    if (linePaused(ctx.store, job.line)) continue;
     const pr = pullRequestOf(job.delivery!.url!);
     const gh = pr && api(pr.repository, ctx.config.lines.find((l) => l.name === job.line));
     if (!pr || !gh) {
