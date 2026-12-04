@@ -1,0 +1,12 @@
+# Tasks
+
+## 1. Implementación
+
+- [ ] 1.1 Create an OpenSpec change under `openspec/changes/zero-ddf1ae33/` (proposal.md, tasks.md, specs/work-intake/spec.md) with ADDED requirements matching this spec, modelled on openspec/changes/zero-d8d69135/specs/work-intake/spec.md. Make sure `npx openspec validate --all` passes.
+- [ ] 1.2 In src/intake/github.ts, extend `report(job, opts)` so `opts` takes `repos?: string[]` (default `[]`). Add a local helper that returns `inertMedia(publicText(text, repos).text)`, importing `publicText` from ../public-text.js and `inertMedia` from ./inert-media.js. Use it on `job.question.text` in the waiting branch and on `job.reason ?? "(sin detalle)"` in the failed branch, before `quote`. Do not import from comments.ts: it imports github.ts, so that would be a cycle.
+- [ ] 1.3 Clip the cleaned failure reason to 10,000 characters plus `…` with a constant defined in github.ts (e.g. `MAX_REPORT_REASON = 10_000`). Leave the delivered and stopped branches and every fixed text unchanged.
+- [ ] 1.4 Pass `{ repos: ctx.config.lines.map((l) => l.repo) }` from `reportIssues` in src/intake/github.ts, `{ replyHere: false, repos: ... }` from `reportIssues` in src/intake/jira.ts, and the same from `reportLinearIssues` in src/intake/linear.ts.
+- [ ] 1.5 Add tests in test/intake.test.ts under `describe("GitHub issues as requests")`, using `issueFactory`, `fakeGitHub`, `finalizeJob(ctx, job, "failed", { reason })` and `askOwner`. Cover a failed job whose reason has `line.repo`+file, a fake `ghp_` token, `@someone`, a Markdown image, an `<img>` tag and an https link. Cover a waiting job whose question has the same kinds of text. Cover the 50,000-character reason. Keep the existing `no compila` test passing.
+- [ ] 1.6 Add one focused test each for the Jira and Linear report paths, using the fakes already in their test files. Each checks that a failed job's reason containing `line.repo` and a mention is posted cleaned.
+- [ ] 1.7 Document in docs/agents/intake.md, in the src/intake/github.ts part: `report` cleans `job.reason` and `job.question.text` with `publicText` (repositories of every line, passed by the GitHub, Jira and Linear callers), then `inertMedia` last, and clips the reason at 10,000 characters plus `…`. Add `report` to the list of places where `inertMedia` runs.
+- [ ] 1.8 Run `npm run typecheck`, `npm test` and `npx openspec validate --all`.
