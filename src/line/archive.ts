@@ -78,3 +78,48 @@ export async function restoreLine(ctx: FactoryContext, name: string): Promise<{ 
   ctx.config = await editConfig(ctx, (doc) => moveEntry(doc, "archivedLines", "lines", index));
   return { line: name };
 }
+
+/** What removing a line did. */
+export interface RemoveOutcome {
+  line: string;
+  removed: boolean;
+  /** What was deleted from state.db; zero when declined. */
+  jobs: number;
+  proposals: number;
+  notes: number;
+}
+
+/**
+ * Deletes a line for good, only once the owner confirmed after reading what
+ * goes: an active line is archived first (with the same refusals), then its
+ * entry leaves `archivedLines` and its history leaves state.db. The repository
+ * folder and anything on GitHub are never touched.
+ */
+export async function removeLine(ctx: FactoryContext, name: string, input: { confirm?: (question: string) => Promise<boolean>; say?: (text: string) => void } = {}): Promise<RemoveOutcome> {
+  const active = ctx.config.lines.find((l) => l.name === name);
+  const entry = active ?? ctx.config.archivedLines.find((l) => l.name === name);
+  if (!entry) throw new Error(`No existe la línea "${name}". Líneas: ${[...ctx.config.lines, ...ctx.config.archivedLines].map((l) => l.name).join(", ") || "ninguna"}.`);
+  if (active) {
+    const refusal = archiveRefusal(ctx, name);
+    if (refusal) throw new Error(refusal);
+  }
+  const counts = ctx.store.lineHistoryCounts(name);
+  input.say?.(
+    [
+      `Voy a eliminar la línea ${name}${active ? "" : " (archivada)"} de zero.factory.yaml y su historial de state.db:`,
+      `- ${counts.jobs} trabajo(s), con sus trazas`,
+      `- ${counts.proposals} propuesta(s)`,
+      `- ${counts.notes} nota(s) de investigación`,
+      `No toco la carpeta del repositorio (${entry.repo}) ni nada en GitHub. No se puede deshacer.`,
+    ].join("\n"),
+  );
+  if (!(input.confirm && (await input.confirm(`¿Elimino la línea ${name}?`)))) return { line: name, removed: false, jobs: 0, proposals: 0, notes: 0 };
+  if (active) await archiveLine(ctx, name);
+  const index = ctx.config.archivedLines.findIndex((l) => l.name === name);
+  ctx.config = await editConfig(ctx, (doc) => {
+    doc.deleteIn(["archivedLines", index]);
+    const rest = doc.get("archivedLines", true);
+    if (isSeq(rest) && !rest.items.length) doc.delete("archivedLines");
+  });
+  return { line: name, removed: true, ...ctx.store.deleteLineHistory(name) };
+}

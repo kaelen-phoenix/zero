@@ -1,10 +1,10 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { addPackageLine, addSharedLine, factoryStatus, monthlyReport, requestAnywhere, requestWork, type FactoryContext } from "../src/app.js";
 import { parseFactory } from "../src/config.js";
-import { formatArchive } from "../src/format.js";
-import { archiveLine, archivedReason, archiveRefusal, restoreLine } from "../src/line/archive.js";
+import { formatArchive, formatRemove } from "../src/format.js";
+import { archiveLine, archivedReason, archiveRefusal, removeLine, restoreLine } from "../src/line/archive.js";
 import { finalizeJob } from "../src/line/finish.js";
 import { reportMarkdown } from "../src/report.js";
 import type { Job } from "../src/state/store.js";
@@ -196,5 +196,108 @@ describe("status and reports", () => {
     await archiveLine(ctx, "b");
     const md = reportMarkdown(monthlyReport(ctx, { line: "a", month: "2026-10" }).lines[0]!);
     for (const text of ["mi proyecto", "proyecto b", "x.ts"]) expect(md).not.toContain(text);
+  });
+});
+
+describe("removing a line", () => {
+  /** Two finished jobs with spans and kv entries, a rejected proposal and a research note on `line`. */
+  async function history(ctx: FactoryContext, line: string) {
+    const jobs = [await finalizeJob(ctx, job(ctx, line), "failed", { reason: "no" }), await finalizeJob(ctx, job(ctx, line), "stopped", { reason: "no" })];
+    for (const j of jobs) {
+      ctx.store.insertSpan({ id: `span-${j.id}`, jobId: j.id, name: "prueba", start: "2026-11-15T10:00:00.000Z", attrs: {} });
+      ctx.store.setKv(`seen:${j.id}`, "1");
+      ctx.store.setKv(`merge.${j.id}`, "1");
+    }
+    const proposal = ctx.store.createProposal(idea(line));
+    ctx.store.updateProposal(proposal.id, { status: "rejected", decidedBy: "owner" });
+    ctx.store.createResearchNote({ line, topic: "Tema", findings: "algo", sources: [], serves: "verify", maturity: "estable" });
+    return { jobs, proposal };
+  }
+  const yes = async () => true;
+
+  it("deletes an archived line's entry and history once confirmed, leaving other lines and the repo folder alone", async () => {
+    const { ctx, web } = factory();
+    const { jobs, proposal } = await history(ctx, "web");
+    const other = await history(ctx, "api");
+    ctx.store.setKv("andon", "1");
+    await archiveLine(ctx, "web");
+    const said: string[] = [];
+    const questions: string[] = [];
+    const r = await removeLine(ctx, "web", { confirm: async (q) => (questions.push(q), true), say: (t) => said.push(t) });
+
+    expect(r).toEqual({ line: "web", removed: true, jobs: 2, proposals: 1, notes: 1 });
+    expect(said.join("\n")).toMatch(/2 trabajo\(s\)[\s\S]*1 propuesta\(s\)[\s\S]*1 nota\(s\)/);
+    expect(questions).toEqual(["¿Elimino la línea web?"]);
+    const cfg = parseFactory(fileOf(ctx));
+    expect(cfg.lines.map((l) => l.name)).toEqual(["api"]);
+    expect(cfg.archivedLines).toEqual([]);
+    expect(ctx.config.archivedLines).toEqual([]);
+    expect(ctx.store.listJobs({ line: "web" })).toEqual([]);
+    expect(ctx.store.listProposals({ line: "web" })).toEqual([]);
+    expect(ctx.store.getProposal(proposal.id)).toBeUndefined();
+    expect(ctx.store.listResearchNotes({ line: "web" })).toEqual([]);
+    for (const j of jobs) {
+      expect(ctx.store.spansForJob(j.id)).toEqual([]);
+      expect(ctx.store.getKv(`seen:${j.id}`)).toBeUndefined();
+      expect(ctx.store.getKv(`merge.${j.id}`)).toBeUndefined();
+    }
+    expect(ctx.store.listJobs({ line: "api" })).toHaveLength(2);
+    expect(ctx.store.listProposals({ line: "api" })).toHaveLength(1);
+    expect(ctx.store.listResearchNotes({ line: "api" })).toHaveLength(1);
+    for (const j of other.jobs) {
+      expect(ctx.store.spansForJob(j.id).length).toBeGreaterThan(0);
+      expect(ctx.store.getKv(`seen:${j.id}`)).toBe("1");
+    }
+    expect(ctx.store.getKv("andon")).toBe("1");
+    expect(existsSync(web)).toBe(true);
+    expect(formatRemove(r)).toContain("eliminada");
+  });
+
+  it("changes nothing when declined", async () => {
+    const { ctx } = factory();
+    const { jobs } = await history(ctx, "web");
+    const before = fileOf(ctx);
+    const r = await removeLine(ctx, "web", { confirm: async () => false });
+    expect(r.removed).toBe(false);
+    expect(formatRemove(r)).toBe("No eliminé nada.");
+    expect(fileOf(ctx)).toBe(before);
+    expect(ctx.store.listJobs({ line: "web" })).toHaveLength(2);
+    expect(ctx.store.spansForJob(jobs[0]!.id).length).toBeGreaterThan(0);
+    expect(ctx.store.listProposals({ line: "web" })).toHaveLength(1);
+  });
+
+  it("changes nothing without a way to confirm", async () => {
+    const { ctx } = factory();
+    const before = fileOf(ctx);
+    expect((await removeLine(ctx, "web")).removed).toBe(false);
+    expect(fileOf(ctx)).toBe(before);
+  });
+
+  it("archives an active line first and then deletes it with its queued jobs", async () => {
+    const { ctx, web } = factory();
+    const queued = job(ctx);
+    const r = await removeLine(ctx, "web", { confirm: yes });
+    expect(r).toMatchObject({ removed: true, jobs: 1 });
+    const cfg = parseFactory(fileOf(ctx));
+    expect(cfg.lines.map((l) => l.name)).toEqual(["api"]);
+    expect(cfg.archivedLines).toEqual([]);
+    expect(ctx.store.getJob(queued.id)).toBeUndefined();
+    expect(existsSync(web)).toBe(true);
+  });
+
+  it("refuses an active line with running work before asking or writing", async () => {
+    const { ctx } = factory();
+    const running = ctx.store.updateJob(job(ctx).id, { status: "running" });
+    const before = fileOf(ctx);
+    let asked = false;
+    await expect(removeLine(ctx, "web", { confirm: async () => (asked = true) })).rejects.toThrow(new RegExp(`zero stop ${running.id}`));
+    expect(asked).toBe(false);
+    expect(fileOf(ctx)).toBe(before);
+    expect(ctx.store.getJob(running.id)!.status).toBe("running");
+  });
+
+  it("throws on an unknown name", async () => {
+    const { ctx } = factory();
+    await expect(removeLine(ctx, "nada", { confirm: yes })).rejects.toThrow(/"nada"/);
   });
 });

@@ -269,6 +269,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS jobs_line ON jobs(line, status);
 CREATE TABLE IF NOT EXISTS spans (
   id TEXT PRIMARY KEY,
   job_id TEXT,
@@ -707,6 +708,30 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw err;
     }
+  }
+
+  /** How much history a line has stored: what removing it would delete. */
+  lineHistoryCounts(line: string): { jobs: number; proposals: number; notes: number } {
+    const count = (table: string) => Number((this.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE line = ?`).get(line) as Row).n);
+    return { jobs: count("jobs"), proposals: count("proposals"), notes: count("research_notes") };
+  }
+
+  /**
+   * Deletes a line's whole history in one transaction: its jobs, their spans,
+   * its proposals and research notes, and the kv entries of its jobs (keys
+   * ending in `:<jobId>` or `.<jobId>`).
+   */
+  deleteLineHistory(line: string): { jobs: number; proposals: number; notes: number } {
+    return this.transaction(() => {
+      this.db
+        .prepare("DELETE FROM kv WHERE EXISTS (SELECT 1 FROM jobs WHERE jobs.line = ? AND substr(kv.key, -length(jobs.id) - 1) IN (':' || jobs.id, '.' || jobs.id))")
+        .run(line);
+      this.db.prepare("DELETE FROM spans WHERE job_id IN (SELECT id FROM jobs WHERE line = ?)").run(line);
+      const jobs = Number(this.db.prepare("DELETE FROM jobs WHERE line = ?").run(line).changes);
+      const proposals = Number(this.db.prepare("DELETE FROM proposals WHERE line = ?").run(line).changes);
+      const notes = Number(this.db.prepare("DELETE FROM research_notes WHERE line = ?").run(line).changes);
+      return { jobs, proposals, notes };
+    });
   }
 
   /** Adds connections recorded by the gate; ones already stored (same id) are skipped. Returns how many were new. */

@@ -11,10 +11,10 @@
 
 ## 2. Etapa 2: Eliminar una línea del todo
 
-- [ ] 2.1 src/state/store.ts: lineHistoryCounts(line) and deleteLineHistory(line), in one transaction (jobs, their spans, proposals, research notes, kv keys ending in :<jobId> or .<jobId>).
-- [ ] 2.2 src/line/archive.ts removeLine(ctx, name, { confirm, say }): say what will be deleted, do nothing when declined, archive first if active, remove from archivedLines, delete the history. Never touch the repo folder or GitHub.
-- [ ] 2.3 src/cli.ts `zero line remove <n> [--yes]` with interactiveConfirm, plus help text.
-- [ ] 2.4 Tests: confirmed, declined, active line, other lines untouched, repo folder still there.
+- [x] 2.1 src/state/store.ts: lineHistoryCounts(line) and deleteLineHistory(line), in one transaction (jobs, their spans, proposals, research notes, kv keys ending in :<jobId> or .<jobId>).
+- [x] 2.2 src/line/archive.ts removeLine(ctx, name, { confirm, say }): say what will be deleted, do nothing when declined, archive first if active, remove from archivedLines, delete the history. Never touch the repo folder or GitHub.
+- [x] 2.3 src/cli.ts `zero line remove <n> [--yes]` with interactiveConfirm, plus help text.
+- [x] 2.4 Tests: confirmed, declined, active line, other lines untouched, repo folder still there.
 
 ## 3. Etapa 3: Chat, panel y documentación
 

@@ -22,7 +22,7 @@ import { releaseTag } from "./releases.js";
 import type { SelfUpdateEntry, SelfUpdateRetry, SelfUpdateTarget, UpdateRunRecord } from "./self-update.js";
 import { effectivePriority, storedPriority } from "./priority.js";
 import type { CatalogEntry, CatalogStatus, CatalogType } from "./catalog.js";
-import type { ArchiveOutcome } from "./line/archive.js";
+import type { ArchiveOutcome, RemoveOutcome } from "./line/archive.js";
 import { FINAL_STATUSES, type AlertSeverity, type GuestEvent, type Job, type Proposal, type ResearchNote } from "./state/store.js";
 import type { EgressSite, EgressSummary } from "./telemetry/metrics.js";
 
@@ -262,6 +262,11 @@ export function formatArchive(r: ArchiveOutcome): string {
 }
 
 export const formatRestore = (r: { line: string }): string => `Línea ${r.line} restaurada: vuelve a tomar trabajo. Su historial quedó como estaba.`;
+
+export const formatRemove = (r: RemoveOutcome): string =>
+  r.removed
+    ? `Línea ${r.line} eliminada: borré ${r.jobs} trabajo(s), ${r.proposals} propuesta(s) y ${r.notes} nota(s) de investigación. La carpeta del repositorio quedó donde estaba.`
+    : "No eliminé nada.";
 
 /** Where a decision or a request for another machine stands. */
 export function sentState(e: OutboxEntry): string {
