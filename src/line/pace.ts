@@ -82,13 +82,26 @@ export function slowestPassMs(history: VerifyHistory, lineName: string, command:
   return took.length ? Math.max(...took) : undefined;
 }
 
+/** The `zero.timeout_ms` of the last run of a command in a job that ended at its time limit, in the last 30 days; undefined when there is none. */
+export function lastTimeoutMs(history: VerifyHistory, jobId: string, command: string, now: Date): number | undefined {
+  const cuts = history
+    .spansSince(VERIFY_COMMAND_SPAN, new Date(now.getTime() - HISTORY_DAYS * 86_400_000))
+    .filter((s) => s.jobId === jobId && s.attrs["process.command_line"] === command && s.attrs["zero.timed_out"] === true)
+    .map((s) => s.attrs["zero.timeout_ms"])
+    .filter((ms): ms is number => typeof ms === "number" && Number.isFinite(ms) && ms > 0);
+  return cuts.at(-1);
+}
+
 /**
  * The time limit of one verify command of a line: the line's `verifyTimeoutMinutes` (20 by default), and never
  * less than twice what the slowest of its last 5 passing runs on that line took, so a suite that grows or a
- * machine that is slow does not fail jobs whose tests pass. A run that hangs still ends: history alone never gives more than 4 hours.
+ * machine that is slow does not fail jobs whose tests pass. With a job, a command that already ran out of time in
+ * that job gets at least twice the limit that cut it last, so a suite slower than the floor can still pass on a
+ * later attempt; other jobs' cuts never count. A run that hangs still ends: history alone never gives more than 4 hours.
  */
-export function verifyTimeoutMs(history: VerifyHistory, line: Pick<LineConfig, "name" | "verifyTimeoutMinutes">, command: string, now: Date): number {
+export function verifyTimeoutMs(history: VerifyHistory, line: Pick<LineConfig, "name" | "verifyTimeoutMinutes">, command: string, now: Date, jobId?: string): number {
   const floor = (line.verifyTimeoutMinutes ?? DEFAULT_VERIFY_MINUTES) * 60_000;
   const learned = Math.min(2 * (slowestPassMs(history, line.name, command, now) ?? 0), MAX_LEARNED_MS);
-  return Math.max(floor, learned);
+  const retry = jobId ? Math.min(2 * (lastTimeoutMs(history, jobId, command, now) ?? 0), MAX_LEARNED_MS) : 0;
+  return Math.max(floor, learned, retry);
 }
