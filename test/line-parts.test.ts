@@ -70,6 +70,17 @@ describe("spec station output", () => {
     expect(specProblems(validSpec())).toEqual([]);
   });
 
+  it("rejects requirements and scenarios with a blank name", () => {
+    const scenarios = (second: string) => [
+      { name: "Alive", when: "a client requests GET /health", then: "the response status is 200" },
+      { name: second, when: "the database is down", then: "the response status is 503" },
+    ];
+    expect(specProblems(validSpec({ requirements: [{ name: " ", text: "The service SHALL answer.", scenarios: scenarios("Down") }] }))).toEqual(["requirement 1 has an empty name"]);
+    expect(specProblems(validSpec({ requirements: [{ name: "Health check", text: "The service SHALL answer.", scenarios: scenarios("") }] }))).toEqual(['requirement "Health check" scenario 2 has an empty name']);
+    expect(specProblems(validSpec())).toEqual([]);
+    expect(specProblems(validSpec({ feasible: false, reason: "needs prod access", requirements: [{ name: "", text: "x", scenarios: [] }] }))).toEqual([]);
+  });
+
   it("rejects blank tasks, top-level and per stage", () => {
     expect(specProblems(validSpec({ tasks: ["Add the route", " "] }))).toEqual([expect.stringMatching(/blank task/)]);
     const staged = specProblems(validSpec({ stages: [{ title: "Base", tasks: ["a"] }, { title: "Vista", tasks: [""] }] }));
