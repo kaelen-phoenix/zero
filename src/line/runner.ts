@@ -1142,7 +1142,7 @@ async function buildLoop(
         jobId,
         parentId: span.id,
         signal,
-        timeoutFor: (command) => verifyTimeoutMs(store, line, command, nowOf(deps)),
+        timeoutFor: (command) => verifyTimeoutMs(store, line, command, nowOf(deps), jobId),
         run: (command, o) => shell(command, copy.cwd, { ...o, station: "verify" }),
       }),
     );

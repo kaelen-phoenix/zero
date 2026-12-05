@@ -113,6 +113,33 @@ describe("the time limit of a verify command", () => {
     expect(verifyTimeoutMs(history([span("a", 600)]), line, "npm test", now)).toBe(4 * 3_600_000);
   });
 
+  const cut = (job: string, minutes: number, timeoutMinutes: number, attrs: Record<string, unknown> = {}) =>
+    span(job, minutes, { id: `${job}-cut-${timeoutMinutes}`, status: "error", start: new Date(Date.parse("2026-11-09T10:00:00.000Z") + timeoutMinutes * 60_000).toISOString() }, {
+      "zero.timed_out": true,
+      "zero.timeout_ms": timeoutMinutes * 60_000,
+      ...attrs,
+    });
+
+  it("gives a command twice the limit that cut it last in the same job", () => {
+    expect(verifyTimeoutMs(history([]), line, "npm test", now, "j1")).toBe(20 * 60_000);
+    expect(verifyTimeoutMs(history([cut("j1", 20, 20)]), line, "npm test", now, "j1")).toBe(40 * 60_000);
+    expect(verifyTimeoutMs(history([cut("j1", 20, 20), cut("j1", 40, 40)]), line, "npm test", now, "j1")).toBe(80 * 60_000);
+  });
+
+  it("counts only cuts of that command in that job, and none without a job", () => {
+    expect(verifyTimeoutMs(history([cut("j1", 20, 20, { "process.command_line": "npm run lint" })]), line, "npm test", now, "j1")).toBe(20 * 60_000);
+    expect(verifyTimeoutMs(history([cut("j2", 20, 20)]), line, "npm test", now, "j1")).toBe(20 * 60_000);
+    expect(verifyTimeoutMs(history([cut("j1", 20, 20)]), line, "npm test", now)).toBe(20 * 60_000);
+    // A failure that was not a cut, or a cut without its limit, does not count either.
+    expect(verifyTimeoutMs(history([cut("j1", 20, 20, { "zero.timed_out": false })]), line, "npm test", now, "j1")).toBe(20 * 60_000);
+    expect(verifyTimeoutMs(history([cut("j1", 20, 20, { "zero.timeout_ms": undefined })]), line, "npm test", now, "j1")).toBe(20 * 60_000);
+  });
+
+  it("gives at most 4 hours from cuts, and the line's own limit still wins when larger", () => {
+    expect(verifyTimeoutMs(history([cut("j1", 180, 180)]), line, "npm test", now, "j1")).toBe(4 * 3_600_000);
+    expect(verifyTimeoutMs(history([cut("j1", 180, 180)]), { ...line, verifyTimeoutMinutes: 300 }, "npm test", now, "j1")).toBe(300 * 60_000);
+  });
+
   it("comes from the slowest passing run, which has no limit of its own and is undefined without history", () => {
     expect(slowestPassMs(history([span("a", 15), span("b", 19), span("c", 12)]), "zero", "npm test", now)).toBe(19 * 60_000);
     expect(slowestPassMs(history([span("a", 600)]), "zero", "npm test", now)).toBe(600 * 60_000);
@@ -257,6 +284,20 @@ describe("the line with a slow or failing machine", () => {
     const command = ctx.store.spansForJob(job.id).find((s) => s.name === VERIFY_COMMAND_SPAN)!;
     expect(command.attrs).toMatchObject({ "zero.timed_out": true, "zero.timeout_ms": 3_000 });
     expect(command.attrs["zero.run_ms"]).toBeGreaterThanOrEqual(2_500);
+  });
+
+  it("a verify command that ran out of time gets twice its limit on the next attempt", async () => {
+    const repo = gitRepo();
+    const hangs = `node -e "setInterval(() => {}, 1000)"`;
+    const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo, maxAttempts: 2, verify: [hangs], verifyTimeoutMinutes: 0.02 }] });
+    const agents = fakeAgents({ build });
+    const { job } = requestWork(ctx, { text: "health" });
+    expect(await runJob(job.id, { ...ctx, runAgent: agents.runner })).toMatchObject({ status: "failed" });
+    const limits = ctx.store
+      .spansForJob(job.id)
+      .filter((s) => s.name === VERIFY_COMMAND_SPAN && s.attrs["zero.timed_out"] === true)
+      .map((s) => s.attrs["zero.timeout_ms"]);
+    expect(limits).toEqual([1_200, 2_400]);
   });
 
   it("a verify command gets twice what its slowest passing run on the line took", async () => {
