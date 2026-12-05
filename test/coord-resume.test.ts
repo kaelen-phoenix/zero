@@ -161,4 +161,11 @@ describe("reading progress", () => {
     expect(readProgress(record({ spec: { title: "sin nada más" } }), "job1")).toBeUndefined();
     expect(readProgress({ ...record(), data: "{roto" }, "job1")).toBeUndefined();
   });
+
+  it("refuses a spec with a blank requirement or scenario name", () => {
+    const scenario = { name: "Alive", when: "a client requests GET /health", then: "the response status is 200" };
+    expect(readProgress(record(), "job1")).toBeDefined();
+    expect(readProgress(record({ spec: validSpec({ requirements: [{ name: "", text: "The service SHALL answer.", scenarios: [scenario] }] }) }), "job1")).toBeUndefined();
+    expect(readProgress(record({ checkpoint: "review", spec: validSpec({ requirements: [{ name: "Health check", text: "The service SHALL answer.", scenarios: [{ ...scenario, name: " " }] }] }) }), "job1")).toBeUndefined();
+  });
 });

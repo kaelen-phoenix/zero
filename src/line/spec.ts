@@ -65,14 +65,16 @@ export function specProblems(spec: Spec): string[] {
   const problems: string[] = [];
   if (!spec.title.trim()) problems.push("title is empty");
   if (!spec.requirements.length) problems.push("a feasible spec needs at least one requirement");
-  for (const r of spec.requirements) {
+  spec.requirements.forEach((r, i) => {
+    if (!r.name.trim()) problems.push(`requirement ${i + 1} has an empty name`);
     if (!/\b(SHALL|MUST)\b/.test(r.text)) problems.push(`requirement "${r.name}" must contain the keyword SHALL or MUST`);
     if (!r.scenarios.length) problems.push(`requirement "${r.name}" needs at least one scenario`);
-    for (const s of r.scenarios) {
+    r.scenarios.forEach((s, j) => {
+      if (!s.name.trim()) problems.push(`requirement "${r.name}" scenario ${j + 1} has an empty name`);
       if (!s.when.trim()) problems.push(`requirement "${r.name}" scenario "${s.name}" has an empty when`);
       if (!s.then.trim()) problems.push(`requirement "${r.name}" scenario "${s.name}" has an empty then`);
-    }
-  }
+    });
+  });
   spec.tasks.forEach((t, i) => {
     if (!t.trim()) problems.push(`task ${i + 1} is a blank task`);
   });
