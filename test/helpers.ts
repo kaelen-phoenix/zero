@@ -1,7 +1,8 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { afterAll } from "vitest";
 import { stringify } from "yaml";
 import { agentName, quotaAttrs, type AgentRequest, type AgentRun, type AgentRunner, type AgentStation } from "../src/agent.js";
 import { openTownhall, type FactoryContext } from "../src/app.js";
@@ -91,16 +92,71 @@ export function writeTree(root: string, files: Record<string, string>) {
   }
 }
 
-/** A git repository on `main` with one commit. */
-export function gitRepo(files: Record<string, string> = { "README.md": "# demo\n" }): string {
-  const repo = tempDir("zero-repo-");
+/**
+ * Template repositories by file set. cleanup() never removes them: they go after the test file (each file
+ * loads its own helpers), or when the worker exits, since a worker that is terminated skips afterAll.
+ */
+const templates = new Map<string, string>();
+const stats = { built: 0, copied: 0 };
+const TEMPLATES = Symbol.for("zero.test.gitRepoTemplates");
+
+afterAll(() => {
+  for (const dir of templates.values()) {
+    removeTempDir(dir);
+    templateDirs().delete(dir);
+  }
+  templates.clear();
+});
+
+function templateDirs(): Set<string> {
+  const scope = globalThis as { [TEMPLATES]?: Set<string> };
+  if (!scope[TEMPLATES]) {
+    const all = new Set<string>();
+    scope[TEMPLATES] = all;
+    process.once("exit", () => {
+      for (const dir of all) {
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        } catch {
+          // the OS temp folder gets it eventually
+        }
+      }
+    });
+  }
+  return scope[TEMPLATES];
+}
+
+function buildTemplate(files: Record<string, string>): string {
+  const repo = mkdtempSync(join(tmpdir(), "zero-repo-template-"));
+  templateDirs().add(repo);
   run("git", ["init", "-q", "-b", "main"], repo);
-  run("git", ["config", "core.autocrlf", "false"], repo);
+  appendFileSync(join(repo, ".git", "config"), "[core]\n\tautocrlf = false\n");
   writeTree(repo, files);
   gitIn(repo, "add", "-A");
   gitIn(repo, "commit", "-q", "-m", "init");
   return repo;
 }
+
+/**
+ * A git repository on `main` with one commit. Each distinct file set is built with git once per loaded
+ * helpers module and every call gets a fresh copy of it, because spawning git is most of a test's setup time.
+ */
+export function gitRepo(files: Record<string, string> = { "README.md": "# demo\n" }): string {
+  const key = JSON.stringify(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  let template = templates.get(key);
+  if (template) stats.copied++;
+  else {
+    template = buildTemplate(files);
+    templates.set(key, template);
+    stats.built++;
+  }
+  const repo = tempDir("zero-repo-");
+  cpSync(template, repo, { recursive: true });
+  return repo;
+}
+
+/** How many gitRepo calls built a template with git and how many copied an existing one. */
+export const gitRepoStats = () => ({ ...stats });
 
 /** A state store in a temporary directory, closed after the test. */
 export function testStore(name = "state.db"): Store {
