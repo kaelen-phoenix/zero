@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, gitRepo, removeTempDir, removeTempDirs, run, runFailure, tempDir } from "./helpers.js";
+import { cleanup, gitIn, gitRepo, gitRepoStats, removeTempDir, removeTempDirs, run, runFailure, tempDir } from "./helpers.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -58,6 +58,91 @@ describe("cleanup", () => {
     writeFileSync(join(dir, "a.txt"), "a");
     cleanup();
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe("gitRepo", () => {
+  const git = (repo: string, ...args: string[]) => run("git", args, repo);
+
+  const expectDefault = (repo: string) => {
+    expect(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+    expect(git(repo, "rev-list", "--count", "HEAD")).toBe("1");
+    expect(git(repo, "log", "-1", "--format=%s")).toBe("init");
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    expect(git(repo, "config", "--local", "core.autocrlf")).toBe("false");
+    expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("# demo\n");
+  };
+
+  it("meets the default contract", () => {
+    expectDefault(gitRepo());
+  });
+
+  it("holds exactly the given files, nested paths included", () => {
+    const repo = gitRepo({ "a.txt": "a", "src/b.ts": "b" });
+    expect(git(repo, "ls-files").split("\n")).toEqual(["a.txt", "src/b.ts"]);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("a");
+    expect(readFileSync(join(repo, "src/b.ts"), "utf8")).toBe("b");
+  });
+
+  it("meets the contract on a second call of the same files", () => {
+    const first = gitRepo();
+    const second = gitRepo();
+    expectDefault(first);
+    expectDefault(second);
+  });
+
+  it("copies the same files instead of building them again", () => {
+    const before = gitRepoStats();
+    const first = gitRepo({ "x.txt": "unique-1" });
+    const second = gitRepo({ "x.txt": "unique-1" });
+    const after = gitRepoStats();
+    expect(after.built - before.built).toBe(1);
+    expect(after.copied - before.copied).toBe(1);
+    expect(first).not.toBe(second);
+  });
+
+  it("builds different contents separately", () => {
+    const before = gitRepoStats();
+    const two = gitRepo({ "x.txt": "unique-2" });
+    const three = gitRepo({ "x.txt": "unique-3" });
+    expect(gitRepoStats().built - before.built).toBe(2);
+    expect(readFileSync(join(two, "x.txt"), "utf8")).toBe("unique-2");
+    expect(readFileSync(join(three, "x.txt"), "utf8")).toBe("unique-3");
+  });
+
+  it("ignores the order of the files", () => {
+    const before = gitRepoStats();
+    gitRepo({ a: "order-1", b: "order-2" });
+    gitRepo({ b: "order-2", a: "order-1" });
+    const after = gitRepoStats();
+    expect(after.built - before.built).toBe(1);
+    expect(after.copied - before.copied).toBe(1);
+  });
+
+  it("keeps a commit in one copy out of the others", () => {
+    const files = { "x.txt": "independent" };
+    const first = gitRepo(files);
+    const second = gitRepo(files);
+    writeFileSync(join(first, "new.txt"), "new");
+    gitIn(first, "add", "-A");
+    gitIn(first, "commit", "-q", "-m", "new");
+    const third = gitRepo(files);
+    expect(git(first, "rev-list", "--count", "HEAD")).toBe("2");
+    for (const repo of [second, third]) {
+      expect(git(repo, "rev-list", "--count", "HEAD")).toBe("1");
+      expect(existsSync(join(repo, "new.txt"))).toBe(false);
+      expect(git(repo, "status", "--porcelain")).toBe("");
+    }
+  });
+
+  it("cleanup removes the copy and keeps the template", () => {
+    const first = gitRepo();
+    cleanup();
+    expect(existsSync(first)).toBe(false);
+    const before = gitRepoStats();
+    const second = gitRepo();
+    expect(gitRepoStats().copied - before.copied).toBe(1);
+    expectDefault(second);
   });
 });
 
