@@ -314,7 +314,6 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case "line": {
-      if (rest[0] === "pause" || rest[0] === "resume") break;
       if (rest[0] !== "add") break;
       const line = await addLine(home, rest[1] ?? process.cwd(), values.name);
       console.log(`Línea "${line.name}" agregada: ${line.repo} (rama ${line.baseBranch}, verificación: ${line.verify.join(", ") || "ninguna"})`);
@@ -360,7 +359,12 @@ async function main(argv: string[]): Promise<number> {
         return code;
       }
       case "line": {
-        if (!rest[1] || (rest[0] !== "archive" && rest[0] !== "restore" && rest[0] !== "remove")) break;
+        if (!rest[1]) break;
+        if (rest[0] === "pause" || rest[0] === "resume") {
+          console.log((rest[0] === "pause" ? pauseLine(ctx, rest[1]) : resumeLine(ctx, rest[1])).text);
+          return 0;
+        }
+        if (rest[0] !== "archive" && rest[0] !== "restore" && rest[0] !== "remove") break;
         if (rest[0] === "remove") {
           const ask = interactiveConfirm();
           try {
@@ -472,11 +476,6 @@ async function main(argv: string[]): Promise<number> {
         console.log(r.text);
         if (await ensureDaemon(ctx)) console.log("La fábrica estaba apagada: la encendí.");
         console.log((await waitPerformanceAudit(ctx, r.requestedAt, { timeoutMs: STATION_WAIT_MS })).text);
-        return 0;
-      }
-      case "line": {
-        if ((rest[0] !== "pause" && rest[0] !== "resume") || !rest[1]) break;
-        console.log((rest[0] === "pause" ? pauseLine(ctx, rest[1]) : resumeLine(ctx, rest[1])).text);
         return 0;
       }
       case "resume":
