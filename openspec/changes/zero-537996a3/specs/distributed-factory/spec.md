@@ -94,7 +94,7 @@ When the holder's last heartbeat is older than `leaseMinutes`, `claimJob` SHALL 
 - **THEN** A is alive, B is not, and each record has exactly the five keys
 
 ### Requirement: GitHub coordination adapter
-`githubCoord(octokit, repository)` SHALL implement CoordApi with git refs under `refs/heads/zero-coord/` and commits on the empty tree. A 422 when creating an existing ref, or when a non-forced update is not a fast-forward, SHALL become `CoordConflict`. The adapter MUST NOT call any GitHub Actions endpoint.
+`githubCoord(octokit, repository)` SHALL implement CoordApi with git refs under `refs/heads/zero-coord/` and commits on a fixed one-file tree. A 422 when creating an existing ref, or when a non-forced update is not a fast-forward, SHALL become `CoordConflict`. The adapter MUST NOT call any GitHub Actions endpoint.
 
 #### Scenario: Existing ref
 - **WHEN** createRef runs against a stubbed Octokit whose `git.createRef` answers 422 `Reference already exists`

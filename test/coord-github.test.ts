@@ -3,11 +3,19 @@ import { describe, expect, it } from "vitest";
 import { githubCoord } from "../src/coord/github.js";
 import { claimJob, CoordConflict, heartbeat, listMachines, probeCoord, releaseJob, stillHolds } from "../src/coord/protocol.js";
 
-/** A real Octokit over a fake fetch that keeps git refs and commits like GitHub's git data API. */
-function fakeGithub() {
+/**
+ * A real Octokit over a fake fetch that keeps git refs and commits like GitHub's git data API,
+ * with its validation: an empty tree is refused (422 Invalid tree info) and so is a commit on a
+ * tree it does not hold. `failTrees` makes that many tree creations answer 502 first.
+ */
+function fakeGithub(opts: { failTrees?: number } = {}) {
   const paths: string[] = [];
   const refs = new Map<string, string>();
-  const commits = new Map<string, { message: string; parents: string[] }>();
+  const commits = new Map<string, { message: string; parents: string[]; tree: string }>();
+  const trees = new Set<string>(["7".repeat(40)]);
+  const treeBodies: unknown[] = [];
+  let createdTrees = 0;
+  let failTrees = opts.failTrees ?? 0;
   let n = 0;
   const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const descends = (sha: string, from: string): boolean => sha === from || (commits.get(sha)?.parents ?? []).some((p) => descends(p, from));
@@ -18,10 +26,22 @@ function fakeGithub() {
     paths.push(`${method} ${path}`);
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     const base = "/repos/me/zero-coord/git";
-    if (method === "POST" && path === `${base}/trees`) return json(201, { sha: "4b825dc642cb6eb9a060e54bf8d69288fbee4904" });
+    if (method === "POST" && path === `${base}/trees`) {
+      treeBodies.push(body.tree);
+      if (failTrees > 0) {
+        failTrees--;
+        return json(502, { message: "Bad Gateway" });
+      }
+      if (!Array.isArray(body.tree) || body.tree.length === 0) return json(422, { message: "Invalid tree info" });
+      const sha = `${++n}`.padStart(40, "e");
+      trees.add(sha);
+      createdTrees++;
+      return json(201, { sha });
+    }
     if (method === "POST" && path === `${base}/commits`) {
+      if (!trees.has(body.tree)) return json(422, { message: "Tree SHA does not exist" });
       const sha = (++n).toString(16).padStart(40, "0");
-      commits.set(sha, { message: body.message, parents: body.parents });
+      commits.set(sha, { message: body.message, parents: body.parents, tree: body.tree });
       return json(201, { sha });
     }
     if (method === "GET" && path.startsWith(`${base}/commits/`)) {
@@ -56,7 +76,13 @@ function fakeGithub() {
     return json(404, { message: `unexpected ${method} ${path}` });
   };
   const octokit = new Octokit({ request: { fetch } });
-  return { octokit, paths, refs };
+  const seed = (ref: string, message: string): string => {
+    const sha = "c".repeat(40);
+    commits.set(sha, { message, parents: [], tree: "7".repeat(40) });
+    refs.set(ref, sha);
+    return sha;
+  };
+  return { octokit, paths, refs, commits, trees, treeBodies, seed, createdTrees: () => createdTrees };
 }
 
 const A = { id: "id-a", name: "pc-vieja" };
@@ -110,6 +136,56 @@ describe("githubCoord", () => {
     expect([...refs.keys()].some((k) => k.includes("/probe/"))).toBe(false);
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.some((p) => p.includes("/actions/"))).toBe(false);
+  });
+
+  it("writes every record on a non-empty tree created once", async () => {
+    const fake = fakeGithub();
+    const api = githubCoord(fake.octokit, "me/zero-coord");
+    const first = await api.create("claims/job1", "1");
+    await api.update("claims/job1", "2", first);
+    await api.write("machines/id-a", "m1");
+    await api.write("machines/id-a", "m2");
+    await api.create("queue/job2", "q");
+    expect(fake.createdTrees()).toBe(1);
+    expect(fake.treeBodies.every((t) => Array.isArray(t) && t.length > 0)).toBe(true);
+    expect(fake.commits.size).toBe(5);
+    expect([...fake.commits.values()].every((c) => fake.trees.has(c.tree))).toBe(true);
+    expect((await api.read("machines/id-a"))?.data).toBe("m2");
+  });
+
+  it("runs the protocol against a GitHub that refuses empty trees", async () => {
+    const fake = fakeGithub();
+    const api = githubCoord(fake.octokit, "me/zero-coord");
+    expect(await claimJob(api, "job1", A, t0)).toEqual({ claimed: true });
+    await heartbeat(api, A, caps, ["job1"], t0);
+    expect(await releaseJob(api, "job1", A, "delivered", t0)).toBe(true);
+    expect(await probeCoord(api, "id-a-1")).toEqual({ ok: true });
+    expect(fake.treeBodies.some((t) => Array.isArray(t) && t.length === 0)).toBe(false);
+    expect(fake.paths.some((p) => p.includes("/actions/"))).toBe(false);
+  });
+
+  it("creates the tree again after a failed attempt", async () => {
+    const fake = fakeGithub({ failTrees: 1 });
+    const api = githubCoord(fake.octokit, "me/zero-coord");
+    await expect(api.create("claims/job1", "1")).rejects.toMatchObject({ status: 502 });
+    expect(fake.refs.size).toBe(0);
+    await api.create("claims/job1", "1");
+    expect((await api.read("claims/job1"))?.data).toBe("1");
+    expect(fake.createdTrees()).toBe(1);
+  });
+
+  it("reads and fast-forwards a record whose commit is on another tree", async () => {
+    const fake = fakeGithub();
+    const claim = JSON.stringify({ job: "job1", machine: A.id, name: A.name, at: t0.toISOString() });
+    const old = fake.seed("refs/heads/zero-coord/claims/job1", claim);
+    const api = githubCoord(fake.octokit, "me/zero-coord");
+    expect(await api.read("claims/job1")).toEqual({ name: "claims/job1", sha: old, data: claim });
+    expect(await stillHolds(api, "job1", A.id)).toBe(true);
+    const next = await api.update("claims/job1", "2", old);
+    expect(fake.refs.get("refs/heads/zero-coord/claims/job1")).toBe(next);
+    expect(fake.commits.get(next)?.parents).toEqual([old]);
+    await expect(api.update("claims/job1", "3", old)).rejects.toBeInstanceOf(CoordConflict);
+    expect((await api.read("claims/job1"))?.data).toBe("2");
   });
 
   it("refuses a repository not shaped owner/name", () => {
