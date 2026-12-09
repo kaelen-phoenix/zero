@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -160,5 +160,52 @@ describe("CI workflow", () => {
       expect(s.run ?? "").not.toContain("mcp-publisher publish");
       expect(s.run ?? "").not.toContain("npm publish");
     }
+  });
+});
+
+describe("Claude Code plugin", () => {
+  const dir = join("integrations", "claude-code");
+  const plugin = JSON.parse(readFileSync(join(dir, ".claude-plugin", "plugin.json"), "utf8")) as Record<string, unknown> & {
+    mcpServers: Record<string, { command: string; args: string[] }>;
+  };
+
+  it("only registers zero's MCP server, launched from the npm package", () => {
+    expect(plugin.name).toBe("zero");
+    expect(plugin.version).toBe(pkg.version);
+    expect(plugin.license).toBe("Apache-2.0");
+    for (const key of ["description", "author", "homepage", "repository"]) expect(plugin[key], key).toBeTruthy();
+    expect((plugin.keywords as string[]).length).toBeGreaterThan(0);
+    expect(Object.keys(plugin.mcpServers)).toEqual(["zero"]);
+    expect(plugin.mcpServers.zero).toEqual({ command: "npx", args: ["-y", pkg.name, "mcp"] });
+    expect(plugin.hooks).toBeUndefined();
+    for (const folder of ["commands", "agents", "skills", "hooks"]) expect(existsSync(join(dir, folder)), folder).toBe(false);
+  });
+
+  it("has a submission checklist with what is done and what is missing", () => {
+    expect(existsSync(join(dir, "README.md"))).toBe(true);
+    const checklist = readFileSync(join(dir, "PRESENTACION.md"), "utf8");
+    expect(checklist).toContain("https://claude.com/docs/plugins/submit");
+    expect(checklist).toContain("https://claude.com/docs/plugins/pre-submission-checklist");
+    expect(checklist).toMatch(/^- \[x\] /m);
+    expect(checklist).toMatch(/^- \[ \] /m);
+  });
+});
+
+describe("distribution guide", () => {
+  const guide = readFileSync(join("docs", "distribucion.md"), "utf8");
+
+  it("goes npm, then the MCP registry, then the plugin", () => {
+    const npm = guide.indexOf("npm");
+    const registry = guide.indexOf("registro oficial de MCP");
+    const plugin = guide.indexOf("plugin de Claude Code");
+    expect(npm).toBeGreaterThanOrEqual(0);
+    expect(npm).toBeLessThan(registry);
+    expect(registry).toBeLessThan(plugin);
+  });
+
+  it("gives the exact commands and says nothing is published on its own", () => {
+    for (const text of ["publish.yml", "npm view", "npm pack", "git tag v"]) expect(guide).toContain(text);
+    expect(guide).toMatch(/trusted publisher/i);
+    expect(guide).toContain("Nada de esto se publica solo");
   });
 });

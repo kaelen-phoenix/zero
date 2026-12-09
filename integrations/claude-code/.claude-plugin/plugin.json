@@ -1,0 +1,19 @@
+{
+  "name": "zero",
+  "version": "0.1.0",
+  "description": "Connects Claude Code to zero, the software factory that runs on your machine: ask for work, follow jobs and answer its questions through its MCP server.",
+  "author": {
+    "name": "zero in the loop",
+    "url": "https://zerointheloop.com"
+  },
+  "homepage": "https://zerointheloop.com",
+  "repository": "https://github.com/kaelen-phoenix/zero",
+  "license": "Apache-2.0",
+  "keywords": ["zero", "mcp", "software-factory", "agents", "automation"],
+  "mcpServers": {
+    "zero": {
+      "command": "npx",
+      "args": ["-y", "zero-in-the-loop", "mcp"]
+    }
+  }
+}
