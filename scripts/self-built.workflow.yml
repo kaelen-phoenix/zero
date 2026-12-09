@@ -1,0 +1,37 @@
+name: self-built
+
+# Recounts the merged pull requests shipped by zero (head branch zero/*) and publishes the badge data
+# on the badges branch, so main and its CI are untouched.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/self-built.mjs "$GITHUB_REPOSITORY" "$RUNNER_TEMP/self-built.json"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish on the badges branch
+        run: |
+          git config user.name "github-actions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin badges || true
+          if git rev-parse --verify origin/badges >/dev/null 2>&1; then
+            git checkout -B badges origin/badges
+          else
+            git checkout --orphan badges
+            git rm -rf . >/dev/null
+          fi
+          cp "$RUNNER_TEMP/self-built.json" self-built.json
+          git add self-built.json
+          git diff --cached --quiet && exit 0
+          git commit -m "self-built: update the count"
+          git push origin badges

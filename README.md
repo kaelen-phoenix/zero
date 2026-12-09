@@ -2,9 +2,17 @@
 
 English · [Español](README.es.md)
 
+[![shipped by zero itself](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/kaelen-phoenix/zero/badges/self-built.json)](https://github.com/kaelen-phoenix/zero/pulls?q=is:pr+is:merged+head:zero/)
+
 **zero in the loop**: the factory takes the human's place in the loop, and you decide where to step back in.
 
-zero is a **software factory that runs on your machine**. You ask it for work from your AI client's chat (Claude Code, Codex, agy…) or from the terminal. The factory specifies it, builds it, verifies it, reviews it and integrates it on its own, in the background, even if you close the chat.
+zero is a **lights-out software factory that runs on your machine and ships PRs while you're away**. Tools that improve your interactive session help while you sit at the keyboard; zero works without you: a queue, an isolation box, a pull request at the end and, if you want, several machines working as one factory.
+
+It works with several clients (Claude Code, Codex, agy/Antigravity, OpenCode) and runs on several engines (Claude, Codex, Antigravity, OpenCode, ACP agents and custom CLIs).
+
+![zero working: a request, the stations and the merged pull request](docs/demo/zero.gif)
+
+You ask for work from your AI client's chat (Claude Code, Codex, agy…) or from the terminal. The factory specifies it, builds it, verifies it, reviews it and integrates it on its own, in the background, even if you close the chat.
 
 It is open source (Apache-2.0) and free. Everyone has their own factory: nobody connects to yours.
 
@@ -54,6 +62,30 @@ A build call has a time limit (`stations.build.timeoutMinutes`, 45 minutes by de
 | L3 lights-out | Nothing; policies are hard limits, and there is the stop button |
 
 By default the factory is configured at **L3**. L3 requires the **isolation box** to be ready (see below); while something is missing, **it works at L2 and says exactly what is missing**. Questions never block the factory: the job waits, the others keep going, and if nobody answers in time the default action applies.
+
+## Why it's safe to leave it running
+
+- **Isolation box.** Everything that runs code runs in a container with no privileges ([Isolation box](#isolation-box)).
+- **Internet egress gate.** The box goes out only through a gate that blocks suspicious destinations ([Internet egress](#internet-egress)).
+- **Read-only stations and a second security review.** `spec`, `review` and `security` cannot write ([How it works](#how-it-works)).
+- **Protected paths.** Workflows, agent settings and secrets are not touched without your approval ([The factory](#the-factory-zerozerofactoryyaml)).
+- **Deleted tests are detected.** A job that removes or disables tests does not pass ([How it works](#how-it-works)).
+- **Spending limits per day and per job.** `usdPerDay` and `usdPerJob` are hard caps ([The factory](#the-factory-zerozerofactoryyaml)).
+- **It never overwrites your work.** Each request has its own worktree and branch ([How it works](#how-it-works)).
+- **Andon.** `zero stop` halts a job or the whole factory at once ([Getting started](#getting-started)).
+
+## Try it in 5 minutes
+
+A tiny sample project with a passing test, from the installation to your first pull request (you need Node 22, git, the GitHub CLI `gh` signed in and an engine set up by `zero setup`):
+
+```sh
+curl -fsSL https://zerointheloop.com/install.sh | sh
+mkdir hello-zero && cd hello-zero && git init -q && npm init -y >/dev/null && npm pkg set scripts.test="node --test" && printf 'require("node:test")("works", () => {});\n' > hello.test.js && git add -A && git commit -qm init && gh repo create hello-zero --public --source . --push && zero init
+zero request "add a greet(name) function with its test"
+zero status
+```
+
+Follow the job with `zero status`; when the factory delivers, the pull request appears in your `hello-zero` repository on GitHub.
 
 ## Getting started
 

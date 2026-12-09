@@ -2,9 +2,17 @@
 
 [English](README.md) · Español
 
+[![shipped by zero itself](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/kaelen-phoenix/zero/badges/self-built.json)](https://github.com/kaelen-phoenix/zero/pulls?q=is:pr+is:merged+head:zero/)
+
 **zero in the loop**: la fábrica ocupa el lugar del humano en el circuito y vos decidís dónde volver a entrar.
 
-zero es una **fábrica de software que corre en tu máquina**. Le pedís trabajo desde el chat de tu cliente de IA (Claude Code, Codex, agy…) o desde la terminal. La fábrica lo especifica, lo construye, lo verifica, lo revisa y lo integra sola, en segundo plano, aunque cierres el chat.
+zero es una **fábrica de software a oscuras que corre en tu máquina y entrega PRs mientras no estás**. Las herramientas que mejoran tu sesión interactiva ayudan mientras estás frente al teclado; zero trabaja sin vos: una cola, una caja de aislamiento, un pull request al final y, si querés, varias máquinas trabajando como una sola fábrica.
+
+Funciona con varios clientes (Claude Code, Codex, agy/Antigravity, OpenCode) y corre sobre varios motores (Claude, Codex, Antigravity, OpenCode, agentes ACP y CLIs a medida).
+
+![zero trabajando: un pedido, las estaciones y el pull request fundido](docs/demo/zero.gif)
+
+Le pedís trabajo desde el chat de tu cliente de IA (Claude Code, Codex, agy…) o desde la terminal. La fábrica lo especifica, lo construye, lo verifica, lo revisa y lo integra sola, en segundo plano, aunque cierres el chat.
 
 Es open source (Apache-2.0) y gratuito. Cada uno tiene su propia fábrica: nadie se conecta a la tuya.
 
@@ -54,6 +62,30 @@ Cada llamada de build tiene un tiempo límite (`stations.build.timeoutMinutes`, 
 | L3 a oscuras | Nada; las políticas son límites duros, y está el botón de parada |
 
 Por defecto la fábrica se configura en **L3**. L3 exige la **caja de aislamiento** lista (ver abajo); mientras falte algo, **trabaja en L2 y dice exactamente qué falta**. Las consultas nunca bloquean la fábrica: el trabajo queda esperando, los demás siguen, y si nadie responde a tiempo se aplica la acción por defecto.
+
+## Por qué es seguro dejarla corriendo
+
+- **Caja de aislamiento.** Todo lo que corre código corre en un contenedor sin privilegios ([Caja de aislamiento](#caja-de-aislamiento)).
+- **Puerta de salida a internet.** La caja sale solo por una puerta que bloquea los destinos sospechosos ([Salidas a internet](#salidas-a-internet)).
+- **Estaciones de solo lectura y una segunda revisión de seguridad.** `spec`, `review` y `security` no pueden escribir ([Cómo funciona](#cómo-funciona)).
+- **Rutas protegidas.** Los workflows, la configuración de los agentes y los secretos no se tocan sin tu aprobación ([La fábrica](#la-fábrica-zerozerofactoryyaml)).
+- **Se detectan los tests borrados.** Un trabajo que borra o desactiva tests no pasa ([Cómo funciona](#cómo-funciona)).
+- **Límites de gasto por día y por trabajo.** `usdPerDay` y `usdPerJob` son topes duros ([La fábrica](#la-fábrica-zerozerofactoryyaml)).
+- **Nunca pisa tu trabajo.** Cada pedido tiene su propio worktree y su propia rama ([Cómo funciona](#cómo-funciona)).
+- **Andon.** `zero stop` detiene un trabajo o toda la fábrica al instante ([Empezar](#empezar)).
+
+## Probala en 5 minutos
+
+Un proyecto de ejemplo diminuto con un test que pasa, desde la instalación hasta tu primer pull request (necesitás Node 22, git, la CLI de GitHub `gh` con sesión iniciada y un motor configurado con `zero setup`):
+
+```sh
+curl -fsSL https://zerointheloop.com/install.sh | sh
+mkdir hello-zero && cd hello-zero && git init -q && npm init -y >/dev/null && npm pkg set scripts.test="node --test" && printf 'require("node:test")("works", () => {});\n' > hello.test.js && git add -A && git commit -qm init && gh repo create hello-zero --public --source . --push && zero init
+zero request "add a greet(name) function with its test"
+zero status
+```
+
+Seguí el trabajo con `zero status`; cuando la fábrica entregue, el pull request aparece en tu repositorio `hello-zero` de GitHub.
 
 ## Empezar
 

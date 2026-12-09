@@ -185,7 +185,7 @@ describe("motto", () => {
     const files = ["README.md", "README.es.md", "AGENTS.md", ...markdownFiles("docs"), "openspec/config.yaml"];
     for (const file of files) {
       // The repository's GitHub address is an identifier, not prose.
-      const text = read(file).replaceAll("github.com/kaelen-phoenix/zero", "");
+      const text = read(file).replaceAll("github.com/kaelen-phoenix/zero", "").replaceAll("raw.githubusercontent.com/kaelen-phoenix/zero", "");
       expect(text, file).not.toMatch(/kaelen/i);
       expect(text, file).not.toContain("Zero human intervention required");
     }
@@ -687,5 +687,54 @@ describe("AGENTS.md", () => {
 describe("CLAUDE.md", () => {
   it("only points to AGENTS.md", () => {
     expect(read("CLAUDE.md").trimEnd()).toBe("@AGENTS.md");
+  });
+});
+
+describe("README first impression", () => {
+  const slug = (h: string) => h.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replace(/ /g, "-");
+  const anchors = (text: string) => new Set(text.split("\n").filter((l) => /^#{1,6} /.test(l)).map((l) => slug(l.replace(/^#+ /, ""))));
+
+  it("opens with the definition, the contrast, the clients and the engines", () => {
+    const top = (text: string) => text.split("\n").slice(0, 30).join("\n");
+    expect(top(en)).toContain("lights-out software factory");
+    expect(top(en)).toContain("ships PRs while you're away");
+    expect(top(en)).toContain("interactive session");
+    expect(top(es)).toContain("fábrica de software a oscuras");
+    expect(top(es)).toContain("sesión interactiva");
+    for (const text of [en, es]) for (const word of ["Claude Code", "Codex", "OpenCode", "ACP"]) expect(top(text)).toContain(word);
+  });
+
+  it("links the proof search and the demo in both languages without a hardcoded count", () => {
+    const link = "https://github.com/kaelen-phoenix/zero/pulls?q=is:pr+is:merged+head:zero/";
+    for (const text of [en, es]) {
+      const head = text.slice(0, text.indexOf("\n## "));
+      expect(head).toContain(link);
+      expect(head).toMatch(/!\[[^\]]*\]\(docs\/demo\//);
+      expect(head).not.toMatch(/\b(188|197)\b/);
+    }
+  });
+
+  it("lists every guarantee with anchors that resolve", () => {
+    for (const [text, heading, words] of [
+      [en, "## Why it's safe to leave it running", ["box", "egress", "read-only", "security review", "protected paths", "tests", "limits", "worktree", "Andon"]],
+      [es, "## Por qué es seguro dejarla corriendo", ["caja", "salida", "solo lectura", "revisión de seguridad", "rutas protegidas", "tests", "límites", "worktree", "Andon"]],
+    ] as const) {
+      const body = section(text, heading);
+      for (const w of words) expect(body.toLowerCase(), w).toContain(w.toLowerCase());
+      const known = anchors(text);
+      const links = [...body.matchAll(/\]\(#([^)]+)\)/g)].map((m) => m[1]!);
+      expect(links.length).toBeGreaterThanOrEqual(8);
+      for (const l of links) expect(known.has(l), l).toBe(true);
+    }
+  });
+
+  it("tries zero in at most four commands that exist in the CLI", () => {
+    const usage = read("src/cli.ts");
+    const sh = (text: string, heading: string) => blocks(section(text, heading)).find((b) => b.info === "sh")!.body;
+    const body = sh(en, "## Try it in 5 minutes");
+    expect(normalize(body)).toBe(normalize(sh(es, "## Probala en 5 minutos")));
+    const commands = body.split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+    expect(commands.length).toBeLessThanOrEqual(4);
+    for (const m of body.matchAll(/(?<![\w-])zero ([a-z][a-z-]*)/g)) expect(usage, m[1]).toContain(`  zero ${m[1]}`);
   });
 });
