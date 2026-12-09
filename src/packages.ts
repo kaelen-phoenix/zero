@@ -51,6 +51,8 @@ const ManifestStationSchema = z
     maxTurns: z.number().int().positive().default(40),
     /** Permission to ask the factory for jobs; absent: it cannot. */
     requests: z.object({ perLinePerDay: z.number().int().positive() }).strict().optional(),
+    /** The station may run on any machine of a list (failover): its state travels through the coordination. */
+    portable: z.boolean().default(false),
     /** Permission for the person in charge to ask for a run of `pass` outside its period. */
     onDemand: z.boolean().default(false),
     /** Its regular `pass` also runs with jobs queued or running, or a self-update waiting to switch. */
@@ -243,6 +245,7 @@ function packageStations(manifest: PackageManifest, root: string, entry: Package
       const wrong = instructionsProblem(s.instructions);
       if (wrong) throw new Refused(`${who}: ${wrong}`);
     }
+    if (!s.portable && pinnedMachines(entry, s.name).length > 1) throw new Refused(`${who} no es portable (portable: true) y su entrada le da varias máquinas: correría duplicada`);
     return {
       package: manifest.name,
       name: s.name,
@@ -256,6 +259,7 @@ function packageStations(manifest: PackageManifest, root: string, entry: Package
       maxTurns: s.maxTurns,
       ...(s.requests && { requests: s.requests }),
       onDemand: s.onDemand,
+      portable: s.portable,
       whenBusy: s.whenBusy,
       ...(s.uploads && { uploads: { maxMb: s.uploads.maxMb, extensions: s.uploads.extensions.map((e) => e.toLowerCase()) } }),
       ...(s.repositories && { repositories: s.repositories }),
@@ -324,7 +328,13 @@ export function entryName(entry: PackageEntry, home: Pick<FactoryHome, "config" 
 
 /** The only machine the owner lets a station run on, as the file says it; undefined: any. */
 export function pinnedMachine(entry: Pick<PackageEntry, "machine" | "machines">, station: string): string | undefined {
-  return entry.machines && Object.hasOwn(entry.machines, station) ? entry.machines[station] : entry.machine;
+  return pinnedMachines(entry, station)[0];
+}
+
+/** The machines the file gives a station, in order of preference; empty: any. One name is a pin, several a failover. */
+export function pinnedMachines(entry: Pick<PackageEntry, "machine" | "machines">, station: string): string[] {
+  const value = entry.machines && Object.hasOwn(entry.machines, station) ? entry.machines[station] : entry.machine;
+  return value === undefined ? [] : typeof value === "string" ? [value] : value;
 }
 
 /** Why code from this real folder must not be imported: the jobs' agents can write there. */
