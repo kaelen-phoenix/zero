@@ -8,11 +8,11 @@
 
 zero es una **fábrica de software a oscuras que corre en tu máquina y entrega PRs mientras no estás**. Las herramientas que mejoran tu sesión interactiva ayudan mientras estás frente al teclado; zero trabaja sin vos: una cola, una caja de aislamiento, un pull request al final y, si querés, varias máquinas trabajando como una sola fábrica.
 
-Funciona con varios clientes (Claude Code, Codex, agy/Antigravity, OpenCode) y corre sobre varios motores (Claude, Codex, Antigravity, OpenCode, agentes ACP y CLIs a medida).
+Funciona con Claude Code, Codex, OpenCode, Antigravity, Cursor y cualquier cliente MCP; motores: Claude, Codex, agentes ACP o cualquier CLI. Cada cliente tiene su adaptador en [`integrations/`](integrations/README.md).
 
 ![zero trabajando: un pedido, las estaciones y el pull request fundido](docs/demo/zero.gif)
 
-Le pedís trabajo desde el chat de tu cliente de IA (Claude Code, Codex, agy…) o desde la terminal. La fábrica lo especifica, lo construye, lo verifica, lo revisa y lo integra sola, en segundo plano, aunque cierres el chat.
+Le pedís trabajo desde el chat de tu cliente de IA o desde la terminal. La fábrica lo especifica, lo construye, lo verifica, lo revisa y lo integra sola, en segundo plano, aunque cierres el chat.
 
 Es open source (Apache-2.0) y gratuito. Cada uno tiene su propia fábrica: nadie se conecta a la tuya.
 
@@ -102,7 +102,7 @@ A mano, desde el repositorio:
 git clone https://github.com/kaelen-phoenix/zero && cd zero
 npm install && npm run build
 node dist/cli.js init       # crea ~/.zero/zero.factory.yaml y agrega el repo actual como línea
-node dist/cli.js install    # registra zero en Claude Code (y te muestra cómo hacerlo en Codex / OpenCode)
+node dist/cli.js install    # registra zero en Claude Code (y te muestra cómo hacerlo en Codex, OpenCode, Antigravity y Cursor: mirá integrations/)
 node dist/cli.js box setup  # prepara la caja de aislamiento (pide permiso antes de instalar nada)
 ```
 

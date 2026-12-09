@@ -50,14 +50,19 @@ export function installClaude(cmd: ServerCommand, exec: Run = run): InstallRepor
 
 const toml = (s: string) => JSON.stringify(s);
 
-/** Codex and OpenCode configuration formats are not verified on this machine yet, so zero prints them instead of editing files. */
+/** Configuration formats of these clients are not verified on this machine, so zero prints them instead of editing files. Each one has its example under integrations/<client>/. */
 export function manualInstructions(cmd: ServerCommand): InstallReport[] {
   const envToml = Object.keys(cmd.env).length ? `\nenv = { ${Object.entries(cmd.env).map(([k, v]) => `${k} = ${toml(v)}`).join(", ")} }` : "";
-  const codex = `Agregá a ~/.codex/config.toml:\n\n[mcp_servers.zero]\ncommand = ${toml(cmd.command)}\nargs = [${cmd.args.map(toml).join(", ")}]${envToml}`;
-  const opencode = `Agregá a tu opencode.json:\n\n${JSON.stringify({ mcp: { zero: { type: "local", command: [cmd.command, ...cmd.args], enabled: true, ...(Object.keys(cmd.env).length && { environment: cmd.env }) } } }, null, 2)}`;
+  const codex = `Agregá a ~/.codex/config.toml (ejemplo en integrations/codex):\n\n[mcp_servers.zero]\ncommand = ${toml(cmd.command)}\nargs = [${cmd.args.map(toml).join(", ")}]${envToml}`;
+  const opencode = `Agregá a tu opencode.json (ejemplo en integrations/opencode):\n\n${JSON.stringify({ mcp: { zero: { type: "local", command: [cmd.command, ...cmd.args], enabled: true, ...(Object.keys(cmd.env).length && { environment: cmd.env }) } } }, null, 2)}`;
+  const mcpServers = JSON.stringify({ mcpServers: { zero: { command: cmd.command, args: cmd.args, ...(Object.keys(cmd.env).length && { env: cmd.env }) } } }, null, 2);
+  const antigravity = `Agregá a ~/.gemini/antigravity/mcp_config.json (ejemplo en integrations/antigravity):\n\n${mcpServers}`;
+  const cursor = `Agregá a ~/.cursor/mcp.json (ejemplo en integrations/cursor):\n\n${mcpServers}`;
   return [
     { client: "Codex", status: "manual", detail: codex },
     { client: "OpenCode", status: "manual", detail: opencode },
+    { client: "Antigravity", status: "manual", detail: antigravity },
+    { client: "Cursor", status: "manual", detail: cursor },
   ];
 }
 
@@ -67,6 +72,6 @@ export function install(home: FactoryHome, opts: { isAvailable?: (bin: string) =
   const cmd = serverCommand(home, entry);
   const available = opts.isAvailable ?? onPath;
   const reports: InstallReport[] = [];
-  reports.push(available("claude") ? installClaude(cmd, opts.exec) : { client: "Claude Code", status: "manual", detail: "No encontré `claude`; cuando lo instales, corré `zero install` otra vez." });
+  reports.push(available("claude") ? installClaude(cmd, opts.exec) : { client: "Claude Code", status: "manual", detail: "No encontré `claude`; cuando lo instales, corré `zero install` otra vez (el plugin está en integrations/claude-code)." });
   return [...reports, ...manualInstructions(cmd)];
 }

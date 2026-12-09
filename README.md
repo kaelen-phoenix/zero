@@ -8,11 +8,11 @@ English · [Español](README.es.md)
 
 zero is a **lights-out software factory that runs on your machine and ships PRs while you're away**. Tools that improve your interactive session help while you sit at the keyboard; zero works without you: a queue, an isolation box, a pull request at the end and, if you want, several machines working as one factory.
 
-It works with several clients (Claude Code, Codex, agy/Antigravity, OpenCode) and runs on several engines (Claude, Codex, Antigravity, OpenCode, ACP agents and custom CLIs).
+Works with Claude Code, Codex, OpenCode, Antigravity, Cursor and any MCP client; engines: Claude, Codex, ACP agents or any CLI. Each client has its adapter in [`integrations/`](integrations/README.md).
 
 ![zero working: a request, the stations and the merged pull request](docs/demo/zero.gif)
 
-You ask for work from your AI client's chat (Claude Code, Codex, agy…) or from the terminal. The factory specifies it, builds it, verifies it, reviews it and integrates it on its own, in the background, even if you close the chat.
+You ask for work from your AI client's chat or from the terminal. The factory specifies it, builds it, verifies it, reviews it and integrates it on its own, in the background, even if you close the chat.
 
 It is open source (Apache-2.0) and free. Everyone has their own factory: nobody connects to yours.
 
@@ -102,7 +102,7 @@ By hand, from the repository:
 git clone https://github.com/kaelen-phoenix/zero && cd zero
 npm install && npm run build
 node dist/cli.js init       # creates ~/.zero/zero.factory.yaml and adds the current repo as a line
-node dist/cli.js install    # registers zero in Claude Code (and shows you how to do it in Codex / OpenCode)
+node dist/cli.js install    # registers zero in Claude Code (and shows how to do it in Codex, OpenCode, Antigravity and Cursor: see integrations/)
 node dist/cli.js box setup  # prepares the isolation box (asks permission before installing anything)
 ```
 
