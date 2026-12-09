@@ -255,8 +255,8 @@ function autonomousPullRequest(ctx: FactoryContext, title: string, opts: { squas
   } else gitIn(line.repo, "merge", "--no-ff", "-q", "-m", `Merge pull request #7 from o/${branch}`, branch);
   const commit = gitIn(line.repo, "rev-parse", "main");
   const proposal = ctx.store.createProposal({ ...idea(title), line: line.name });
-  const { job } = requestWork(ctx, { text: title, line: line.name, source: { kind: "night-shift", proposal: proposal.id, autonomy: "auto" } });
-  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+  const { job } = requestWork(ctx, { text: title, line: line.name, source: { kind: "initiative", proposal: proposal.id, autonomy: "auto" } });
+  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
   ctx.store.finishJob(job.id, "delivered", { approvals: opts.approvals ?? {}, delivery: { mode: "pull-request", branch, url: `https://github.com/o/r/pull/${opts.number ?? 7}` } });
   return { proposal, jobId: job.id, commit };
 }
@@ -339,8 +339,8 @@ describe("revert detection on pull-request lines", () => {
     gitIn(line.repo, "merge", "--no-ff", "-q", "-m", "zero: local", "zero/local");
     const commit = gitIn(line.repo, "rev-parse", "main");
     const local = ctx.store.createProposal({ ...idea("Local"), line: line.name });
-    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "night-shift", proposal: local.id, autonomy: "auto" } });
-    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "initiative", proposal: local.id, autonomy: "auto" } });
+    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     ctx.store.finishJob(job.id, "delivered", { approvals: {}, delivery: { mode: "merge", branch: "zero/local", commit } });
     gitIn(line.repo, "revert", "-m", "1", "--no-edit", commit);
 
@@ -566,8 +566,8 @@ describe("waiting after a pull request closed without merging", () => {
     gitIn(line.repo, "merge", "--no-ff", "-q", "-m", "zero: local", "zero/local");
     const commit = gitIn(line.repo, "rev-parse", "main");
     const local = ctx.store.createProposal({ ...idea("Local"), line: line.name });
-    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "night-shift", proposal: local.id, autonomy: "auto" } });
-    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "initiative", proposal: local.id, autonomy: "auto" } });
+    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     ctx.store.finishJob(job.id, "delivered", { approvals: {}, delivery: { mode: "merge", branch: "zero/local", commit } });
     gitIn(line.repo, "revert", "-m", "1", "--no-edit", commit);
 

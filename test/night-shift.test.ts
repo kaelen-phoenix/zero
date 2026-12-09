@@ -23,13 +23,13 @@ function factory(over: Record<string, unknown> = {}, start = at(3)) {
   return { ctx, set: (d: Date) => (clock = d) };
 }
 
-const nightJobs = (ctx: FactoryContext) => ctx.store.listJobs().filter((j) => j.source?.kind === "night-shift");
+const nightJobs = (ctx: FactoryContext) => ctx.store.listJobs().filter((j) => j.source?.kind === "initiative");
 
 /** What scout does on a `build`/`auto` line: a proposal approved by the night shift, with its job. */
 function autonomousJob(ctx: FactoryContext, autonomy: "build" | "auto", over: Partial<Pick<Proposal, "researchNote" | "thirdParty">> = {}, line = "demo"): { proposal: Proposal; job: Job } {
   const proposal = ctx.store.createProposal({ ...idea("Agregar /health"), line, ...over });
-  const { job } = requestWork(ctx, { text: "Agregar /health", line, source: { kind: "night-shift", proposal: proposal.id, autonomy } });
-  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+  const { job } = requestWork(ctx, { text: "Agregar /health", line, source: { kind: "initiative", proposal: proposal.id, autonomy } });
+  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
   return { proposal: ctx.store.getProposal(proposal.id)!, job };
 }
 
@@ -58,8 +58,8 @@ describe("proposals by autonomy", () => {
     const { ctx } = factory({ initiative: { autonomy: "build" } });
     await scoutPass(ctx, scouting([idea("Cubrir egress")]).runner, at(3));
     const [p] = ctx.store.listProposals();
-    expect(p).toMatchObject({ status: "approved", decidedBy: "night-shift", jobId: expect.any(String) });
-    expect(ctx.store.getJob(p!.jobId!)).toMatchObject({ status: "queued", line: "tienda", source: { kind: "night-shift", proposal: p!.id, autonomy: "build" } });
+    expect(p).toMatchObject({ status: "approved", decidedBy: "initiative", jobId: expect.any(String) });
+    expect(ctx.store.getJob(p!.jobId!)).toMatchObject({ status: "queued", line: "tienda", source: { kind: "initiative", proposal: p!.id, autonomy: "build" } });
     expect(ctx.store.getJob(p!.jobId!)!.request).toContain("Cubrir egress");
   });
 
@@ -74,7 +74,7 @@ describe("proposals by autonomy", () => {
     const p = ctx.store.createProposal({ ...idea("Algo"), line: "tienda" });
     const { job } = approveProposal(ctx, p.id);
     expect(ctx.store.getProposal(p.id)).toMatchObject({ status: "approved", decidedBy: "owner" });
-    expect(job.source).toEqual({ kind: "night-shift", proposal: p.id });
+    expect(job.source).toEqual({ kind: "initiative", proposal: p.id });
   });
 });
 
@@ -105,7 +105,7 @@ describe("daily cap", () => {
     // The proposal left pending by yesterday's cap is promoted first, and fills today's.
     await scoutPass(ctx, scouting([idea("Tercera")]).runner, at(3, 0, 30));
     expect(nightJobs(ctx)).toHaveLength(2);
-    expect(ctx.store.listProposals().find((p) => p.title === "Segunda")).toMatchObject({ status: "approved", decidedBy: "night-shift" });
+    expect(ctx.store.listProposals().find((p) => p.title === "Segunda")).toMatchObject({ status: "approved", decidedBy: "initiative" });
     for (const j of nightJobs(ctx)) if (j.status === "queued") ctx.store.finishJob(j.id, "delivered");
     ctx.store.deleteKv("scout:tienda");
     await scoutPass(ctx, scouting([idea("Tercera")]).runner, at(3, 0, 30));
@@ -352,8 +352,8 @@ describe("integrating night-shift jobs", () => {
 
 describe("scheduling", () => {
   it("orders owner jobs before the night shift's own", () => {
-    const night = { id: "n", source: { kind: "night-shift", proposal: "p", autonomy: "auto" } } as Job;
-    const approved = { id: "a", source: { kind: "night-shift", proposal: "q" } } as Job;
+    const night = { id: "n", source: { kind: "initiative", proposal: "p", autonomy: "auto" } } as Job;
+    const approved = { id: "a", source: { kind: "initiative", proposal: "q" } } as Job;
     const owner = { id: "o" } as Job;
     expect(ownerFirst([night, approved, owner]).map((j) => j.id)).toEqual(["a", "o", "n"]);
   });

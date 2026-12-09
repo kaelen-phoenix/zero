@@ -151,8 +151,8 @@ describe("monthly report: each delivered job", () => {
     const sources: (JobSource | undefined)[] = [
       undefined,
       { kind: "github-issue", repository: "o/r", number: 12, url: "https://github.com/o/r/issues/12" },
-      { kind: "night-shift", proposal: "p1" },
-      { kind: "night-shift", proposal: "p2", autonomy: "build" },
+      { kind: "initiative", proposal: "p1" },
+      { kind: "initiative", proposal: "p2", autonomy: "build" },
       { kind: "research", note: "n1" },
       { kind: "jira-issue", site: "https://acme.atlassian.net", key: "ABC-7", url: "https://acme.atlassian.net/browse/ABC-7" },
     ];

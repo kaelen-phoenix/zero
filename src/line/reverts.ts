@@ -5,7 +5,7 @@ import { spawnGit, tryGit } from "../shell.js";
 import type { Job, Proposal } from "../state/store.js";
 import { pullRequestOf, recordMergeCommit, type MergeApi } from "./automerge.js";
 
-/** A night-shift integration and what on the base branch would undo it. */
+/** A initiative integration and what on the base branch would undo it. */
 interface Integration {
   job: Job;
   commit?: string;
@@ -15,7 +15,7 @@ interface Integration {
 
 /** A proposal the night shift took and integrated on its own, by merging into the base branch or through a pull request. */
 function autonomousIntegration(ctx: FactoryContext, proposal: Proposal): Integration | undefined {
-  if (proposal.decidedBy !== "night-shift" || !proposal.jobId) return undefined;
+  if (proposal.decidedBy !== "initiative" || !proposal.jobId) return undefined;
   const job = ctx.store.getJob(proposal.jobId);
   // An integration the owner granted at before-integrate is theirs, not the night shift's.
   if (!job || job.status !== "delivered" || job.approvals.integrate === true) return undefined;
@@ -119,7 +119,7 @@ export async function detectReverts(ctx: FactoryContext, merges?: (repository: s
       if (!isReverted(messages, integration)) continue;
       if (!ctx.store.updateProposal(proposal.id, { status: "reverted", note: proposal.note, from: "approved" })) continue;
       reverted++;
-      log.info("the owner reverted a night-shift integration", { line: line.name, proposal: proposal.id, job: integration.job.id, commit: integration.commit });
+      log.info("the owner reverted a initiative integration", { line: line.name, proposal: proposal.id, job: integration.job.id, commit: integration.commit });
       try {
         await ctx.townhall.publish([
           { kind: "lesson", line: line.name, topic: "propuesta revertida", source: "", body: `"${proposal.title}": el turno nocturno la integró solo (trabajo ${integration.job.id}) y quien está a cargo la revirtió en ${line.baseBranch}.` },

@@ -355,7 +355,7 @@ export function requestWork(ctx: FactoryContext, input: RequestInput): RequestRe
       "zero.level": level.level,
       "zero.priority": storedPriority(job),
       ...((input.source?.kind === "github-issue" || input.source?.kind === "linear-issue" || input.source?.kind === "jira-issue") && { "zero.source": input.source.url }),
-      ...(input.source?.kind === "night-shift" && { "zero.night_shift": true, "zero.proposal": input.source.proposal }),
+      ...(input.source?.kind === "initiative" && { "zero.initiative": true, "zero.proposal": input.source.proposal }),
       ...(input.source?.kind === "research" && { "zero.research_note": input.source.note }),
       ...(input.source?.kind === "package" && { "zero.package": `${input.source.package}/${input.source.station}` }),
       ...(input.source?.kind === "security-alert" && { "zero.security_alert": input.source.package, "zero.severity": input.source.severity }),
@@ -1142,10 +1142,10 @@ export async function briefing(ctx: FactoryContext, days = 1): Promise<Briefing>
   const posts = await ctx.townhall.recall({ since: from, limit: Number.MAX_SAFE_INTEGER });
   const status = factoryStatus(ctx);
   const unmerged = status.merges.filter((m) => m.status === "blocked");
-  const autonomous = (j: Job) => j.source?.kind === "night-shift" && Boolean(j.source.autonomy);
+  const autonomous = (j: Job) => j.source?.kind === "initiative" && Boolean(j.source.autonomy);
   const finished = ctx.store
     .listJobs({ status: [...FINAL_STATUSES], limit: -1 })
-    .filter((j) => j.source?.kind === "night-shift" && j.finishedAt && j.finishedAt >= from.toISOString() && j.finishedAt <= to.toISOString())
+    .filter((j) => j.source?.kind === "initiative" && j.finishedAt && j.finishedAt >= from.toISOString() && j.finishedAt <= to.toISOString())
     .reverse();
   const night = {
     proposals: ctx.store.listProposals({ status: ["pending"], since: from }),
@@ -1817,7 +1817,7 @@ export function proposalRequest(proposal: Pick<Proposal, "title" | "why" | "chan
 
 /** The job the night shift opened on its own for a proposal, while it is not finished. */
 function autonomousJob(ctx: FactoryContext, proposal: Proposal): Job | undefined {
-  if (proposal.status !== "approved" || proposal.decidedBy !== "night-shift" || !proposal.jobId) return undefined;
+  if (proposal.status !== "approved" || proposal.decidedBy !== "initiative" || !proposal.jobId) return undefined;
   const job = ctx.store.getJob(proposal.jobId);
   return job && !FINAL_STATUSES.includes(job.status) ? job : undefined;
 }
@@ -1854,7 +1854,7 @@ export interface ProposalLine {
   proposals: ProposalView[];
 }
 
-/** Every proposal of every line, newest first, with the job it became and each line's night-shift autonomy. */
+/** Every proposal of every line, newest first, with the job it became and each line's initiative autonomy. */
 export function proposalsView(ctx: FactoryContext): { research: Autonomy | "off"; lines: ProposalLine[]; away?: FactoryProposal[] } {
   const away = proposalsElsewhere(ctx);
   const all = ctx.store.listProposals().reverse();
@@ -1862,7 +1862,7 @@ export function proposalsView(ctx: FactoryContext): { research: Autonomy | "off"
     const job = p.jobId ? ctx.store.getJob(p.jobId) : undefined;
     const stage: ProposalStage =
       p.status === "pending" ? "pending" : p.status === "rejected" ? "rejected" : p.status === "reverted" ? "reverted" : !job || !FINAL_STATUSES.includes(job.status) ? "building" : job.status === "delivered" ? "delivered" : "ended";
-    return { ...p, stage, job: job && { id: job.id, status: job.status, delivery: job.delivery, question: job.question }, awaitsIntegration: p.decidedBy === "night-shift" && awaitsIntegration(job) };
+    return { ...p, stage, job: job && { id: job.id, status: job.status, delivery: job.delivery, question: job.question }, awaitsIntegration: p.decidedBy === "initiative" && awaitsIntegration(job) };
   };
   const names = [...new Set([...ctx.config.lines.map((l) => l.name), ...all.map((p) => p.line)])];
   return {
@@ -1897,7 +1897,7 @@ export function approveProposal(ctx: FactoryContext, id: string): RequestResult 
       return { job, level: currentLevel(ctx), next: "Vuelve a la cola y se integra según la configuración de la línea." };
     }
     pendingProposal(ctx, id);
-    const result = requestWork(ctx, { text: proposalRequest(proposal!), line: proposal!.line, source: { kind: "night-shift", proposal: id, ...(proposal!.origin && { origin: proposal!.origin }) } });
+    const result = requestWork(ctx, { text: proposalRequest(proposal!), line: proposal!.line, source: { kind: "initiative", proposal: id, ...(proposal!.origin && { origin: proposal!.origin }) } });
     ctx.store.updateProposal(id, { status: "approved", jobId: result.job.id, decidedBy: "owner" });
     return result;
   });

@@ -78,9 +78,9 @@ async function publish(ctx: FactoryContext, line: LineConfig, proposal: Proposal
 function approvalText(ctx: FactoryContext, line: LineConfig, proposal: Proposal): string {
   const job = `\`${proposal.jobId ?? "?"}\``;
   if (ctx.store.getKv(fromGitHubKey(proposal.id))) return `Propuesta aprobada desde GitHub con la etiqueta de trabajo: la fábrica la tomó como trabajo ${job}.`;
-  if (proposal.decidedBy !== "night-shift") return `La persona responsable aprobó esta propuesta: la fábrica la tomó como trabajo ${job}.`;
+  if (proposal.decidedBy !== "initiative") return `La persona responsable aprobó esta propuesta: la fábrica la tomó como trabajo ${job}.`;
   const source = proposal.jobId ? ctx.store.getJob(proposal.jobId)?.source : undefined;
-  const autonomy = source?.kind === "night-shift" ? source.autonomy : undefined;
+  const autonomy = source?.kind === "initiative" ? source.autonomy : undefined;
   const after = autonomy === "auto" ? "se integra sola si pasa todas las estaciones" : "no se integra hasta que la persona responsable la apruebe";
   const ofLine = lineAutonomy(ctx.config, line);
   // The proposal's autonomy may be stricter than the line's (research.autonomy): say where the limit comes from.

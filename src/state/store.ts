@@ -75,7 +75,7 @@ export type JobSource =
    * A proposal of the scout station: approved by the owner (no autonomy), or
    * taken by the night shift on its own under the line's `build` or `auto` autonomy.
    */
-  | { kind: "night-shift"; proposal: string; autonomy?: "build" | "auto"; origin?: ProposalOrigin }
+  | { kind: "initiative"; proposal: string; autonomy?: "build" | "auto"; origin?: ProposalOrigin }
   /** A research note the owner turned into work. */
   | { kind: "research"; note: string }
   /** A package's station asked for it with `ctx.requestJob`. */
@@ -168,7 +168,7 @@ export interface Proposal {
   /** The job an approval opened. */
   jobId?: string;
   /** Who decided it: the owner, or the night shift on its own (line autonomy `build` or `auto`). */
-  decidedBy?: "owner" | "night-shift";
+  decidedBy?: "owner" | "initiative";
   /** The research note it was born from, when scout cited one of the line's notes. */
   researchNote?: string;
   /** Scout said it adds a dependency, a third-party skill, an MCP server or third-party code. */
@@ -589,6 +589,16 @@ export class Store {
     ] as const) {
       if (!noteColumns.has(column)) this.db.exec(`ALTER TABLE research_notes ADD COLUMN ${column} ${type}`);
     }
+    this.renameLegacyInitiative();
+  }
+
+  /** Records written before the night shift became the initiative: jobs' source kind, proposals' decider and kv keys. Idempotent. */
+  private renameLegacyInitiative() {
+    this.db.exec(`
+UPDATE jobs SET source = json_set(source, '$.kind', 'initiative') WHERE json_extract(source, '$.kind') = 'night-shift';
+UPDATE proposals SET decided_by = 'initiative' WHERE decided_by = 'night-shift';
+INSERT OR IGNORE INTO kv (key, value, updated_at) SELECT replace(key, 'night-shift', 'initiative'), value, updated_at FROM kv WHERE key LIKE '%night-shift%';
+DELETE FROM kv WHERE key LIKE '%night-shift%';`);
   }
 
   close() {
@@ -814,7 +824,7 @@ export class Store {
    * the owner rejects work the night shift took on its own, or when it was
    * reverted); false when it no longer was. The job and who decided are kept when not given.
    */
-  updateProposal(id: string, patch: { status: "approved" | "rejected" | "reverted"; note?: string; jobId?: string; decidedBy?: "owner" | "night-shift"; from?: ProposalStatus }): boolean {
+  updateProposal(id: string, patch: { status: "approved" | "rejected" | "reverted"; note?: string; jobId?: string; decidedBy?: "owner" | "initiative"; from?: ProposalStatus }): boolean {
     const r = this.db
       .prepare("UPDATE proposals SET status = ?, decided_at = ?, note = ?, job_id = COALESCE(?, job_id), decided_by = COALESCE(?, decided_by) WHERE id = ? AND status = ?")
       .run(patch.status, this.stamp(), patch.note ?? null, patch.jobId ?? null, patch.decidedBy ?? null, id, patch.from ?? "pending");
@@ -824,7 +834,7 @@ export class Store {
   /** Jobs the night shift opened on its own (with an autonomy) since `since`, across every line. */
   autonomousJobsSince(since: Date): number {
     const row = this.db
-      .prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_at >= ? AND json_extract(source, '$.kind') = 'night-shift' AND json_extract(source, '$.autonomy') IS NOT NULL")
+      .prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_at >= ? AND json_extract(source, '$.kind') = 'initiative' AND json_extract(source, '$.autonomy') IS NOT NULL")
       .get(since.toISOString()) as Row;
     return Number(row.n);
   }
@@ -832,7 +842,7 @@ export class Store {
   /** Jobs the unjam station opened on its own since a moment, across every line (owner approvals left out). */
   unjamJobsSince(since: Date): number {
     const row = this.db
-      .prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_at >= ? AND json_extract(source, '$.kind') = 'night-shift' AND json_extract(source, '$.origin') = 'unjam' AND json_extract(source, '$.autonomy') IS NOT NULL")
+      .prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_at >= ? AND json_extract(source, '$.kind') = 'initiative' AND json_extract(source, '$.origin') = 'unjam' AND json_extract(source, '$.autonomy') IS NOT NULL")
       .get(since.toISOString()) as Row;
     return Number(row.n);
   }

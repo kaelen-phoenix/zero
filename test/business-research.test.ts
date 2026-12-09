@@ -141,7 +141,7 @@ describe("business-born proposals", () => {
     const { ctx } = auto();
     const n = noteOf(ctx, "Skill de tests", false);
     await scoutPass(ctx, scouting([idea("Usar la skill", { researchNote: n.id })]).runner, at(3));
-    expect(ctx.store.listProposals()[0]).toMatchObject({ status: "approved", decidedBy: "night-shift", business: false });
+    expect(ctx.store.listProposals()[0]).toMatchObject({ status: "approved", decidedBy: "initiative", business: false });
   });
 
   it("are never promoted", async () => {
@@ -191,8 +191,8 @@ describe("license, pricing, payments and legal text", () => {
     const head = () => gitIn(repo, "rev-parse", "main").trim();
     const before = head();
     const proposal = ctx.store.createProposal({ ...idea("Agregar /health"), line: "demo" });
-    const { job } = requestWork(ctx, { text: "Agregar /health", line: "demo", source: { kind: "night-shift", proposal: proposal.id, autonomy: "auto" } });
-    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: "Agregar /health", line: "demo", source: { kind: "initiative", proposal: proposal.id, autonomy: "auto" } });
+    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     const agents = fakeAgents({ build: (req) => void writeTree(req.cwd, { LICENSE: "MIT\n", "src/x.ts": "ok" }) });
     const deps: RunnerDeps = { ...ctx, runAgent: agents.runner, box: simulatedBox(agents.runner).box };
     const waiting = await runJob(job.id, deps);

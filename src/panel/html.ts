@@ -616,7 +616,7 @@ const STAGES: [ProposalStage, string][] = [
 
 function proposalCard(p: ProposalView): string {
   const decidable = p.stage === "pending" || p.awaitsIntegration;
-  const by = p.decidedBy === "night-shift" ? "el turno nocturno, solo" : p.decidedBy === "owner" ? "vos" : "";
+  const by = p.decidedBy === "initiative" ? "el turno nocturno, solo" : p.decidedBy === "owner" ? "vos" : "";
   const job = p.job
     ? `<p class="muted">Trabajo <a href="/job/${esc(p.job.id)}">${esc(p.job.id)}</a> · ${esc(p.job.status)}${p.awaitsIntegration ? ` · <span class="warn">construido, espera tu aprobación para integrarse</span>` : ""}${p.job.delivery ? ` · ${p.job.delivery.url ? `<a href="${esc(p.job.delivery.url)}">${esc(describeDelivery(p.job.delivery))}</a>` : esc(describeDelivery(p.job.delivery))}` : ""}</p>`
     : "";

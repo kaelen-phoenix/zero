@@ -274,8 +274,8 @@ describe("proposals as GitHub issues", () => {
     const p = ctx.store.createProposal({ ...idea, line: "demo" });
     const gh = fakeGitHub();
     await syncProposalIssues(ctx, () => gh.api);
-    const { job } = requestWork(ctx, { text: idea.title, line: "demo", source: { kind: "night-shift", proposal: p.id, autonomy: "build" } });
-    ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: idea.title, line: "demo", source: { kind: "initiative", proposal: p.id, autonomy: "build" } });
+    ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     await syncProposalIssues(ctx, () => gh.api);
     const [comment] = gh.ops("comment", 5);
     expect(comment!.body).not.toContain("La persona responsable aprobó");
@@ -294,8 +294,8 @@ describe("proposals as GitHub issues", () => {
     const p = ctx.store.createProposal({ ...idea, line: "demo", researchNote: note.id });
     const gh = fakeGitHub();
     await syncProposalIssues(ctx, () => gh.api);
-    const { job } = requestWork(ctx, { text: idea.title, line: "demo", source: { kind: "night-shift", proposal: p.id, autonomy: "build" } });
-    ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: idea.title, line: "demo", source: { kind: "initiative", proposal: p.id, autonomy: "build" } });
+    ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     await syncProposalIssues(ctx, () => gh.api);
     const [comment] = gh.ops("comment", 5);
     for (const t of ["autonomía de la propuesta", "`build`", "`auto`", "nota de investigación", "research.autonomy", job.id]) expect(comment!.body).toContain(t);
@@ -388,7 +388,7 @@ describe("deciding a proposal from its issue", () => {
 
     const approved = ctx.store.getProposal(p.id)!;
     expect(approved).toMatchObject({ status: "approved", decidedBy: "owner", jobId: expect.any(String), issueTold: "approved" });
-    expect(ctx.store.getJob(approved.jobId!)!.source).toEqual({ kind: "night-shift", proposal: p.id });
+    expect(ctx.store.getJob(approved.jobId!)!.source).toEqual({ kind: "initiative", proposal: p.id });
     expect(gh.ops("comment", 5)).toEqual([{ op: "comment", number: 5, body: expect.stringContaining("desde GitHub") }]);
 
     await syncProposalIssues(ctx, () => gh.api);
@@ -435,8 +435,8 @@ describe("deciding a proposal from its issue", () => {
 
   it("closes the issue once as completed when the job was delivered without a pull request", async () => {
     const { ctx, p, gh } = await published([{ name: "demo", repo: githubRepo(), integrate: "merge", initiative: { autonomy: "build" } }]);
-    const { job } = requestWork(ctx, { text: idea.title, line: "demo", source: { kind: "night-shift", proposal: p.id, autonomy: "build" } });
-    ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: idea.title, line: "demo", source: { kind: "initiative", proposal: p.id, autonomy: "build" } });
+    ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     await syncProposalIssues(ctx, () => gh.api);
     expect(gh.ops("close", 5)).toEqual([]);
 

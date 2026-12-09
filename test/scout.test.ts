@@ -272,14 +272,14 @@ describe("proposals", () => {
     expect(agents.calls[0]!.prompt).toContain("Mejorar Caché");
   });
 
-  it("approves into a queued night-shift job, once", () => {
+  it("approves into a queued initiative job, once", () => {
     const { ctx } = factory();
     const p = ctx.store.createProposal({ ...idea("Cubrir egress"), line: "blog" });
     const r = approveProposal(ctx, p.id);
-    expect(r.job).toMatchObject({ line: "blog", status: "queued", source: { kind: "night-shift", proposal: p.id } });
+    expect(r.job).toMatchObject({ line: "blog", status: "queued", source: { kind: "initiative", proposal: p.id } });
     expect(r.job.request).toContain("Cubrir egress");
     expect(ctx.store.getProposal(p.id)).toMatchObject({ status: "approved", jobId: r.job.id, decidedAt: expect.any(String) });
-    expect(ctx.store.spansForJob(r.job.id).find((s) => s.name === "zero.job")!.attrs["zero.night_shift"]).toBe(true);
+    expect(ctx.store.spansForJob(r.job.id).find((s) => s.name === "zero.job")!.attrs["zero.initiative"]).toBe(true);
     expect(() => approveProposal(ctx, p.id)).toThrow(/ya fue aprobada/);
     expect(() => approveProposal(ctx, "00000000")).toThrow(/No existe la propuesta/);
     expect(ctx.store.listJobs()).toHaveLength(1);

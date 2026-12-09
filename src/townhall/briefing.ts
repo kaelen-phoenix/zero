@@ -12,7 +12,7 @@ import { installBehind, type InstallFreshness } from "../install-freshness.js";
  * jobs it built on its own that wait to be integrated, jobs it integrated on
  * its own, and the other jobs born from a proposal that finished.
  */
-export interface NightShiftReport {
+export interface InitiativeReport {
   proposals: Proposal[];
   built?: Job[];
   integrated?: Job[];
@@ -61,14 +61,14 @@ const jobLabel = (j: Job) => `\`${j.id}\` (${j.line}) ${j.title ?? j.request.spl
  * human and what the network learned. Built from the shared metrics and the
  * townhall, without calling any model.
  */
-export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressSummary, unmerged: { url: string; why?: string }[] = [], night: NightShiftReport = { proposals: [], jobs: [] }, research: ResearchNote[] = [], packages: Job[] = [], alerts: BriefingAlert[] = [], onDemand: BriefingOnDemand = { pending: [], runs: [] }, outages: Outage[] = [], billing: BillingHold[] = [], jams: JamView[] = [], install?: InstallFreshness, selfUpdates: SelfUpdateEntry[] = [], selfUpdateRetry?: SelfUpdateRetry, trains: TrainView[] = []): Briefing {
+export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressSummary, unmerged: { url: string; why?: string }[] = [], night: InitiativeReport = { proposals: [], jobs: [] }, research: ResearchNote[] = [], packages: Job[] = [], alerts: BriefingAlert[] = [], onDemand: BriefingOnDemand = { pending: [], runs: [] }, outages: Outage[] = [], billing: BillingHold[] = [], jams: JamView[] = [], install?: InstallFreshness, selfUpdates: SelfUpdateEntry[] = [], selfUpdateRetry?: SelfUpdateRetry, trains: TrainView[] = []): Briefing {
   const ofKind = (kind: Post["kind"]) => posts.filter((p) => p.kind === kind);
   const day = metrics.to.slice(0, 10);
   const sections: string[] = [];
   const built = night.built ?? [];
   const integrated = night.integrated ?? [];
   if (night.proposals.length || built.length || integrated.length || night.jobs.length) {
-    const proposalOf = (j: Job) => (j.source?.kind === "night-shift" ? j.source.proposal : j.id);
+    const proposalOf = (j: Job) => (j.source?.kind === "initiative" ? j.source.proposal : j.id);
     sections.push(
       [
         "## Turno nocturno",

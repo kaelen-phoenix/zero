@@ -470,7 +470,7 @@ function holdsTitle(ctx: FactoryContext, p: Proposal, now: Date): boolean {
 }
 
 /**
- * One night-shift proposal per `fix` cause, unless the line already has an unjam proposal of that title holding it, or
+ * One initiative proposal per `fix` cause, unless the line already has an unjam proposal of that title holding it, or
  * the cause touches protected paths or asks for new credentials. Each one follows the line's autonomy through
  * `takeOnItsOwn`, within the unjam station's daily cap. The proposal's why is the diagnosis followed by zero's evidence
  * from the cause's jams. The cause records the proposal and its open job.

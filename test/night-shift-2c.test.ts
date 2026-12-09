@@ -39,8 +39,8 @@ function autonomousMerge(ctx: FactoryContext, title: string, approvals: Record<s
   gitIn(line.repo, "merge", "--no-ff", "-q", "-m", `zero: ${title}`, branch);
   const commit = gitIn(line.repo, "rev-parse", "main");
   const proposal = ctx.store.createProposal({ ...idea(title), line: line.name });
-  const { job } = requestWork(ctx, { text: title, line: line.name, source: { kind: "night-shift", proposal: proposal.id, autonomy: "auto" } });
-  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+  const { job } = requestWork(ctx, { text: title, line: line.name, source: { kind: "initiative", proposal: proposal.id, autonomy: "auto" } });
+  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
   ctx.store.finishJob(job.id, "delivered", { approvals, delivery: { mode: "merge", branch, commit } });
   return { proposal, commit };
 }
@@ -130,7 +130,7 @@ describe("scout remembers rejected and reverted", () => {
       set(at(3, i));
       if (i % 2) ctx.store.updateProposal(p.id, { status: "rejected", note: `motivo ${i}`, decidedBy: "owner" });
       else {
-        ctx.store.updateProposal(p.id, { status: "approved", decidedBy: "night-shift" });
+        ctx.store.updateProposal(p.id, { status: "approved", decidedBy: "initiative" });
         ctx.store.updateProposal(p.id, { status: "reverted", from: "approved" });
       }
     }
@@ -153,8 +153,8 @@ describe("promotion of pending proposals", () => {
     raise(ctx, "build");
     await scoutPass(ctx, scouting([]).runner, at(3));
     const stored = ctx.store.getProposal(p.id)!;
-    expect(stored).toMatchObject({ status: "approved", decidedBy: "night-shift", jobId: expect.any(String) });
-    expect(ctx.store.getJob(stored.jobId!)).toMatchObject({ status: "queued", source: { kind: "night-shift", proposal: p.id, autonomy: "build" } });
+    expect(stored).toMatchObject({ status: "approved", decidedBy: "initiative", jobId: expect.any(String) });
+    expect(ctx.store.getJob(stored.jobId!)).toMatchObject({ status: "queued", source: { kind: "initiative", proposal: p.id, autonomy: "build" } });
   });
 
   it("respects maxAutoJobsPerDay, oldest first", async () => {
@@ -206,7 +206,7 @@ describe("promotion of pending proposals", () => {
     const p = ctx.store.createProposal({ ...idea("Bajar un script"), line: "tienda", researchNote: "n1", thirdParty: false });
     raise(ctx, "auto");
     await scoutPass(ctx, scouting([]).runner, at(3));
-    expect(ctx.store.getProposal(p.id)).toMatchObject({ status: "approved", decidedBy: "night-shift" });
+    expect(ctx.store.getProposal(p.id)).toMatchObject({ status: "approved", decidedBy: "initiative" });
   });
 
   it("never promotes third-party proposals", async () => {
@@ -293,7 +293,7 @@ describe("panel research tab", () => {
   it("shows reverted proposals in their own group", async () => {
     const p = await panel();
     const proposal = p.ctx.store.createProposal({ ...idea("Cambiar logs"), line: "tienda" });
-    p.ctx.store.updateProposal(proposal.id, { status: "approved", decidedBy: "night-shift" });
+    p.ctx.store.updateProposal(proposal.id, { status: "approved", decidedBy: "initiative" });
     p.ctx.store.updateProposal(proposal.id, { status: "reverted", from: "approved" });
     expect(proposalsView(p.ctx).lines.flatMap((l) => l.proposals).find((x) => x.id === proposal.id)!.stage).toBe("reverted");
     const html = await (await p.get("/proposals")).text();

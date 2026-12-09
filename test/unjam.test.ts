@@ -392,10 +392,10 @@ describe("fix jobs from unjam", () => {
     const pr = blockedPr(ctx, 1);
     await unjamPass(ctx, diagnosing([fix({ jams: [`pr:${pr.id}`] })]).runner, at(3));
     const [proposal] = unjamProposals(ctx);
-    expect(proposal).toMatchObject({ status: "approved", decidedBy: "night-shift", change: "Arreglá el workflow de android", paths: ["android/app/build.gradle"] });
+    expect(proposal).toMatchObject({ status: "approved", decidedBy: "initiative", change: "Arreglá el workflow de android", paths: ["android/app/build.gradle"] });
     expect(proposal!.why.startsWith("El workflow de android falla\n\nEvidencia:")).toBe(true);
     const job = ctx.store.getJob(proposal!.jobId!)!;
-    expect(job).toMatchObject({ status: "queued", priority: "baja", source: { kind: "night-shift", proposal: proposal!.id, autonomy: "build", origin: "unjam" } });
+    expect(job).toMatchObject({ status: "queued", priority: "baja", source: { kind: "initiative", proposal: proposal!.id, autonomy: "build", origin: "unjam" } });
     expect(readDiagnosis(ctx.store, "tienda")!.causes[0]).toMatchObject({ proposal: proposal!.id, job: job.id });
   });
 
@@ -488,7 +488,7 @@ describe("fix jobs from unjam", () => {
     const { ctx } = factory();
     const proposal = ctx.store.createProposal({ line: "tienda", title: "Arreglar CI", why: "x", change: "y", estimatedUsd: 0, paths: [], origin: "unjam" });
     const { job } = approveProposal(ctx, proposal.id);
-    expect(job.source).toEqual({ kind: "night-shift", proposal: proposal.id, origin: "unjam" });
+    expect(job.source).toEqual({ kind: "initiative", proposal: proposal.id, origin: "unjam" });
   });
 });
 
@@ -864,8 +864,8 @@ describe("missing capabilities", () => {
     const f = refused(ctx);
     await unjamLine(ctx, tienda(ctx), collectJams(ctx, tienda(ctx), at(3)), diagnosing([capability({ jams: [`job:${f.id}`] })]).runner, at(3));
     const [proposal] = onZero(ctx);
-    expect(proposal).toMatchObject({ status: "approved", decidedBy: "night-shift" });
-    expect(ctx.store.getJob(proposal!.jobId!)).toMatchObject({ line: "zero", status: "queued", source: { kind: "night-shift", origin: "unjam" } });
+    expect(proposal).toMatchObject({ status: "approved", decidedBy: "initiative" });
+    expect(ctx.store.getJob(proposal!.jobId!)).toMatchObject({ line: "zero", status: "queued", source: { kind: "initiative", origin: "unjam" } });
   });
 
   it("becomes none for an unknown line or a job that did not stop at spec", async () => {
@@ -885,7 +885,7 @@ describe("missing capabilities", () => {
     const earlier = ctx.store.createProposal({ line: "zero", title: "Agregar exportar a PDF", why: "x", change: "y", estimatedUsd: 0, paths: [], origin: "unjam" });
     const job = ctx.store.createJob({ line: "zero", kind: "request", request: "exportar a PDF", budgetUsd: 1 });
     ctx.store.updateJob(job.id, { status: "failed", reason: `${SPEC_REFUSAL}: This is already done`, finishedAt: at(3, 0, 27).toISOString() });
-    ctx.store.updateProposal(earlier.id, { status: "approved", decidedBy: "night-shift", jobId: job.id });
+    ctx.store.updateProposal(earlier.id, { status: "approved", decidedBy: "initiative", jobId: job.id });
     const f = refused(ctx);
     await unjamLine(ctx, tienda(ctx), collectJams(ctx, tienda(ctx), at(3)), diagnosing([capability({ jams: [`job:${f.id}`] })]).runner, at(3));
     expect(onZero(ctx)).toHaveLength(1);

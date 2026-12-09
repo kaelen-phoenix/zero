@@ -81,7 +81,7 @@ export function touchesLegal(paths: string[]): boolean {
 }
 
 /**
- * Whether a night-shift job may integrate without the owner: `build` always
+ * Whether a initiative job may integrate without the owner: `build` always
  * asks; `auto` continues to the normal level policy.
  */
 export function decideInitiative(autonomy: Autonomy): PolicyDecision {

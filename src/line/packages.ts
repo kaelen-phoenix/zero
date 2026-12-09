@@ -277,7 +277,7 @@ function deliveredJobs(ctx: FactoryContext, since: Date): DeliveredJob[] {
   const repos = ctx.config.lines.map((l) => l.repo);
   const fromBusiness = (job: Job) => {
     const source = job.source;
-    if (source?.kind === "night-shift") return ctx.store.getProposal(source.proposal)?.business ?? false;
+    if (source?.kind === "initiative") return ctx.store.getProposal(source.proposal)?.business ?? false;
     if (source?.kind === "research") return ctx.store.getResearchNote(source.note)?.business ?? false;
     return false;
   };

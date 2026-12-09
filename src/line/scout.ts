@@ -295,9 +295,9 @@ export function takeOnItsOwn(ctx: FactoryContext, line: LineConfig, proposal: Pr
   ctx.store.transaction(() => {
     if (autoJobsLeft(ctx, now) <= 0) return;
     if (proposal.origin === "unjam" && unjamJobsLeft(ctx, now) <= 0) return;
-    const source = { kind: "night-shift" as const, proposal: proposal.id, autonomy, ...(proposal.origin && { origin: proposal.origin }) };
+    const source = { kind: "initiative" as const, proposal: proposal.id, autonomy, ...(proposal.origin && { origin: proposal.origin }) };
     const { job } = requestWork(ctx, { text: proposalRequest(proposal), line: line.name, source });
-    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     log.info("night shift took a proposal on its own", { line: line.name, proposal: proposal.id, job: job.id, autonomy, ...(proposal.origin && { origin: proposal.origin }) });
     opened = job.id;
   });

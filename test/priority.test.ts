@@ -16,7 +16,7 @@ const passes = `node -e "process.exit(0)"`;
 const NOW = new Date("2026-11-09T12:00:00Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
 const PACKAGE = { kind: "package", package: "hello", station: "nota" } as const;
-const NIGHT = { kind: "night-shift", proposal: "p", autonomy: "auto" } as const;
+const NIGHT = { kind: "initiative", proposal: "p", autonomy: "auto" } as const;
 
 /** Only tests that run the daemon get real repositories: every one costs real git calls. */
 function factory(over: Record<string, unknown> = {}, names = ["web"], repo: () => string = () => tempDir("zero-repo-")): FactoryContext {
@@ -40,7 +40,7 @@ describe("priority levels", () => {
     expect(requestWork(ctx, { text: "algo", line: "web" }).job.priority).toBe("media");
     expect(requestWork(ctx, { text: "del paquete", line: "web", source: PACKAGE }).job.priority).toBe("baja");
     expect(requestWork(ctx, { text: "nocturno", line: "web", source: NIGHT }).job.priority).toBe("baja");
-    expect(requestWork(ctx, { text: "aprobado", line: "web", source: { kind: "night-shift", proposal: "q" } }).job.priority).toBe("media");
+    expect(requestWork(ctx, { text: "aprobado", line: "web", source: { kind: "initiative", proposal: "q" } }).job.priority).toBe("media");
   });
 
   it("reads legacy rows with the source-based default", () => {
@@ -99,7 +99,7 @@ describe("queue order", () => {
     const early = { id: "e", priority: "media", createdAt: "2026-11-09T10:00:00Z" } as Job;
     expect(ownerFirst([late, early], NOW).map((j) => j.id)).toEqual(["e", "l"]);
     const night = { id: "n", source: NIGHT } as Job;
-    const approved = { id: "a", source: { kind: "night-shift", proposal: "q" } } as Job;
+    const approved = { id: "a", source: { kind: "initiative", proposal: "q" } } as Job;
     const owner = { id: "o" } as Job;
     expect(ownerFirst([night, approved, owner]).map((j) => j.id)).toEqual(["a", "o", "n"]);
   });

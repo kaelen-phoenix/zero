@@ -15,7 +15,7 @@ export const isPriority = (name: unknown): name is JobPriority => typeof name ==
  */
 export function defaultPriority(source?: JobSource): JobPriority {
   if (source?.kind === "security-alert") return source.severity === "high" || source.severity === "critical" ? "urgente" : "media";
-  return (source?.kind === "night-shift" && Boolean(source.autonomy)) || source?.kind === "package" ? "baja" : "media";
+  return (source?.kind === "initiative" && Boolean(source.autonomy)) || source?.kind === "package" ? "baja" : "media";
 }
 
 export const storedPriority = (job: Pick<Job, "priority" | "source">): JobPriority => job.priority ?? defaultPriority(job.source);
