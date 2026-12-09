@@ -593,17 +593,17 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
 
   // The night shift: while the factory is idle, scout proposes work, the unjam station diagnoses what holds the lines up, research reads the web (once a day per line), the recruiter looks for public agents for the catalog and the
   // packages' stations do their own work, one idle run at a time and never holding up the owner's jobs. They run one after the other because they share
-  // limits.usdPerNight: each computes what is left only after the others' spans are recorded. The packages' stations go last. Shutdown cuts them all but scout short.
+  // limits.usdPerInitiative: each computes what is left only after the others' spans are recorded. The packages' stations go last. Shutdown cuts them all but scout short.
   let idle: Promise<void> | undefined;
   let packagesAt = 0;
   const researchStop = new AbortController();
   const idlePasses = () => {
     // Never two diagnoses at once: the daytime one, or the one asked for, may still be at work.
     if (idle || urgent || unjamming || running.size) return;
-    const scouts = (opts.scout ?? !opts.once) && ctx.config.nightShift !== "off";
-    const unjams = (opts.unjam ?? !opts.once) && ctx.config.unjam !== "off" && ctx.config.nightShift !== "off";
+    const scouts = (opts.scout ?? !opts.once) && ctx.config.initiative !== "off";
+    const unjams = (opts.unjam ?? !opts.once) && ctx.config.unjam !== "off" && ctx.config.initiative !== "off";
     const researches = (opts.research ?? !opts.once) && ctx.config.research !== "off";
-    const recruits = (opts.recruit ?? !opts.once) && ctx.config.recruit !== "off" && ctx.config.nightShift !== "off";
+    const recruits = (opts.recruit ?? !opts.once) && ctx.config.recruit !== "off" && ctx.config.initiative !== "off";
     // Each station decides on its own whether its period is over, so this only keeps the loop from asking on every wake-up.
     const stations = (opts.packages ?? !opts.once) && Boolean(ctx.config.loadedPackages?.stations.length) && Date.now() - packagesAt >= (opts.once ? 0 : INTAKE_MS);
     if (!scouts && !unjams && !researches && !recruits && !stations) return;
@@ -685,7 +685,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
   };
 
   // An unjam run the person in charge asked for: its own background pass, which takes no job slot and waits for no job. Never two diagnoses at
-  // once, and limits.usdPerNight is shared: it waits for the daytime pass to end and runs between the idle run's steps, never along with one.
+  // once, and limits.usdPerInitiative is shared: it waits for the daytime pass to end and runs between the idle run's steps, never along with one.
   let unjamming: Promise<void> | undefined;
   const startUnjamOnDemand = () => {
     if (unjamming || stopping || researchStop.signal.aborted || !(opts.unjamOnDemand ?? !opts.once) || !unjamOnDemandReady(ctx, now())) return unjamming;

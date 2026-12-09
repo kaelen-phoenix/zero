@@ -358,7 +358,7 @@ export interface SpendSlot {
   engine: string;
   /** How they were billed on the machine that made them. */
   billing: "api" | "subscription" | "unknown";
-  /** Whether they count against `limits.usdPerNight`. */
+  /** Whether they count against `limits.usdPerInitiative`. */
   idle: boolean;
   usd: number;
 }

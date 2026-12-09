@@ -53,7 +53,7 @@ function howToDecide(proposal: Proposal, label: string, autonomy: Autonomy): str
   return `Para decidirla desde GitHub (solo personas con permiso de escritura): ponele la etiqueta \`${label}\` para aprobarla, o cerrá el issue sin esa etiqueta para rechazarla. También desde la fábrica: \`zero proposals approve ${proposal.id}\` o \`zero proposals reject ${proposal.id} --note "<motivo>"\`, o desde el panel o el chat.`;
 }
 
-export function proposalIssueBody(proposal: Proposal, line: Pick<LineConfig, "repo" | "issues" | "nightShift">, config: Pick<FactoryConfig, "nightShift" | "research">): string {
+export function proposalIssueBody(proposal: Proposal, line: Pick<LineConfig, "repo" | "issues" | "initiative">, config: Pick<FactoryConfig, "initiative" | "research">): string {
   const files = proposal.paths.length ? proposal.paths.map((p) => `- \`${p}\``).join("\n") : "(sin detalle)";
   const body = [
     `Propuesta del turno nocturno de zero para la línea ${proposal.line}.`,

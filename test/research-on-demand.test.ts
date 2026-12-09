@@ -134,7 +134,7 @@ describe("asking for an express run", () => {
 
 describe("running it", () => {
   it("runs once with jobs running and queued, outside the night shift's hours", async () => {
-    const ctx = factory({ nightShift: { hours: "22:00-06:00" } });
+    const ctx = factory({ initiative: { window: "22:00-06:00" } });
     ctx.store.updateJob(ctx.store.createJob({ line: "tienda", kind: "request", request: "x", budgetUsd: 1 }).id, { status: "running" });
     ctx.store.createJob({ line: "tienda", kind: "request", request: "y", budgetUsd: 1 });
     const agents = researching();
@@ -147,7 +147,7 @@ describe("running it", () => {
   });
 
   it("runs with the night shift off, a zero quota and no research skill", async () => {
-    const ctx = factory({ nightShift: "off", research: { perLinePerDay: 0 } });
+    const ctx = factory({ initiative: "off", research: { perLinePerDay: 0 } });
     ask(ctx);
     await researchOnDemandPass(ctx, researching().runner, at(14));
     expect(ctx.store.listResearchNotes({ line: "tienda" })).toHaveLength(1);
@@ -225,7 +225,7 @@ describe("what holds it back", () => {
 
 describe("the cap of a run", () => {
   it("is research.usdPerRun, whatever is left of the night's", async () => {
-    const ctx = factory({ limits: { usdPerNight: 0.5, usdPerDay: 11 } });
+    const ctx = factory({ limits: { usdPerInitiative: 0.5, usdPerDay: 11 } });
     spend(ctx, "scout", 1);
     const agents = researching();
     ask(ctx);

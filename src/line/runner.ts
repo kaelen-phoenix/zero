@@ -20,7 +20,7 @@ import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFi
 import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
-import { asksBeforeUpdate, decide, decideNightShift, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
+import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
 import { blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
 import { publicText } from "../public-text.js";
 import {
@@ -282,7 +282,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     const refreshProblem = refresh && updateProblem(copy, refresh);
     if (refreshProblem) return await fail(refreshProblem);
     if (!job.approvals.integrate) {
-      const held = nightShiftHold(deps, line, job, copy);
+      const held = initiativeHold(deps, line, job, copy);
       if (held) {
         // The branch reaches the line's repository now, so it survives a rejection even from the box.
         copy.publish();
@@ -681,7 +681,7 @@ function quotaStop(run: AgentRun<unknown>): void {
  * `research.autonomy`, whatever scout said about it. A job whose changes touch
  * the license or legal texts always waits for the owner.
  */
-function nightShiftHold(deps: RunnerDeps, line: LineConfig, job: Job, copy: WorkCopy): string | undefined {
+function initiativeHold(deps: RunnerDeps, line: LineConfig, job: Job, copy: WorkCopy): string | undefined {
   const source = job.source;
   if (source?.kind !== "night-shift" || !source.autonomy) return undefined;
   let autonomy: Autonomy = source.autonomy;
@@ -691,7 +691,7 @@ function nightShiftHold(deps: RunnerDeps, line: LineConfig, job: Job, copy: Work
   const manifest = Boolean(proposal?.researchNote) && touchesManifest(changed);
   if (manifest) autonomy = stricter(autonomy, researchAutonomy(deps.config));
   if (legal) autonomy = "propose";
-  if (decideNightShift(autonomy) !== "ask") return undefined;
+  if (decideInitiative(autonomy) !== "ask") return undefined;
   const why = legal
     ? "Toca la licencia o textos legales"
     : manifest

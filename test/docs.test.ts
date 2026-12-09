@@ -47,7 +47,7 @@ function markdownFiles(dir: string): string[] {
 describe("README in English and Spanish", () => {
   it("explain how Codex is billed in both languages", () => {
     for (const readme of [en, es]) {
-      for (const word of ["ChatGPT", "CODEX_API_KEY", "OPENAI_API_KEY", "usdPerNight", "reservePercent"]) expect(readme).toContain(word);
+      for (const word of ["ChatGPT", "CODEX_API_KEY", "OPENAI_API_KEY", "usdPerInitiative", "reservePercent"]) expect(readme).toContain(word);
     }
   });
 
@@ -414,7 +414,7 @@ describe("several machines and a Linux machine in the cloud", () => {
     expect(machines[0]).not.toMatch(/next step|for now each machine/i);
     expect(machines[1]).not.toMatch(/paso siguiente|próximo paso|por ahora cada máquina/i);
     for (const text of machines) {
-      for (const piece of ["--add-readme", "ZERO_HOME/lines", "platforms", "usdPerNight", "reservePercent", "integrate: pull-request", "0007-fabrica-distribuida.md"]) expect(text, piece).toContain(piece);
+      for (const piece of ["--add-readme", "ZERO_HOME/lines", "platforms", "usdPerInitiative", "reservePercent", "integrate: pull-request", "0007-fabrica-distribuida.md"]) expect(text, piece).toContain(piece);
     }
     expect(machines[0]).toContain("A shared queue");
     expect(machines[1]).toContain("Una cola común");
@@ -677,7 +677,9 @@ describe("AGENTS.md", () => {
   })();
   it.runIf(old !== undefined)("loses no code fragment of the guide it was split from", () => {
     const text = guide();
-    const missing = [...old!.replace(/\r\n/g, "\n").matchAll(/`[^`\n]+`/g)].map((m) => m[0]).filter((f) => !text.includes(f));
+    // Fragments renamed since (night shift → initiative) are looked up under their new names.
+    const renamed = (f: string) => f.replace(/nightShift\.hours/g, "initiative.window").replace(/nightShift/g, "initiative").replace(/usdPerNight/g, "usdPerInitiative");
+    const missing = [...old!.replace(/\r\n/g, "\n").matchAll(/`[^`\n]+`/g)].map((m) => renamed(m[0])).filter((f) => !text.includes(f));
     expect(missing).toEqual([]);
   });
 });

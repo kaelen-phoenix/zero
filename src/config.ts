@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse, parseDocument, type Document } from "yaml";
+import { isMap as isYamlMap, isScalar, isSeq, parse, parseDocument, type Document } from "yaml";
 import { z } from "zod";
 import { BUILT_IN_ENGINES } from "./engines/index.js";
 import { SECRET_NAME } from "./keychain.js";
@@ -46,13 +46,13 @@ export type Autonomy = z.infer<typeof AutonomySchema>;
 const HoursSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/, "use HH:MM-HH:MM, from 00:00 to 23:59");
 
 /** The scout station's own work while the factory is idle, or `off`. */
-const NightShiftSchema = z.union([
+const InitiativeSchema = z.union([
   z.literal("off"),
   z
     .object({
       /** Limits the night shift to these local hours; absent: any time the factory is idle. */
-      hours: HoursSchema.optional(),
-      /** How far proposals go on their own on lines without a `nightShift.autonomy` of their own. */
+      window: HoursSchema.optional(),
+      /** How far proposals go on their own on lines without a `initiative.autonomy` of their own. */
       autonomy: AutonomySchema.default("propose"),
       /** Jobs the night shift opens on its own per local day, across every line; past it, proposals wait for the owner. */
       maxAutoJobsPerDay: z.number().int().min(0).default(3),
@@ -405,11 +405,11 @@ export const LineSchema = z.object({
     .partial()
     .strict()
     .optional(),
-  /** How far the night shift goes on its own on this line; absent: the global `nightShift.autonomy`. */
-  nightShift: z
+  /** How far the night shift goes on its own on this line; absent: the global `initiative.autonomy`. */
+  initiative: z
     .object({
       autonomy: AutonomySchema.optional(),
-      /** This line's pending-proposal cap; absent: the global `nightShift.maxPendingProposals`. */
+      /** This line's pending-proposal cap; absent: the global `initiative.maxPendingProposals`. */
       maxPendingProposals: z.number().int().min(0).optional(),
     })
     .strict()
@@ -483,7 +483,7 @@ export const FactorySchema = z
         /** Share of each subscription window (5 hours, week) the factory leaves to the owner, in percent. 0 = use the whole plan. */
         reservePercent: z.number().min(0).max(99).default(0),
         /** What the idle-time stations (scout, research and the packages' stations) may spend together per night shift period; per-use billing only. */
-        usdPerNight: z.number().nonnegative().default(1),
+        usdPerInitiative: z.number().nonnegative().default(1),
         protectedPaths: z.array(z.string()).default([".github/**", ".zero/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]),
       })
       .prefault({}),
@@ -513,7 +513,7 @@ export const FactorySchema = z
       })
       .prefault({}),
     /** Absent: on, at any hour the factory is idle. */
-    nightShift: NightShiftSchema.default({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 }),
+    initiative: InitiativeSchema.default({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 }),
     /** Absent: on, one note per line with a research skill per day. */
     research: ResearchSchema.default({ topics: [], perLinePerDay: 1, usdPerRun: 2, autonomy: "propose" }),
     /** Absent: on, with the night shift's gates, at most two jobs a day. */
@@ -825,13 +825,13 @@ export function customAgentChain(config: Pick<FactoryConfig, "engine" | "fallbac
 export const AGENT_STATIONS: readonly StationName[] = ["spec", "build", "review", "security", "reply", "scout", "research", "unjam", "recruit"];
 
 /** How far the night shift goes on its own on a line: the line's own setting, else the global one. */
-export function lineAutonomy(config: Pick<FactoryConfig, "nightShift">, line: Pick<LineConfig, "nightShift">): Autonomy {
-  return line.nightShift?.autonomy ?? (config.nightShift === "off" ? "propose" : config.nightShift.autonomy);
+export function lineAutonomy(config: Pick<FactoryConfig, "initiative">, line: Pick<LineConfig, "initiative">): Autonomy {
+  return line.initiative?.autonomy ?? (config.initiative === "off" ? "propose" : config.initiative.autonomy);
 }
 
 /** Pending scout proposals at which the line's scout stops calling the model: the line's own cap, else the global one. */
-export function linePendingCap(config: Pick<FactoryConfig, "nightShift">, line: Pick<LineConfig, "nightShift">): number {
-  return line.nightShift?.maxPendingProposals ?? (config.nightShift === "off" ? 10 : config.nightShift.maxPendingProposals);
+export function linePendingCap(config: Pick<FactoryConfig, "initiative">, line: Pick<LineConfig, "initiative">): number {
+  return line.initiative?.maxPendingProposals ?? (config.initiative === "off" ? 10 : config.initiative.maxPendingProposals);
 }
 
 /** Who authors a line's commits: the line's own setting, else the global one. */
@@ -900,6 +900,50 @@ function dropRetiredKeys(raw: unknown): unknown {
   return raw;
 }
 
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Moves a legacy key to its new name; when both are present the new one wins. */
+function renameKey(obj: Record<string, unknown>, from: string, to: string): void {
+  if (!(from in obj)) return;
+  if (!(to in obj)) obj[to] = obj[from];
+  delete obj[from];
+}
+
+function renameInitiative(owner: Record<string, unknown>): void {
+  renameKey(owner, "nightShift", "initiative");
+  if (isMap(owner.initiative)) renameKey(owner.initiative, "hours", "window");
+}
+
+/** Accepts the keys of earlier versions (`nightShift`, `nightShift.hours`, `limits.usdPerNight`) under their current names. */
+function renameLegacyKeys(raw: unknown): unknown {
+  if (!isMap(raw)) return raw;
+  renameInitiative(raw);
+  if (isMap(raw.limits)) renameKey(raw.limits, "usdPerNight", "usdPerInitiative");
+  for (const line of Array.isArray(raw.lines) ? raw.lines : []) if (isMap(line)) renameInitiative(line);
+  return raw;
+}
+
+/** Rewrites the legacy keys of a factory file to the current names, keeping comments; a migrated file comes back unchanged. */
+export function migrateFactoryDocument(doc: Document): void {
+  const rename = (map: unknown, from: string, to: string): void => {
+    if (!isYamlMap(map)) return;
+    const pair = map.items.find((i) => isScalar(i.key) && i.key.value === from);
+    if (!pair) return;
+    if (map.items.some((i) => isScalar(i.key) && i.key.value === to)) map.items = map.items.filter((i) => i !== pair);
+    else (pair.key as { value: unknown }).value = to;
+  };
+  const initiative = (owner: unknown): void => {
+    rename(owner, "nightShift", "initiative");
+    if (isYamlMap(owner)) rename(owner.get("initiative", true), "hours", "window");
+  };
+  const root = doc.contents;
+  if (!isYamlMap(root)) return;
+  initiative(root);
+  rename(root.get("limits", true), "usdPerNight", "usdPerInitiative");
+  const lines = root.get("lines", true);
+  if (isSeq(lines)) for (const line of lines.items) initiative(line);
+}
+
 export function parseFactory(text: string): FactoryConfig {
   const secret = findSecret(text);
   if (secret) {
@@ -907,7 +951,7 @@ export function parseFactory(text: string): FactoryConfig {
       `zero.factory.yaml contiene algo con forma de credencial (${secret.slice(0, 8)}…). Los secretos no se guardan en la definición de la fábrica: usá variables de entorno o la sesión de cada cliente.`,
     );
   }
-  const result = FactorySchema.safeParse(dropRetiredKeys(parse(text)) ?? {});
+  const result = FactorySchema.safeParse(renameLegacyKeys(dropRetiredKeys(parse(text))) ?? {});
   if (!result.success) {
     const issues = result.error.issues.map((i) => `${i.path.join(".") || "(raíz)"}: ${i.message}`);
     throw new ConfigError(`zero.factory.yaml no es válido:\n- ${issues.join("\n- ")}`);
@@ -924,6 +968,7 @@ export async function loadFactory(path: string): Promise<FactoryConfig> {
 export async function editFactory(path: string, edit: (doc: Document) => void): Promise<FactoryConfig> {
   const doc = parseDocument(await readFile(path, "utf8"));
   edit(doc);
+  migrateFactoryDocument(doc);
   const text = doc.toString();
   const config = parseFactory(text);
   await writeFile(path, text);

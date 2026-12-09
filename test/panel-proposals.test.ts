@@ -17,9 +17,9 @@ async function panel() {
   const ctx = testFactory({
     level: "L2",
     isolation: "worktree",
-    nightShift: { autonomy: "propose" },
+    initiative: { autonomy: "propose" },
     lines: [
-      { name: "tienda", repo: gitRepo(), nightShift: { autonomy: "build" } },
+      { name: "tienda", repo: gitRepo(), initiative: { autonomy: "build" } },
       { name: "blog", repo: gitRepo() },
     ],
   });

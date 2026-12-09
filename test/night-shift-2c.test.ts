@@ -144,10 +144,10 @@ describe("scout remembers rejected and reverted", () => {
 });
 
 describe("promotion of pending proposals", () => {
-  const raise = (ctx: FactoryContext, autonomy: "build" | "auto") => (ctx.config.lines[0]!.nightShift = { autonomy });
+  const raise = (ctx: FactoryContext, autonomy: "build" | "auto") => (ctx.config.lines[0]!.initiative = { autonomy });
 
   it("takes on a pending proposal once the line moves to build", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" } });
     const p = ctx.store.createProposal({ ...idea("Cubrir egress"), line: "tienda" });
     ctx.store.setKv("scout:tienda", at(3).toISOString());
     raise(ctx, "build");
@@ -158,7 +158,7 @@ describe("promotion of pending proposals", () => {
   });
 
   it("respects maxAutoJobsPerDay, oldest first", async () => {
-    const { ctx, set } = factory({ nightShift: { autonomy: "propose", maxAutoJobsPerDay: 1 } });
+    const { ctx, set } = factory({ initiative: { autonomy: "propose", maxAutoJobsPerDay: 1 } });
     const older = ctx.store.createProposal({ ...idea("Primera"), line: "tienda" });
     set(at(3, 1));
     const newer = ctx.store.createProposal({ ...idea("Segunda"), line: "tienda" });
@@ -169,7 +169,7 @@ describe("promotion of pending proposals", () => {
   });
 
   it("leaves propose lines alone", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" } });
     const p = ctx.store.createProposal({ ...idea("Cubrir egress"), line: "tienda" });
     await scoutPass(ctx, scouting([]).runner, at(3));
     expect(ctx.store.getProposal(p.id)!.status).toBe("pending");
@@ -177,12 +177,12 @@ describe("promotion of pending proposals", () => {
 
   it("promotes nothing with the night shift off, outside its hours or with the andon on", async () => {
     const cases = [
-      { nightShift: "off" },
-      { nightShift: { autonomy: "propose", hours: "01:00-05:00" }, now: at(12) },
-      { nightShift: { autonomy: "propose" }, andon: true },
+      { initiative: "off" },
+      { initiative: { autonomy: "propose", window: "01:00-05:00" }, now: at(12) },
+      { initiative: { autonomy: "propose" }, andon: true },
     ] as const;
     for (const c of cases) {
-      const { ctx } = factory({ nightShift: c.nightShift });
+      const { ctx } = factory({ initiative: c.initiative });
       const p = ctx.store.createProposal({ ...idea("Cubrir egress"), line: "tienda" });
       raise(ctx, "auto");
       if ("andon" in c) ctx.store.setKv(ANDON_KEY, "on");
@@ -193,7 +193,7 @@ describe("promotion of pending proposals", () => {
   });
 
   it("keeps a research-born proposal pending under the default research autonomy, even without third party or manifest", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" } });
     const p = ctx.store.createProposal({ ...idea("Bajar un script"), line: "tienda", researchNote: "n1", thirdParty: false });
     raise(ctx, "auto");
     await scoutPass(ctx, scouting([]).runner, at(3));
@@ -202,7 +202,7 @@ describe("promotion of pending proposals", () => {
   });
 
   it("promotes a research-born proposal once research.autonomy allows it", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" }, research: { autonomy: "auto" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" }, research: { autonomy: "auto" } });
     const p = ctx.store.createProposal({ ...idea("Bajar un script"), line: "tienda", researchNote: "n1", thirdParty: false });
     raise(ctx, "auto");
     await scoutPass(ctx, scouting([]).runner, at(3));
@@ -210,7 +210,7 @@ describe("promotion of pending proposals", () => {
   });
 
   it("never promotes third-party proposals", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" }, research: { autonomy: "auto" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" }, research: { autonomy: "auto" } });
     const flagged = ctx.store.createProposal({ ...idea("Agregar librería"), line: "tienda", thirdParty: true });
     const manifest = ctx.store.createProposal({ ...idea("Subir versión"), line: "tienda", paths: ["package.json"] });
     raise(ctx, "auto");

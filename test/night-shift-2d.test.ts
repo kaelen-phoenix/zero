@@ -29,7 +29,7 @@ const scouting = (proposals: unknown[]) => fakeAgents({ scout: () => ({ output: 
 
 function factory(over: Record<string, unknown> = {}, line: Record<string, unknown> = {}) {
   let clock = at(3);
-  const ctx = testFactory({ level: "L2", isolation: "worktree", nightShift: { autonomy: "propose" }, lines: [{ name: "tienda", repo: gitRepo(), ...line }], ...over }, () => clock);
+  const ctx = testFactory({ level: "L2", isolation: "worktree", initiative: { autonomy: "propose" }, lines: [{ name: "tienda", repo: gitRepo(), ...line }], ...over }, () => clock);
   return { ctx, set: (d: Date) => (clock = d) };
 }
 

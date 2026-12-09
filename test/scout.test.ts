@@ -36,7 +36,7 @@ const until = async (cond: () => boolean, ms = 10_000) => {
 };
 
 describe("night shift hours", () => {
-  const shift = (hours?: string) => parseFactory(hours ? `nightShift: { hours: "${hours}" }` : "").nightShift;
+  const shift = (hours?: string) => parseFactory(hours ? `initiative: { window: "${hours}" }` : "").initiative;
   it("wraps past midnight", () => {
     expect(insideHours(shift("22:00-06:00"), at(23, 30))).toBe(true);
     expect(insideHours(shift("22:00-06:00"), at(5, 59))).toBe(true);
@@ -82,8 +82,8 @@ describe("when scout runs", () => {
       busy.ctx.store.updateJob(job.id, { status });
       await scoutPass(busy.ctx, agents.runner, at(3));
     }
-    await scoutPass(factory({ nightShift: "off" }).ctx, agents.runner, at(3));
-    await scoutPass(factory({ nightShift: { hours: "00:00-08:00" } }).ctx, agents.runner, at(12));
+    await scoutPass(factory({ initiative: "off" }).ctx, agents.runner, at(3));
+    await scoutPass(factory({ initiative: { window: "00:00-08:00" } }).ctx, agents.runner, at(12));
     const andon = factory();
     andon.ctx.store.setKv(ANDON_KEY, "on");
     await scoutPass(andon.ctx, agents.runner, at(3));
@@ -102,7 +102,7 @@ describe("when scout runs", () => {
   });
 
   it("with hours, the period is the window", async () => {
-    const { ctx } = factory({ nightShift: { hours: "22:00-06:00" } }, at(23));
+    const { ctx } = factory({ initiative: { window: "22:00-06:00" } }, at(23));
     const agents = scouting([]);
     await scoutPass(ctx, agents.runner, at(23));
     await scoutPass(ctx, agents.runner, at(5, 0, 30));
@@ -126,7 +126,7 @@ describe("when scout runs", () => {
 });
 
 describe("scout spending", () => {
-  it("stops at usdPerNight on per-use billing", async () => {
+  it("stops at usdPerInitiative on per-use billing", async () => {
     const { ctx } = factory();
     spent(ctx, 1);
     const agents = scouting([]);
@@ -171,7 +171,7 @@ describe("scout spending", () => {
   });
 });
 
-describe("what counts against usdPerNight", () => {
+describe("what counts against usdPerInitiative", () => {
   const record = (ctx: ReturnType<typeof factory>["ctx"], agent: string, usd: number, engine: string, quota?: QuotaReport) =>
     ctx.tracer.start(AGENT_SPAN, { attrs: { "gen_ai.agent.name": agent, "zero.engine": engine } }).end("ok", { "zero.cost.usd": usd, ...quotaAttrs(quota) });
   const subscription: QuotaReport = { billing: "subscription", windows: [] };

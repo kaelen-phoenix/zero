@@ -270,7 +270,7 @@ describe("proposals as GitHub issues", () => {
   });
 
   it("never says the owner approved what the night shift took on its own", async () => {
-    const ctx = factory([{ name: "demo", repo: githubRepo(), nightShift: { autonomy: "build" } }]);
+    const ctx = factory([{ name: "demo", repo: githubRepo(), initiative: { autonomy: "build" } }]);
     const p = ctx.store.createProposal({ ...idea, line: "demo" });
     const gh = fakeGitHub();
     await syncProposalIssues(ctx, () => gh.api);
@@ -289,7 +289,7 @@ describe("proposals as GitHub issues", () => {
   });
 
   it("says where the proposal's autonomy comes from when research.autonomy limits it", async () => {
-    const ctx = testFactory({ level: "L2", isolation: "worktree", research: { autonomy: "build" }, lines: [{ name: "demo", repo: githubRepo(), integrate: "pull-request", nightShift: { autonomy: "auto" } }] });
+    const ctx = testFactory({ level: "L2", isolation: "worktree", research: { autonomy: "build" }, lines: [{ name: "demo", repo: githubRepo(), integrate: "pull-request", initiative: { autonomy: "auto" } }] });
     const note = ctx.store.createResearchNote({ line: "demo", topic: "t", findings: "x", sources: ["https://example.com"], serves: "s", maturity: "m" });
     const p = ctx.store.createProposal({ ...idea, line: "demo", researchNote: note.id });
     const gh = fakeGitHub();
@@ -426,7 +426,7 @@ describe("deciding a proposal from its issue", () => {
   });
 
   it("decides nothing from the issue on a build line", async () => {
-    const { ctx, p, gh } = await published([{ name: "demo", repo: githubRepo(), nightShift: { autonomy: "build" } }]);
+    const { ctx, p, gh } = await published([{ name: "demo", repo: githubRepo(), initiative: { autonomy: "build" } }]);
     gh.people.label(5, "owner");
     await syncProposalIssues(ctx, () => gh.api);
     expect(ctx.store.getProposal(p.id)!.status).toBe("pending");
@@ -434,7 +434,7 @@ describe("deciding a proposal from its issue", () => {
   });
 
   it("closes the issue once as completed when the job was delivered without a pull request", async () => {
-    const { ctx, p, gh } = await published([{ name: "demo", repo: githubRepo(), integrate: "merge", nightShift: { autonomy: "build" } }]);
+    const { ctx, p, gh } = await published([{ name: "demo", repo: githubRepo(), integrate: "merge", initiative: { autonomy: "build" } }]);
     const { job } = requestWork(ctx, { text: idea.title, line: "demo", source: { kind: "night-shift", proposal: p.id, autonomy: "build" } });
     ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
     await syncProposalIssues(ctx, () => gh.api);
@@ -467,7 +467,7 @@ describe("the proposal issue says how to decide it", () => {
   });
 
   it("on a build line: a record that closes with the delivery", () => {
-    const ctx = factory([{ name: "demo", repo: githubRepo(), nightShift: { autonomy: "build" } }]);
+    const ctx = factory([{ name: "demo", repo: githubRepo(), initiative: { autonomy: "build" } }]);
     const body = proposalIssueBody(proposal(ctx), ctx.config.lines[0]!, ctx.config);
     expect(body).toContain("es un registro");
     expect(body).toContain("Se cierra con la entrega");

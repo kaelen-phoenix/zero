@@ -197,7 +197,7 @@ describe("the READMEs", () => {
 
   it("describe the command, the chat tool, the form and the cap in their research section", () => {
     for (const text of [section(read("README.md"), "## Research"), section(read("README.es.md"), "## Investigación")]) {
-      for (const word of ["zero investigar ", "--esperar", "zero_investigate", "Investigar ahora", "research.usdPerRun", "usdPerRun: 2", "limits.usdPerNight"]) expect(text).toContain(word);
+      for (const word of ["zero investigar ", "--esperar", "zero_investigate", "Investigar ahora", "research.usdPerRun", "usdPerRun: 2", "limits.usdPerInitiative"]) expect(text).toContain(word);
     }
   });
 });

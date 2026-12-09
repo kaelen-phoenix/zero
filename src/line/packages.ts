@@ -332,8 +332,8 @@ function stationAgent(ctx: FactoryContext, runAgent: AgentRunner, station: Packa
     if (!choice.available) return refused("no hay ningún motor disponible");
     let maxBudgetUsd: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, periodStart(ctx.config.nightShift, now), now, ctx.config);
-      if (left <= 0) return refused("ya se gastó el tope de limits.usdPerNight");
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, periodStart(ctx.config.initiative, now), now, ctx.config);
+      if (left <= 0) return refused("ya se gastó el tope de limits.usdPerInitiative");
       maxBudgetUsd = Math.round(left * 1e6) / 1e6;
     }
     // No repository and nothing left from another call: what the agent knows is what the station wrote in the prompt.

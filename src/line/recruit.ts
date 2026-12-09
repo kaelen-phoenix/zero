@@ -107,7 +107,7 @@ const ownerWork = (store: Store) => activeJobs(store).length > 0;
  */
 export async function recruitPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, signal?: AbortSignal): Promise<number> {
   const recruit = ctx.config.recruit;
-  const shift = ctx.config.nightShift;
+  const shift = ctx.config.initiative;
   if (recruit === "off" || recruit.perPass === 0 || shift === "off" || !insideHours(shift, now)) return 0;
   const last = Date.parse(ctx.store.getKv(RECRUIT_KEY) ?? "");
   if (Number.isFinite(last) && now.getTime() - last < recruit.everyDays * DAY) return 0;
@@ -117,7 +117,7 @@ export async function recruitPass(ctx: FactoryContext, runAgent: AgentRunner, no
   if (!choice.available) return 0;
   let maxBudgetUsd: number | undefined;
   if (choice.billing !== "subscription") {
-    const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, periodStart(shift, now), now, ctx.config);
+    const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, periodStart(shift, now), now, ctx.config);
     if (left <= 0) return 0;
     maxBudgetUsd = Math.round(left * 1e6) / 1e6;
   }

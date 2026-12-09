@@ -755,7 +755,7 @@ const CUT = {
   andon: "la fábrica se detuvo (andon)",
   budget: "se alcanzó el presupuesto",
   engine: "no hay un motor disponible para el destrabador",
-  night: "se alcanzó el límite de gasto nocturno (limits.usdPerNight)",
+  night: "se alcanzó el límite de gasto nocturno (limits.usdPerInitiative)",
 };
 
 /** What makes an `unjamPass` the one the person in charge asked for. */
@@ -777,7 +777,7 @@ const ownerWork = (store: Store) => activeJobs(store).length > 0;
  * Failed jobs whose work is already in are closed first, so they are no jam.
  */
 export async function unjamPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, signal?: AbortSignal, merges?: MergeApiFactory, demand?: UnjamDemand): Promise<string | undefined> {
-  const shift = ctx.config.nightShift;
+  const shift = ctx.config.initiative;
   // Asked for by the person in charge: neither the hours, nor the owner's work, nor the period hold it back, and the period's mark is not its own.
   if (ctx.config.unjam === "off" || (!demand && (shift === "off" || !insideHours(shift, now)))) return undefined;
   const period = periodStart(shift, now);
@@ -802,7 +802,7 @@ export async function unjamPass(ctx: FactoryContext, runAgent: AgentRunner, now:
     if (!choice.available) return CUT.engine;
     let maxBudgetUsd: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, period, now, ctx.config);
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, period, now, ctx.config);
       if (left <= 0) return CUT.night;
       maxBudgetUsd = Math.round(left * 1e6) / 1e6;
     }
@@ -898,7 +898,7 @@ export const unjamUrgentKey = (line: string) => `unjam-urgent:${line}`;
  * The unjam station during the day, outside the idle run and whatever the night shift's hours: a line with a pull
  * request blocked at least `unjam.urgentAfterHours` gets a diagnosis, at most once per that many hours. It never
  * competes with the owner's work: only with the andon off, budget left, an engine for unjam, a free slot under
- * `concurrency` and no queued job above low priority, and with the rest of `limits.usdPerNight` as its cap.
+ * `concurrency` and no queued job above low priority, and with the rest of `limits.usdPerInitiative` as its cap.
  */
 export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, opts: { running: number; signal?: AbortSignal; merges?: MergeApiFactory }): Promise<number> {
   const unjam = ctx.config.unjam;
@@ -928,7 +928,7 @@ export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner
     if (!choice.available) return ran;
     let maxBudgetUsd: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, periodStart(ctx.config.nightShift, now), now, ctx.config);
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, periodStart(ctx.config.initiative, now), now, ctx.config);
       if (left <= 0) return ran;
       maxBudgetUsd = Math.round(left * 1e6) / 1e6;
     }

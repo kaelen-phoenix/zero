@@ -50,7 +50,7 @@ export const ScoutOutput = z.object({
 export type ScoutOutput = z.infer<typeof ScoutOutput>;
 type Idea = ScoutOutput["proposals"][number];
 
-type NightShift = FactoryConfig["nightShift"];
+type Initiative = FactoryConfig["initiative"];
 
 const minutes = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
@@ -59,18 +59,18 @@ const minutes = (hhmm: string) => {
 const window = (hours: string) => hours.split("-").map(minutes) as [number, number];
 
 /** Whether `now` (local time) falls inside the night shift's hours, end excluded; a start later than the end wraps past midnight. */
-export function insideHours(shift: NightShift, now: Date): boolean {
+export function insideHours(shift: Initiative, now: Date): boolean {
   if (shift === "off") return false;
-  if (!shift.hours) return true;
-  const [from, to] = window(shift.hours);
+  if (!shift.window) return true;
+  const [from, to] = window(shift.window);
   const m = now.getHours() * 60 + now.getMinutes();
   return from <= to ? m >= from && m < to : m >= from || m < to;
 }
 
 /** When the period that contains `now` started: the day, or the window when hours are set. Each line is scouted once per period. */
-export function periodStart(shift: NightShift, now: Date): Date {
-  if (shift === "off" || !shift.hours) return startOfDay(now);
-  const [from] = window(shift.hours);
+export function periodStart(shift: Initiative, now: Date): Date {
+  if (shift === "off" || !shift.window) return startOfDay(now);
+  const [from] = window(shift.window);
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Math.floor(from / 60), from % 60);
   if (now.getHours() * 60 + now.getMinutes() < from) start.setDate(start.getDate() - 1);
   return start;
@@ -268,7 +268,7 @@ export function ownerOnly(proposal: Pick<Proposal, "business" | "commercial" | "
  * Business-born, commercial and legal proposals always wait (`ownerOnly`), and so do a performance audit's: the
  * audit never builds without the person in charge.
  */
-export function proposalAutonomy(config: Pick<FactoryConfig, "nightShift" | "research">, line: Pick<LineConfig, "nightShift">, proposal: Pick<Proposal, "researchNote" | "paths" | "business" | "commercial" | "origin">): Autonomy {
+export function proposalAutonomy(config: Pick<FactoryConfig, "initiative" | "research">, line: Pick<LineConfig, "initiative">, proposal: Pick<Proposal, "researchNote" | "paths" | "business" | "commercial" | "origin">): Autonomy {
   if (ownerOnly(proposal) || proposal.origin === "performance") return "propose";
   const own = lineAutonomy(config, line);
   return proposal.researchNote ? stricter(own, researchAutonomy(config)) : own;
@@ -276,7 +276,7 @@ export function proposalAutonomy(config: Pick<FactoryConfig, "nightShift" | "res
 
 /** Autonomous jobs the night shift may still open today, across every line. */
 function autoJobsLeft(ctx: FactoryContext, now: Date): number {
-  const shift = ctx.config.nightShift;
+  const shift = ctx.config.initiative;
   if (shift === "off") return 0;
   return shift.maxAutoJobsPerDay - ctx.store.autonomousJobsSince(startOfDay(now));
 }
@@ -363,7 +363,7 @@ const ownerWork = (store: Store) => activeJobs(store).length > 0;
  * left, every line not yet scouted this period gets one scout run.
  */
 export async function scoutPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, issues?: (repository: string, line: LineConfig) => IssueApi | undefined): Promise<void> {
-  const shift = ctx.config.nightShift;
+  const shift = ctx.config.initiative;
   if (shift === "off" || !insideHours(shift, now)) return;
   if (ctx.store.getKv(ANDON_KEY) === "on") return;
   promotePending(ctx, now);
@@ -379,7 +379,7 @@ export async function scoutPass(ctx: FactoryContext, runAgent: AgentRunner, now:
     if (!choice.available) return;
     let cap: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, period, now, ctx.config);
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, period, now, ctx.config);
       if (left <= 0) return;
       cap = Math.round(left * 1e6) / 1e6;
     }

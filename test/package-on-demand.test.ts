@@ -215,13 +215,13 @@ describe("onDemandPass runs a pending request", () => {
       instructions: true,
       module: `import { writeFileSync } from "node:fs";\nexport async function pass(ctx) { writeFileSync(${JSON.stringify(out)}, JSON.stringify(await ctx.runAgent({ prompt: "p" }))); }`,
     });
-    const ctx = await factory(dir, { limits: { usdPerNight: 0.3 } });
+    const ctx = await factory(dir, { limits: { usdPerInitiative: 0.3 } });
     ctx.tracer.start(AGENT_SPAN, { attrs: { "gen_ai.agent.name": "scout" } }).end("ok", { "zero.cost.usd": 0.3 });
     requestStationRun(ctx, "hello/nota");
     const agents = fakeAgents({});
     await onDemandPass(ctx, agents.runner, new Date());
     expect(agents.calls).toEqual([]);
-    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({ ok: false, text: expect.stringContaining("limits.usdPerNight") });
+    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({ ok: false, text: expect.stringContaining("limits.usdPerInitiative") });
   });
 
   it("records a run that ended fine", async () => {
