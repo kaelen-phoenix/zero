@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { githubRepository } from "./line/integrate.js";
@@ -79,7 +79,14 @@ function newestFile(dir: string): number | undefined {
 }
 
 const samePath = (a: string, b: string) => {
-  const [x, y] = [resolve(a), resolve(b)].map((p) => (process.platform === "win32" ? p.toLowerCase() : p));
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  const [x, y] = [real(a), real(b)].map((p) => (process.platform === "win32" ? p.toLowerCase() : p));
   return x === y;
 };
 

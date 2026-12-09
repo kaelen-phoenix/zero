@@ -197,7 +197,7 @@ describe("motto", () => {
     expect(pkg.description).toBe("An open source software factory that runs on your machine: it turns requests into delivered changes, and you decide where to step back in.");
     expect(hasForbidden(pkg.description)).toBe(false);
     // The package name is an identifier, not prose.
-    expect(pkg.name).toBe("@kaelen/zero");
+    expect(pkg.name).toBe("zero-in-the-loop");
     expect(hasForbidden("Kaelen Global Defence: autonomous agent network. Continuous execution. Zero human intervention required.")).toBe(true);
     expect(hasForbidden("Zero human intervention required")).toBe(true);
     expect(hasForbidden("KAELEN")).toBe(true);
