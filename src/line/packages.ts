@@ -10,6 +10,8 @@ import type { LineConfig, PackageStation } from "../config.js";
 import { log } from "../log.js";
 import { git } from "../shell.js";
 import { FACTORY_IDENTITY } from "../workspace.js";
+import { claimSlot, failoverMachines, failoverTerms, holdsStation, knownHolder, listsMe, markStationBusy, stationSharing } from "../coord/stations.js";
+import { listStationRequests, stationRequestRef, type CoordApi, CoordConflict } from "../coord/protocol.js";
 import { machineIdentity } from "../machine.js";
 import { isInside, packageDataDir, pinnedMachine, warnOnce } from "../packages.js";
 import { REDACTED } from "../secrets.js";
@@ -92,6 +94,14 @@ export interface StationContext {
   upload?: StationUpload;
   /** Unpacks a zip of `dataDir` into a folder of `dataDir` (relative paths are taken from it); refuses the whole archive on links, paths leaving it, encryption, zip64 or too much. Never throws. */
   unzip(zip: string, dest: string): Promise<UnzipOutcome>;
+  /**
+   * Records the attempt with this station's epoch in the coordination, before every external effect: rejects when
+   * the station is no longer this machine's or the coordination cannot be reached, and the station must abort
+   * before the effect. A station with no list of machines has nothing to fence: it resolves.
+   */
+  fence(label: string): Promise<void>;
+  /** Small state that travels with the station (records, last-run marks, attempt journals), by compare-and-swap; writes need the lease. Rejects in a station with no list of machines. */
+  shared: { read(key: string): Promise<{ value: string; version: string } | undefined>; write(key: string, value: string, version?: string): Promise<string> };
 }
 
 /** A package's own job as its stations may read it. */
@@ -634,6 +644,7 @@ function stationContext(ctx: FactoryContext, runAgent: StationContext["runAgent"
     job: (id) => packageJob(ctx, station, id),
     repos: stationRepos(ctx, station, now, signal, dataDir),
     ...(upload && { upload: { ...upload } }),
+    ...stationSharing(ctx, station, now),
     unzip: (zip, dest) => (signal.aborted ? Promise.resolve({ reason: "la pasada ya terminó" }) : stationUnzip(dataDir, packageReposDir(ctx.home, station.package), zip, dest)),
   };
 }
@@ -659,7 +670,9 @@ interface StationTurn {
  * Whether a station may run on this machine: it is pinned to none, or to this one by its name (in any case) or its id.
  * A pin that names no known machine lets it run nowhere.
  */
-export function runsHere(ctx: Pick<FactoryContext, "store" | "config">, station: PackageStation): boolean {
+export function runsHere(ctx: Pick<FactoryContext, "store" | "config"> & { now?: () => Date }, station: PackageStation): boolean {
+  // A list of machines: only the one that holds the lease, as its last check saw it.
+  if (failoverMachines(station).length) return listsMe(station, machineIdentity(ctx.store, ctx.config)) && holdsStation(ctx, station).holds;
   const pinned = pinnedMachine(station.entry, station.name);
   if (pinned === undefined) return true;
   const machine = machineIdentity(ctx.store, ctx.config);
@@ -687,10 +700,21 @@ async function runTurn(ctx: FactoryContext, station: PackageStation, now: Date, 
     return;
   }
   busyStations.add(key);
+  const failover = failoverMachines(station).length > 0;
   try {
+    // The primary waits for the pass to end before it takes the lease back; no mark, no pass.
+    if (failover) {
+      try {
+        await markStationBusy(ctx, station, true, ctx.now?.() ?? now);
+      } catch (err) {
+        log.warn(`${turn.label}: no corre, no se pudo marcar la estación en curso`, { error: String(err) });
+        return;
+      }
+    }
     await runOwnTurn(ctx, station, turn, outer);
   } finally {
     busyStations.delete(key);
+    if (failover) await markStationBusy(ctx, station, false, ctx.now?.() ?? new Date()).catch((err) => log.warn(`${turn.label}: no se pudo marcar la estación libre`, { error: String(err) }));
   }
 }
 
@@ -767,6 +791,9 @@ async function runOwnTurn(ctx: FactoryContext, station: PackageStation, turn: St
     work.catch(() => undefined);
   }
 }
+
+/** A run asked here for a station whose lease another machine holds, until the coordination pass sends it to the holder. */
+export const stationRouteKey = (pkg: string, name: string) => `${stationKey({ package: pkg, name })}:route`;
 
 /** Whether the person in charge asked for a run of this station that has not started yet. */
 const pendingOnDemand = (ctx: FactoryContext, station: PackageStation) => station.onDemand && ctx.store.getKv(stationOnDemandKey(station.package, station.name)) !== undefined;
@@ -880,13 +907,15 @@ interface ScheduleSlot {
 function dueSlots(ctx: FactoryContext, station: PackageStation, now: Date): ScheduleSlot[] {
   const today = startOfDay(now);
   const days = [new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1), today];
+  // A station with a list of machines runs a slot missed in a handover late, within its own margin.
+  const reach = failoverMachines(station).length ? failoverTerms(ctx, station).lateRunMinutes * 60_000 : SCHEDULE_REACH_MS;
   return station.schedule
     .flatMap((at) => {
       const [hours, minutes] = at.split(":").map(Number) as [number, number];
       const done = ctx.store.getKv(stationScheduleKey(station.package, station.name, at));
       return days.map((d): ScheduleSlot => ({ at, day: localDay(d), time: new Date(d.getFullYear(), d.getMonth(), d.getDate(), hours, minutes) })).filter((slot) => {
         const late = now.getTime() - slot.time.getTime();
-        return late >= 0 && late <= SCHEDULE_REACH_MS && !(done && done >= slot.day);
+        return late >= 0 && late <= reach && !(done && done >= slot.day);
       });
     })
     .sort((a, b) => a.time.getTime() - b.time.getTime());
@@ -908,6 +937,8 @@ export async function scheduledPass(ctx: FactoryContext, now: Date, opts: { sign
     for (const { at, day } of dueSlots(ctx, station, now)) {
       if (opts.signal?.aborted) return;
       if (ctx.store.getKv(ANDON_KEY) === "on") return;
+      // The mark that travels: a slot the old holder already ran does not run again, and two holders never both take it.
+      if (failoverMachines(station).length && !(await claimSlot(ctx, station, at, day, now))) continue;
       await runTurn(
         ctx,
         station,
@@ -968,5 +999,40 @@ export async function busyPass(ctx: FactoryContext, runAgent: AgentRunner, now: 
     if (budgetState(ctx.store, ctx.config, now).reached) return;
     if (pendingOnDemand(ctx, station)) continue;
     await runStation(ctx, runAgent, station, now, opts.signal);
+  }
+}
+
+/**
+ * The on-demand runs of stations with a list of machines, through the coordination: a request asked here while another
+ * machine holds the lease goes to the holder, and the holder takes the ones addressed to it. Never throws.
+ */
+export async function routeStationRuns(ctx: FactoryContext, api: CoordApi, now: Date): Promise<void> {
+  const self = machineIdentity(ctx.store, ctx.config).id;
+  for (const station of ctx.config.loadedPackages?.stations ?? []) {
+    if (!failoverMachines(station).length || !station.onDemand || !listsMe(station, machineIdentity(ctx.store, ctx.config))) continue;
+    const { name, package: pkg } = station;
+    try {
+      if (holdsStation(ctx, station).holds) {
+        for (const asked of await listStationRequests(api, pkg, name)) {
+          if (!ctx.store.getKv(stationOnDemandKey(pkg, name))) {
+            ctx.store.setKv(stationOnDemandRequestKey(pkg, name), asked.request ?? "");
+            ctx.store.setKv(stationOnDemandKey(pkg, name), asked.at);
+          }
+          await api.delete(stationRequestRef(pkg, name, asked.from));
+        }
+        continue;
+      }
+      const routed = ctx.store.getKv(stationRouteKey(pkg, name));
+      if (routed === undefined || !knownHolder(ctx.store, station).machine) continue;
+      const record = JSON.parse(routed) as { at: string; request?: string };
+      try {
+        await api.create(stationRequestRef(pkg, name, self), JSON.stringify({ package: pkg, station: name, from: self, at: record.at, ...(record.request && { request: record.request }) }));
+      } catch (err) {
+        if (!(err instanceof CoordConflict)) throw err;
+      }
+      ctx.store.deleteKv(stationRouteKey(pkg, name));
+    } catch (err) {
+      log.warn(`${pkg}/${name}: no se pudo encaminar la corrida a demanda`, { error: String(err), at: now.toISOString() });
+    }
   }
 }

@@ -262,6 +262,18 @@ export const CustomAgentSchema = z
 /** A package name as npm accepts it, optionally scoped; nothing a shell or npm could read as something else. */
 export const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
+/** A machine, or an ordered list of them (failover); a bare name pins as always. */
+const MachineListSchema = z.union([z.string().trim().min(1), z.array(z.string().trim().min(1)).min(1, "la lista de máquinas no puede estar vacía")]);
+
+/** `takeoverMinutes` absent: `distributed.leaseMinutes`. */
+const FailoverSchema = z
+  .object({
+    takeoverMinutes: z.number().positive().optional(),
+    returnToPrimary: z.enum(["when-idle", "never"]).default("when-idle"),
+    lateRunMinutes: z.number().min(0).default(60),
+  })
+  .strict();
+
 /**
  * An installed agent package: where it is, and what the owner lets it do. The
  * engine and the model are chosen here, never by the package's own manifest.
@@ -286,10 +298,12 @@ export const PackageEntrySchema = z
     config: z.unknown().optional(),
     engine: z.string().min(1).optional(),
     model: z.string().min(1).optional(),
-    /** The only machine its stations may run on, by name or id; absent: any. */
-    machine: z.string().trim().min(1).optional(),
+    /** The only machine its stations may run on, by name or id; absent: any. A list is an ordered failover: the first alive one runs them. */
+    machine: MachineListSchema.optional(),
     /** The same for single stations, by name; it wins over `machine`. */
-    machines: z.record(z.string(), z.string().trim().min(1)).optional(),
+    machines: z.record(z.string(), MachineListSchema).optional(),
+    /** How a list of machines hands a station over; absent: the defaults. */
+    failover: FailoverSchema.optional(),
   })
   .strict()
   .refine((p) => (p.path === undefined) !== (p.npm === undefined), "cada paquete lleva exactamente uno de path o npm")
@@ -300,6 +314,7 @@ export const PackageEntrySchema = z
     if (problem) ctx.addIssue({ code: "custom", path: ["channel"], message: problem });
   });
 export type PackageEntry = z.output<typeof PackageEntrySchema>;
+export type Failover = z.output<typeof FailoverSchema>;
 
 /** `zero`: the factory authors its commits. `owner`: the identity git config resolves in the line's repository does; zero stays the committer. */
 export const COMMIT_AUTHORS = ["zero", "owner"] as const;
@@ -669,6 +684,8 @@ export interface PackageStation {
   onDemand: boolean;
   /** Whether its regular `pass` also runs, in its period, while jobs are queued or running (`busyPass`); false: only in the idle pass. */
   whenBusy: boolean;
+  /** Whether it may run on any machine of a list (failover). */
+  portable: boolean;
   /** Absent: nothing can be uploaded to it. Extensions in lower case, with the dot. */
   uploads?: { maxMb: number; extensions: string[] };
   /** Permission to create local git repositories with lines of their own (`ctx.repos`); absent: it cannot. */

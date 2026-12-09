@@ -58,8 +58,8 @@ describe("machine capabilities", () => {
 
   it("reports no box when it is not ready, with public keys only", () => {
     const caps = machineCapabilities(config, { ready: false }, "linux");
-    expect(Object.keys(caps).sort()).toEqual(["box", "engines", "platform"]);
-    expect(caps).toEqual({ platform: "linux", box: false, engines: ["claude", "codex"] });
+    expect(Object.keys(caps).sort()).toEqual(["box", "engines", "leases", "platform"]);
+    expect(caps).toEqual({ platform: "linux", box: false, engines: ["claude", "codex"], leases: true });
     expect(machineCapabilities(config, undefined).box).toBe(false);
   });
 

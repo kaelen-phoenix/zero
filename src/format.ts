@@ -447,7 +447,7 @@ export function formatPackages(l: PackageList, now = new Date()): string {
     if (p.skills.length) out.push(`- skills: ${p.skills.join(", ")}`);
     for (const s of p.stations) {
       const state = !s.allowed ? "no corre" : s.elsewhere ? "no corre en esta máquina" : s.missingSecrets.length ? `espera los secretos ${s.missingSecrets.join(", ")} (\`zero secret set <NOMBRE>\`)` : s.lastRun ? `última pasada ${s.lastRun}` : "todavía no corrió";
-      out.push(`- estación ${s.name}: ${state}${s.machine !== undefined ? ` · fijada a la máquina ${s.machine}` : ""}${s.whenBusy ? " · corre aunque la fábrica esté ocupada" : ""}${s.onDemandPendingSince ? ` · corrida a demanda pendiente desde ${resetTime(s.onDemandPendingSince, now)}${s.onDemandGuest ? `, la pidió ${s.onDemandGuest} (invitado)` : ""}` : ""}${s.lastOnDemand ? ` · última corrida a demanda: ${describeStationRun(s.lastOnDemand, now)}` : ""}`);
+      out.push(`- estación ${s.name}: ${state}${s.machine !== undefined && !s.failover ? ` · fijada a la máquina ${s.machine}` : ""}${s.failover ? ` · ${failoverText(s.failover)}` : ""}${s.whenBusy ? " · corre aunque la fábrica esté ocupada" : ""}${s.onDemandPendingSince ? ` · corrida a demanda pendiente desde ${resetTime(s.onDemandPendingSince, now)}${s.onDemandGuest ? `, la pidió ${s.onDemandGuest} (invitado)` : ""}` : ""}${s.lastOnDemand ? ` · última corrida a demanda: ${describeStationRun(s.lastOnDemand, now)}` : ""}`);
     }
   }
   if (l.problems.length) out.push("", "Problemas:", ...l.problems.map((p) => `- ${packageProblem(p)}`));
@@ -521,6 +521,13 @@ export function installLine(r: InstallFreshness, now = new Date()): string {
   if (behind > 0) parts.push(`le ${behind === 1 ? "falta 1 commit fundido" : `faltan ${behind} commits fundidos`}${r.upstream ? ` de ${r.upstream}` : ""}`);
   if (r.staleBuild) parts.push("la compilación (dist) es más vieja que el código (src); falta `npm run build`");
   return `Instalación atrasada: ${parts.join(" y ")} (revisado ${resetTime(r.checkedAt, now)}).`;
+}
+
+/** Where a station with a list runs and how ready each backup is: "corre en pc-a (época 2) · respaldos: pc-b listo, pc-c no listo (falta X)". */
+export function failoverText(f: NonNullable<PackageList["packages"][number]["stations"][number]["failover"]>): string {
+  const state = (m: (typeof f.machines)[number]) => (m.state === "ready" ? "listo" : m.state === "old" ? "versión vieja (no entiende concesiones)" : m.state === "silent" ? "no listo (sin latidos)" : `no listo${m.missing.length ? ` (falta ${m.missing.join(", ")})` : ""}`);
+  const backups = f.machines.filter((m) => m.role === "backup");
+  return `corre en ${f.holder ?? f.machines.find((m) => m.role === "holder")?.name ?? "ninguna todavía"}${f.epoch !== undefined ? ` (época ${f.epoch})` : ""}${backups.length ? ` · respaldos: ${backups.map((m) => `${m.name} ${state(m)}`).join(", ")}` : ""}${f.warning ? ` · AVISO: ${f.warning}` : ""}`;
 }
 
 /** One machine of a distributed factory: "pc-vieja · viva · último latido 10:05 · trabajos abc12345". */
@@ -714,6 +721,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
     out.push(`Máquinas:${s.machines.length ? "" : " todavía sin latidos"}`);
     for (const m of s.machines) out.push(`- ${machineLine(m, now)}`);
   }
+  for (const w of s.failoverWarnings ?? []) out.push(`AVISO: ${w}`);
   if (s.linesAway?.length) out.push("Líneas que no están en esta máquina:", ...s.linesAway.map((l) => `- ${lineAwayLine(l)}`));
   if (s.sent?.length) out.push("Para otras máquinas:", ...s.sent.map((e) => `- ${sentLine(e)}`));
   out.push(budgetLine(s.budget, now));

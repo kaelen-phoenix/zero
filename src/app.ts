@@ -24,6 +24,7 @@ import { acquirePackageUpdateLock, attemptOf, isAutomaticUpdate, packageRunUnder
 import { pidAlive } from "./leftovers.js";
 import { aheadText, installedVersion, lookForRelease, pinProblem, stableReleases, tagRef, type StableLook } from "./package-channel.js";
 import { isGitSource, parseGitSource, pinnedTo, stableChannelProblem } from "./package-source.js";
+import { failoverMachines, failoverView, type FailoverView } from "./coord/stations.js";
 import { entryName, factoryConfig, isInside, loadPackages, MANIFEST, packageDataDir, packageFolder, pinnedMachine, readManifest, withPackages, type PackageManifest } from "./packages.js";
 import { dataFile, readTabData, tabFile, visibleItems, type TabData, type TabItem } from "./package-tabs.js";
 import { answerJob, approveJob, type Decision } from "./line/answer.js";
@@ -41,7 +42,7 @@ import type { AlertEntry } from "./intake/security-alerts.js";
 import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia, type PullRequestState } from "./line/automerge.js";
 import { githubToken } from "./line/integrate.js";
 import { signedMerges } from "./signature.js";
-import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
+import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationRouteKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
 import { drillFiles, runDrill, specPath, type DrillDeps, type DrillResult } from "./line/drill.js";
 import { archiveLine } from "./line/archive.js";
 import { discardJob } from "./line/discard.js";
@@ -88,6 +89,8 @@ const BEAT_FRESH_MS = 15_000;
 export interface FactoryContext extends LedgerDeps {
   home: FactoryHome;
   secrets: SecretStore;
+  /** The coordination the stations with a list of machines fence and share state through; undefined: none reachable now (they do not run). */
+  stationCoord?: () => CoordApi | undefined;
 }
 
 export async function openFactory(home: FactoryHome = factoryHome(), now?: () => Date): Promise<FactoryContext> {
@@ -555,6 +558,8 @@ export interface FactoryStatus {
   github?: GithubStatus;
   /** Every machine of a distributed factory as the last coordination pass saw them; absent without `distributed`. */
   machines?: MachineView[];
+  /** Stations with a list of machines that have no ready backup. */
+  failoverWarnings?: string[];
   /** The unfinished and lately finished jobs of every machine, each once (see `factoryView`); absent while this machine is the only one. */
   jobs?: FactoryJob[];
   /** What was decided or asked for here for other machines, on its way or lately ended; absent with none. */
@@ -1009,6 +1014,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const { merges, outages, billing } = mergeViews(ctx);
   const installFreshness = readInstallFreshness(ctx.store);
   const byHand = packagesToApplyByHand(ctx, now);
+  const failoverWarnings = ctx.config.loadedPackages?.stations.flatMap((st) => failoverView(ctx, st, readMachines(ctx.store) ?? [])?.warning ?? []) ?? [];
   return {
     level: effectiveLevel(ctx.config, box.availability),
     isolation: ctx.config.isolation,
@@ -1027,6 +1033,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     ...(installBehind(installFreshness) && { install: installFreshness }),
     github: githubStatus(ctx.store, now),
     ...(ctx.config.distributed && { machines: readMachines(ctx.store) ?? [], linesAway: linesAway(ctx) }),
+    ...(failoverWarnings.length && { failoverWarnings }),
     ...(jobs && { jobs }),
     ...(sent.length && { sent }),
     box,
@@ -3357,6 +3364,8 @@ export interface PackageStationView {
   machine?: string;
   /** Whether that machine is another one, so it does not run here. */
   elsewhere?: true;
+  /** Where a station with a list of machines runs, its epoch and each backup's readiness. */
+  failover?: FailoverView;
 }
 
 /** A package's tab as the panel's menu links it. */
@@ -3489,6 +3498,7 @@ export function packageList(ctx: FactoryContext): PackageList {
           const pendingGuest = pendingSince !== undefined ? readStationGuest(ctx, p.name, name)?.name : undefined;
           const lastOnDemand = station?.onDemand ? readStationRun(ctx, p.name, name) : undefined;
           const machine = pinnedMachine(p.entry, name);
+          const failover = station && failoverView(ctx, station, readMachines(ctx.store) ?? []);
           return {
             name,
             allowed: Boolean(station),
@@ -3501,6 +3511,7 @@ export function packageList(ctx: FactoryContext): PackageList {
             ...(station?.whenBusy && { whenBusy: true as const }),
             ...(machine !== undefined && { machine }),
             ...(station && !runsHere(ctx, station) && { elsewhere: true as const }),
+            ...(failover && { failover }),
           };
         }),
       };
@@ -3528,7 +3539,7 @@ export function requestStationRun(ctx: FactoryContext, ref: string, now = new Da
 
 /** Why a station cannot take another on-demand run: one is pending. */
 function pendingRunProblem(ctx: FactoryContext, pkg: string, name: string): { ok: false; reason: string } | undefined {
-  const pending = ctx.store.getKv(stationOnDemandKey(pkg, name));
+  const pending = ctx.store.getKv(stationOnDemandKey(pkg, name)) ?? ctx.store.getKv(stationRouteKey(pkg, name));
   return pending === undefined ? undefined : { ok: false, reason: `ya hay una corrida a demanda pendiente de ${pkg}/${name}, pedida el ${pending}` };
 }
 
@@ -3543,7 +3554,7 @@ function stationForRun(ctx: FactoryContext, ref: string, now: Date): { station: 
   if (!known.stations.includes(name)) return { ok: false, reason: `el paquete ${pkg} no tiene una estación "${name}"` };
   const station = loaded.stations.find((s) => s.package === pkg && s.name === name);
   if (!station) return { ok: false, reason: `la estación ${pkg}/${name} no puede correr: mirá los problemas en zero package list` };
-  if (!runsHere(ctx, station)) return { ok: false, reason: `la estación ${pkg}/${name} está fijada a la máquina ${pinnedMachine(station.entry, name)} y esta es ${machineIdentity(ctx.store, ctx.config).name}: pedila desde esa máquina` };
+  if (!runsHere(ctx, station) && !failoverMachines(station).length) return { ok: false, reason: `la estación ${pkg}/${name} está fijada a la máquina ${pinnedMachine(station.entry, name)} y esta es ${machineIdentity(ctx.store, ctx.config).name}: pedila desde esa máquina` };
   if (!station.onDemand) return { ok: false, reason: `la estación ${pkg}/${name} no acepta corridas a demanda: su manifiesto no declara onDemand: true` };
   const pending = pendingRunProblem(ctx, pkg, name);
   if (pending) return pending;
@@ -3562,6 +3573,14 @@ function askStationRun(ctx: FactoryContext, ref: string, now: Date, request: str
   const pkg = station.package;
   const name = station.name;
   const key = stationOnDemandKey(pkg, name);
+  if (!runsHere(ctx, station)) {
+    // The holder of the lease runs it: a file or a guest's run cannot travel through the coordination.
+    if (upload || guest) return { ok: false, reason: `la estación ${pkg}/${name} corre en la máquina que tiene su concesión: ${upload ? "subí el archivo" : "pedí la corrida"} desde esa máquina` };
+    const routedAt = now.toISOString();
+    const asked = request === undefined ? "" : stationText(request, ctx, station);
+    ctx.store.setKv(stationRouteKey(pkg, name), JSON.stringify({ at: routedAt, ...(asked && { request: asked }) }));
+    return { ok: true, text: `Corrida a demanda de ${pkg}/${name} pedida: se envía a la máquina que tiene la estación y corre allí en su próxima pasada.`, requestedAt: routedAt };
+  }
   // Cleaned like a station's own request: it reaches third-party code.
   const text = request === undefined ? "" : stationText(request, ctx, station);
   const requestedAt = now.toISOString();
@@ -3607,6 +3626,7 @@ export async function uploadToStation(ctx: FactoryContext, ref: string, file: { 
   if (!("station" in found)) return found;
   const { station } = found;
   const label = `${station.package}/${station.name}`;
+  if (!runsHere(ctx, station)) return { ok: false, reason: `la estación ${label} corre en la máquina que tiene su concesión: subí el archivo desde esa máquina` };
   if (!station.uploads) return { ok: false, reason: `la estación ${label} no acepta archivos: su manifiesto no declara uploads` };
   const name = uploadName(file.name);
   const ext = extname(name).toLowerCase();

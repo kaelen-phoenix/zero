@@ -83,6 +83,30 @@ export interface MachineRecord {
   at: string;
   capabilities: MachineCapabilities;
   jobs: string[];
+  /** Whether this machine can run each station of a list, by `<package>/<station>`; absent from machines that do not publish it. */
+  stations?: Record<string, StationReadiness>;
+}
+
+/** What a machine of a station's list publishes about running it: ready, or what it lacks (a secret's name, `--permitir-codigo`, the package). */
+export interface StationReadiness {
+  ready: boolean;
+  missing: string[];
+  version?: string;
+}
+
+const MAX_READINESS = 200;
+
+/** The readiness a heartbeat carries, only the well-formed entries and never more than a bounded number. */
+function readReadiness(v: unknown): Record<string, StationReadiness> | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const out: Record<string, StationReadiness> = {};
+  for (const [key, raw] of Object.entries(v).slice(0, MAX_READINESS)) {
+    const r = raw as Record<string, unknown> | null;
+    if (!r || typeof r !== "object" || typeof r.ready !== "boolean" || !Array.isArray(r.missing) || !r.missing.every(isName) || r.missing.length > 50) continue;
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(key)) continue;
+    out[key] = { ready: r.ready, missing: [...r.missing], ...(isName(r.version) && { version: r.version }) };
+  }
+  return out;
 }
 
 export interface MachineView extends MachineRecord {
@@ -117,8 +141,15 @@ const readClaim = (ref: CoordRef | undefined): ClaimRecord | undefined =>
       (v.released === undefined || (v.released === true && typeof v.status === "string" && /^[a-z]{1,20}$/.test(v.status))),
   );
 
-const readMachine = (ref: CoordRef | undefined): MachineRecord | undefined =>
-  parse<MachineRecord>(ref, (v) => typeof v.id === "string" && typeof v.name === "string" && typeof v.at === "string" && Array.isArray(v.jobs) && typeof v.capabilities === "object" && v.capabilities !== null);
+const readMachine = (ref: CoordRef | undefined): MachineRecord | undefined => {
+  const v = parse<MachineRecord>(ref, (r) => typeof r.id === "string" && typeof r.name === "string" && typeof r.at === "string" && Array.isArray(r.jobs) && typeof r.capabilities === "object" && r.capabilities !== null);
+  if (!v) return undefined;
+  // Strict on what leases and readiness say: anything but `true` is a machine that does not understand them.
+  const { leases, ...caps } = v.capabilities;
+  const stations = readReadiness((v as { stations?: unknown }).stations);
+  const { stations: _raw, ...rest } = v;
+  return { ...rest, capabilities: { ...caps, ...(leases === true && { leases: true as const }) }, ...(stations && { stations }) };
+};
 
 function within(at: string, now: Date, leaseMinutes: number): boolean {
   const t = Date.parse(at);
@@ -633,13 +664,14 @@ export async function probeCoord(api: CoordApi, id: string): Promise<ProbeResult
 }
 
 /** Writes this machine's heartbeat: public fields only. */
-export async function heartbeat(api: CoordApi, machine: MachineIdentity, capabilities: MachineCapabilities, jobs: string[], now: Date): Promise<MachineRecord> {
+export async function heartbeat(api: CoordApi, machine: MachineIdentity, capabilities: MachineCapabilities, jobs: string[], now: Date, stations?: Record<string, StationReadiness>): Promise<MachineRecord> {
   const record: MachineRecord = {
     id: machine.id,
     name: machine.name,
     at: now.toISOString(),
-    capabilities: { platform: capabilities.platform, box: capabilities.box, engines: [...capabilities.engines] },
+    capabilities: { platform: capabilities.platform, box: capabilities.box, engines: [...capabilities.engines], ...(capabilities.leases && { leases: true as const }) },
     jobs: [...jobs],
+    ...(stations && Object.keys(stations).length && { stations }),
   };
   await api.write(machineRef(machine.id), JSON.stringify(record));
   return record;
@@ -704,4 +736,237 @@ export function memoryCoord(): CoordApi & { calls: string[]; refs: Map<string, C
       refs.delete(name);
     },
   };
+}
+
+/** Package and station names, and shared-state keys, as they may appear in a ref name. */
+const STATION_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
+const validSegment = (v: string): boolean => STATION_SEGMENT.test(v) && !v.includes("..") && !v.endsWith(".lock") && !v.endsWith(".");
+
+/** Largest value a station may keep in shared state: small records, last-run marks, attempt journals. */
+export const STATION_STATE_MAX_BYTES = 16 * 1024;
+
+function stationSegments(pkg: string, station: string): void {
+  if (!validSegment(pkg) || !validSegment(station)) throw new Error(`nombre de paquete o estación inválido para la coordinación: ${pkg}/${station}`);
+}
+
+/** The lease of a package's station. Never a prefix of another ref: git refs cannot nest. */
+export const stationRef = (pkg: string, station: string): string => `stations/${pkg}/${station}`;
+/** One shared-state value of a station, under its own prefix so it never nests under the lease. */
+export const stationStateRef = (pkg: string, station: string, key: string): string => `stationstate/${pkg}/${station}/${key}`;
+
+/** Who runs a station now: `epoch` rises on every change of holder; `at` is the holder's last renewal. */
+export interface StationLease {
+  package: string;
+  station: string;
+  machine: string;
+  epoch: number;
+  at: string;
+  /** The holder is in the middle of a pass: the primary does not take the lease back now. */
+  busy?: true;
+  /** The last external effect the holder announced with its epoch. */
+  attempt?: { at: string; label: string };
+}
+
+export function readStationLease(ref: CoordRef | undefined): StationLease | undefined {
+  const v = parse<StationLease>(
+    ref,
+    (r) =>
+      typeof r.package === "string" &&
+      typeof r.station === "string" &&
+      isId(r.machine) &&
+      Number.isSafeInteger(r.epoch) &&
+      (r.epoch as number) >= 1 &&
+      isTime(r.at) &&
+      (r.busy === undefined || r.busy === true) &&
+      (r.attempt === undefined ||
+        (typeof r.attempt === "object" && r.attempt !== null && isTime((r.attempt as Record<string, unknown>).at) && typeof (r.attempt as Record<string, unknown>).label === "string")),
+  );
+  return v && ref && ref.name === stationRef(v.package, v.station) ? v : undefined;
+}
+
+/** The station's lease as it stands; undefined when missing or unreadable. */
+export async function readStationLeaseOf(api: CoordApi, pkg: string, station: string): Promise<StationLease | undefined> {
+  stationSegments(pkg, station);
+  return readStationLease(await api.read(stationRef(pkg, station)));
+}
+
+/** The machine tried to act with an epoch that is no longer the station's: it must abort before the effect. */
+export class StationFenced extends Error {
+  constructor(
+    readonly station: string,
+    readonly epoch: number,
+  ) {
+    super(`la estación ${station} ya no es de esta máquina (época ${epoch}): se aborta antes del efecto`);
+    this.name = "StationFenced";
+  }
+}
+
+export interface StationLeaseOptions {
+  package: string;
+  station: string;
+  /** Ids of the machines of the list, in order of preference. */
+  machines: string[];
+  /** This machine's id. */
+  self: string;
+  takeoverMinutes: number;
+  returnToPrimary: "when-idle" | "never";
+  now: Date;
+}
+
+export interface StationLeaseResult {
+  /** This machine holds the lease after the pass: it may run the station. */
+  holds: boolean;
+  lease?: StationLease;
+  /** The pass changed the holder to this machine. */
+  took?: boolean;
+}
+
+const leaseData = (o: Pick<StationLeaseOptions, "package" | "station" | "now">, machine: string, epoch: number, keep: Partial<StationLease> = {}): string =>
+  JSON.stringify({ package: o.package, station: o.station, machine, epoch, at: o.now.toISOString(), ...keep } satisfies StationLease);
+
+/**
+ * One lease pass of this machine for one station: creates the lease, renews it
+ * when held, or takes it over (epoch + 1, conditional on the tip read) when the
+ * holder has not beat for `takeoverMinutes`, or when a higher-ranked machine is
+ * back and the station is idle. A machine outside the list never holds it; a
+ * lease that does not read is never taken (fails closed).
+ */
+export async function stationLeasePass(api: CoordApi, o: StationLeaseOptions): Promise<StationLeaseResult> {
+  stationSegments(o.package, o.station);
+  if (!o.machines.includes(o.self)) return { holds: false };
+  const name = stationRef(o.package, o.station);
+  const settle = async (took: boolean): Promise<StationLeaseResult> => {
+    const lease = readStationLease(await api.read(name));
+    return { holds: lease?.machine === o.self, lease, took: took && lease?.machine === o.self };
+  };
+  const current = await api.read(name);
+  if (!current) {
+    try {
+      await api.create(name, leaseData(o, o.self, 1));
+      return settle(true);
+    } catch (err) {
+      if (err instanceof CoordConflict) return settle(false);
+      throw err;
+    }
+  }
+  const lease = readStationLease(current);
+  if (!lease) return { holds: false };
+  let move: { epoch: number; keep: Partial<StationLease> } | undefined;
+  if (lease.machine === o.self) {
+    move = { epoch: lease.epoch, keep: { ...(lease.busy ? { busy: true as const } : {}), ...(lease.attempt ? { attempt: lease.attempt } : {}) } };
+  } else {
+    const rank = (id: string) => o.machines.indexOf(id);
+    const listed = rank(lease.machine) >= 0;
+    let alive = within(lease.at, o.now, o.takeoverMinutes);
+    if (!alive && listed) {
+      const beat = readMachine(await api.read(machineRef(lease.machine)));
+      alive = beat !== undefined && within(beat.at, o.now, o.takeoverMinutes);
+    }
+    const outranks = listed && rank(o.self) < rank(lease.machine);
+    if (!alive || !listed || (outranks && o.returnToPrimary === "when-idle" && !lease.busy)) move = { epoch: lease.epoch + 1, keep: {} };
+  }
+  if (!move) return { holds: false, lease };
+  try {
+    await api.update(name, leaseData(o, o.self, move.epoch, move.keep), current.sha);
+  } catch (err) {
+    if (err instanceof CoordConflict) return settle(false);
+    throw err;
+  }
+  return settle(move.epoch !== lease.epoch);
+}
+
+/** Moves the lease from the tip read while it still names `self` at `epoch`; fenced when it does not. */
+async function updateHeldLease(api: CoordApi, pkg: string, station: string, self: string, epoch: number, change: (lease: StationLease) => StationLease): Promise<void> {
+  stationSegments(pkg, station);
+  const name = stationRef(pkg, station);
+  for (let tries = 0; tries < 3; tries++) {
+    const ref = await api.read(name);
+    const lease = readStationLease(ref);
+    if (!ref || !lease || lease.machine !== self || lease.epoch !== epoch) throw new StationFenced(`${pkg}/${station}`, epoch);
+    try {
+      await api.update(name, JSON.stringify(change(lease)), ref.sha);
+      return;
+    } catch (err) {
+      // Only the holder's own renewal can move it from under us: read again and recheck the epoch.
+      if (!(err instanceof CoordConflict)) throw err;
+    }
+  }
+  throw new StationFenced(`${pkg}/${station}`, epoch);
+}
+
+/**
+ * Records an attempt in the coordination before an external effect. Rejects with
+ * StationFenced when the epoch is no longer the station's, and with whatever the
+ * coordination throws when it cannot be reached: the station aborts either way.
+ */
+export async function recordStationAttempt(api: CoordApi, o: { package: string; station: string; self: string; epoch: number; label: string; now: Date }): Promise<void> {
+  await updateHeldLease(api, o.package, o.station, o.self, o.epoch, (l) => ({ ...l, at: o.now.toISOString(), attempt: { at: o.now.toISOString(), label: o.label.slice(0, 200) } }));
+}
+
+/** Marks the holder as in the middle of a pass (or idle again), so the primary waits for idle. */
+export async function setStationBusy(api: CoordApi, o: { package: string; station: string; self: string; epoch: number; busy: boolean; now: Date }): Promise<void> {
+  await updateHeldLease(api, o.package, o.station, o.self, o.epoch, (l) => {
+    const { busy: _busy, ...rest } = l;
+    return { ...rest, at: o.now.toISOString(), ...(o.busy ? { busy: true as const } : {}) };
+  });
+}
+
+/** A shared-state value and the version (the ref's tip) a write must start from. */
+export interface StationValue {
+  value: string;
+  version: string;
+}
+
+/** The shared state of one station, fenced by the lease: writes from a machine that does not hold it are refused. */
+export interface StationState {
+  read(key: string): Promise<StationValue | undefined>;
+  /** Creates the key (`version` undefined) or moves it from `version`; CoordConflict when it moved. Returns the new version. */
+  write(key: string, value: string, version?: string): Promise<string>;
+}
+
+export function stationState(api: CoordApi, o: { package: string; station: string; self: string; epoch: number }): StationState {
+  stationSegments(o.package, o.station);
+  const ref = (key: string): string => {
+    if (!validSegment(key)) throw new Error(`clave de estado compartido inválida: ${key}`);
+    return stationStateRef(o.package, o.station, key);
+  };
+  return {
+    async read(key) {
+      const found = await api.read(ref(key));
+      return found && { value: found.data, version: found.sha };
+    },
+    async write(key, value, version) {
+      const name = ref(key);
+      if (Buffer.byteLength(value) > STATION_STATE_MAX_BYTES) throw new Error(`el valor de ${key} supera el límite de ${STATION_STATE_MAX_BYTES} bytes`);
+      const lease = readStationLease(await api.read(stationRef(o.package, o.station)));
+      if (!lease || lease.machine !== o.self || lease.epoch !== o.epoch) throw new StationFenced(`${o.package}/${o.station}`, o.epoch);
+      return version === undefined ? api.create(name, value) : api.update(name, value, version);
+    },
+  };
+}
+
+/** An on-demand run asked on a machine that does not hold the lease, waiting for the holder to pick it up. */
+export const stationRequestRef = (pkg: string, station: string, machine: string): string => `stationreq/${pkg}/${station}/${machine}`;
+
+export interface StationRequest {
+  package: string;
+  station: string;
+  /** The machine that was asked. */
+  from: string;
+  at: string;
+  request?: string;
+}
+
+export function readStationRequest(ref: CoordRef | undefined): StationRequest | undefined {
+  const v = parse<StationRequest>(
+    ref,
+    (r) => typeof r.package === "string" && typeof r.station === "string" && isId(r.from) && isTime(r.at) && (r.request === undefined || (typeof r.request === "string" && r.request.length <= 4000)),
+  );
+  return v && ref && ref.name === stationRequestRef(v.package, v.station, v.from) ? v : undefined;
+}
+
+/** The requests waiting for this station's holder. */
+export async function listStationRequests(api: CoordApi, pkg: string, station: string): Promise<StationRequest[]> {
+  stationSegments(pkg, station);
+  return (await api.list(`stationreq/${pkg}/${station}/`)).flatMap((ref) => readStationRequest(ref) ?? []);
 }
