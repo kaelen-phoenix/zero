@@ -148,7 +148,7 @@ function originLabel(job: Job): string {
     case "jira-issue":
       return `Issue de Jira ${job.source.key}`;
     case "initiative":
-      return job.source.autonomy ? "Propuesta que el turno nocturno tomó por su cuenta" : "Propuesta del turno nocturno aprobada por la persona responsable";
+      return job.source.autonomy ? "Propuesta que la iniciativa tomó por su cuenta" : "Propuesta de la iniciativa aprobada por la persona responsable";
     case "research":
       return "Investigación";
     case "package":

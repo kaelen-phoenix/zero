@@ -15,7 +15,7 @@ export const pausedProblem = (line: string) => `la línea "${line}" está en pau
 
 /**
  * Queued or running jobs that keep the factory busy: queued jobs of a paused line wait for it to resume,
- * so they never hold back other lines' work, the night shift or the daytime unjam.
+ * so they never hold back other lines' work, the initiative or the daytime unjam.
  */
 export function activeJobs(store: Store, status: ("queued" | "running")[] = ["queued", "running"]): Job[] {
   const paused = new Map<string, boolean>();

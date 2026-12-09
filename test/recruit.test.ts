@@ -69,7 +69,7 @@ describe("when the recruiter runs", () => {
     expect(agents.calls).toHaveLength(2);
   });
 
-  it("steps aside for queued or running work, the andon, off and the night shift off", async () => {
+  it("steps aside for queued or running work, the andon, off and the initiative off", async () => {
     const agents = recruiting();
     for (const status of ["queued", "running"] as const) {
       const busy = factory();

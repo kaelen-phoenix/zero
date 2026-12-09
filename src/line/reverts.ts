@@ -5,7 +5,7 @@ import { spawnGit, tryGit } from "../shell.js";
 import type { Job, Proposal } from "../state/store.js";
 import { pullRequestOf, recordMergeCommit, type MergeApi } from "./automerge.js";
 
-/** A initiative integration and what on the base branch would undo it. */
+/** An initiative integration and what on the base branch would undo it. */
 interface Integration {
   job: Job;
   commit?: string;
@@ -13,11 +13,11 @@ interface Integration {
   pr?: { repository: string; number: number };
 }
 
-/** A proposal the night shift took and integrated on its own, by merging into the base branch or through a pull request. */
+/** A proposal the initiative took and integrated on its own, by merging into the base branch or through a pull request. */
 function autonomousIntegration(ctx: FactoryContext, proposal: Proposal): Integration | undefined {
   if (proposal.decidedBy !== "initiative" || !proposal.jobId) return undefined;
   const job = ctx.store.getJob(proposal.jobId);
-  // An integration the owner granted at before-integrate is theirs, not the night shift's.
+  // An integration the owner granted at before-integrate is theirs, not the initiative's.
   if (!job || job.status !== "delivered" || job.approvals.integrate === true) return undefined;
   if (job.delivery?.mode === "merge") return job.delivery.commit ? { job, commit: job.delivery.commit } : undefined;
   if (job.delivery?.mode === "pull-request" && job.delivery.url) {
@@ -94,7 +94,7 @@ function isReverted(messages: string, it: Integration): boolean {
 }
 
 /**
- * Marks as `reverted` the proposals the night shift integrated on its own when
+ * Marks as `reverted` the proposals the initiative integrated on its own when
  * the line's base branch has a commit that reverts them: the message `git
  * revert` writes for their merge (or squash) commit, or the one GitHub's
  * Revert button writes for their pull request. Leaves the lesson in the
@@ -119,10 +119,10 @@ export async function detectReverts(ctx: FactoryContext, merges?: (repository: s
       if (!isReverted(messages, integration)) continue;
       if (!ctx.store.updateProposal(proposal.id, { status: "reverted", note: proposal.note, from: "approved" })) continue;
       reverted++;
-      log.info("the owner reverted a initiative integration", { line: line.name, proposal: proposal.id, job: integration.job.id, commit: integration.commit });
+      log.info("the owner reverted an initiative integration", { line: line.name, proposal: proposal.id, job: integration.job.id, commit: integration.commit });
       try {
         await ctx.townhall.publish([
-          { kind: "lesson", line: line.name, topic: "propuesta revertida", source: "", body: `"${proposal.title}": el turno nocturno la integró solo (trabajo ${integration.job.id}) y quien está a cargo la revirtió en ${line.baseBranch}.` },
+          { kind: "lesson", line: line.name, topic: "propuesta revertida", source: "", body: `"${proposal.title}": la iniciativa la integró solo (trabajo ${integration.job.id}) y quien está a cargo la revirtió en ${line.baseBranch}.` },
         ]);
       } catch (err) {
         log.warn("cannot record the revert in the townhall", { proposal: proposal.id, error: String(err) });

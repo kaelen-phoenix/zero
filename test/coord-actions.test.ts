@@ -444,7 +444,7 @@ describe("deciding a proposal of another machine", () => {
     await pass(a, coord);
     expect(a.store.listJobs()).toHaveLength(1);
     expect(decisions(coord)).toEqual([]);
-    // Nor one the night shift took on its own meanwhile.
+    // Nor one the initiative took on its own meanwhile.
     const taken = a.store.createProposal({ line: "tienda", title: "Otra", why: "x", change: "y", estimatedUsd: 1, paths: [] });
     const { job } = requestWork(a, { text: "Otra", source: { kind: "initiative", proposal: taken.id, autonomy: "build" } });
     a.store.updateProposal(taken.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });

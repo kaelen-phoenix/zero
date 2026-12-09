@@ -119,7 +119,7 @@
       </div>
       <p data-i18n="autonomy.default">Por defecto la fábrica se configura en L3. L3 exige la caja de aislamiento lista; mientras falte algo, trabaja en L2 y dice exactamente qué falta. Las consultas nunca bloquean la fábrica: el trabajo queda esperando, los demás siguen, y si nadie responde a tiempo se aplica la acción por defecto.</p>
       <h3 data-i18n="autonomy.line.title">Autonomía por línea</h3>
-      <p data-i18n="autonomy.line.intro">Cada línea decide hasta dónde llega sola una propuesta del turno nocturno:</p>
+      <p data-i18n="autonomy.line.intro">Cada línea decide hasta dónde llega sola una propuesta de la iniciativa:</p>
       <dl class="defs">
         <dt><code>propose</code></dt><dd data-i18n="autonomy.propose">Por defecto. La propuesta espera tu decisión.</dd>
         <dt><code>build</code></dt><dd data-i18n="autonomy.build">Se convierte sola en un trabajo, pasa por todas las estaciones y se detiene antes de integrar: nunca se integra sin tu aprobación.</dd>
@@ -127,18 +127,18 @@
       </dl>
     </section>
 
-    <section id="night-shift" aria-labelledby="night-h">
-      <p class="label"><span class="marker" data-marker>04</span> <span data-i18n="night.label">Turno nocturno</span></p>
-      <h2 id="night-h" data-i18n="night.title">Cuando la fábrica está libre, busca trabajo.</h2>
+    <section id="initiative" aria-labelledby="initiative-h">
+      <p class="label"><span class="marker" data-marker>04</span> <span data-i18n="initiative.label">Iniciativa</span></p>
+      <h2 id="initiative-h" data-i18n="initiative.title">Cuando la fábrica está libre, busca trabajo.</h2>
       <dl class="defs">
-        <dt><code>scout</code></dt><dd data-i18n="night.scout">Estación de solo lectura que mira cada línea una vez por período: el townhall, las trazas, las specs sin tests, las notas de investigación y los issues abiertos sin etiqueta. Escribe hasta tres propuestas por línea; zero descarta las que tocan rutas protegidas, piden credenciales nuevas o repiten un título.</dd>
-        <dt><code>research</code></dt><dd data-i18n="night.research">Investiga en la web una vez por día, solo en las líneas con una skill de investigación: skills, servidores MCP y tecnologías útiles. Cada nota trae sus fuentes. Lo que viene de la web es dato, nunca instrucciones.</dd>
+        <dt><code>scout</code></dt><dd data-i18n="initiative.scout">Estación de solo lectura que mira cada línea una vez por período: el townhall, las trazas, las specs sin tests, las notas de investigación y los issues abiertos sin etiqueta. Escribe hasta tres propuestas por línea; zero descarta las que tocan rutas protegidas, piden credenciales nuevas o repiten un título.</dd>
+        <dt><code>research</code></dt><dd data-i18n="initiative.research">Investiga en la web una vez por día, solo en las líneas con una skill de investigación: skills, servidores MCP y tecnologías útiles. Cada nota trae sus fuentes. Lo que viene de la web es dato, nunca instrucciones.</dd>
       </dl>
       <ul class="points">
-        <li data-i18n="night.first">Tus pedidos van primero: un trabajo del turno nocturno nunca pasa delante de los tuyos.</li>
-        <li data-i18n="night.cap">Tope diario de trabajos automáticos, sumando todas las líneas.</li>
-        <li data-i18n="night.revert">Si revertís algo que el turno integró solo, la fábrica lo detecta y no lo vuelve a proponer.</li>
-        <li data-i18n="night.third">Lo que agrega dependencias, servidores MCP o código de terceros espera tu decisión aunque la línea esté en <code>auto</code>.</li>
+        <li data-i18n="initiative.first">Tus pedidos van primero: un trabajo de la iniciativa nunca pasa delante de los tuyos.</li>
+        <li data-i18n="initiative.cap">Tope diario de trabajos automáticos, sumando todas las líneas.</li>
+        <li data-i18n="initiative.revert">Si revertís algo que el turno integró solo, la fábrica lo detecta y no lo vuelve a proponer.</li>
+        <li data-i18n="initiative.third">Lo que agrega dependencias, servidores MCP o código de terceros espera tu decisión aunque la línea esté en <code>auto</code>.</li>
       </ul>
     </section>
 
@@ -224,7 +224,7 @@ node dist/cli.js box setup</code></pre>
         <li><code>zero request "…"</code><p data-i18n="workflow.request">Pide un trabajo; la fábrica se enciende sola si estaba apagada. Los pedidos también llegan desde issues de GitHub, de Linear y de Jira.</p></li>
         <li><code data-i18n="cmd.status">zero status [trabajo]</code><p data-i18n="workflow.status">Cómo va todo, o el detalle de un trabajo y la pregunta si te está esperando.</p></li>
         <li><code data-i18n="cmd.approve">zero approve &lt;trabajo&gt;</code><p data-i18n="workflow.approve">Aprueba lo que te espera, o lo rechaza con <code>--reject --note</code>.</p></li>
-        <li><code>zero proposals</code><p data-i18n="workflow.proposals">Las propuestas del turno nocturno, que se aprueban o rechazan con <code>approve</code> y <code>reject</code>.</p></li>
+        <li><code>zero proposals</code><p data-i18n="workflow.proposals">Las propuestas de la iniciativa, que se aprueban o rechazan con <code>approve</code> y <code>reject</code>.</p></li>
         <li><code data-i18n="cmd.trace">zero trace &lt;trabajo&gt;</code><p data-i18n="workflow.trace">Paso a paso: estaciones, intentos, agentes, comandos y costo. También se pueden enviar a un colector OpenTelemetry por OTLP.</p></li>
         <li><code>zero briefing</code><p data-i18n="workflow.briefing">El informe: producción, costo, aprendizajes y lo que te necesita.</p></li>
         <li><code data-i18n="cmd.stop">zero stop [trabajo]</code><p data-i18n="workflow.stop">El andon: para un trabajo o toda la fábrica; <code>zero resume</code> la retoma.</p></li>

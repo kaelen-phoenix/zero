@@ -13,7 +13,7 @@ const en = read("README.md");
 const es = read("README.es.md");
 
 const AREAS = [
-  "core", "daemon", "production-line", "auto-merge", "night-shift", "packages", "engines",
+  "core", "daemon", "production-line", "auto-merge", "initiative", "packages", "engines",
   "panel", "reports", "box-and-egress", "intake", "distributed", "self-update", "site",
 ];
 const areaFiles = () => readdirSync(new URL("../docs/agents/", import.meta.url)).filter((f) => f.endsWith(".md"));
@@ -252,10 +252,10 @@ describe("documentation up to date", () => {
       section(en, "## Next steps"), section(en, "## Where it is going"),
     ];
     for (const text of upcoming) {
-      expect(text).not.toMatch(/Turno nocturno|Night shift/i);
+      expect(text).not.toMatch(/Iniciativa|Initiative/i);
       expect(text).not.toMatch(/Skills asignables|assignable skills/i);
     }
-    expect(es).not.toContain("Turno nocturno (en camino)");
+    expect(es).not.toContain("Iniciativa (en camino)");
   });
 
   it("documents OTLP export as available in both READMEs", () => {
@@ -436,8 +436,8 @@ describe("agent packages", () => {
       for (const piece of ["zero-package.yaml", "interface: 1", "allowCode", "zero package add", "export async function pass", "ctx.runAgent", "ctx.deliveredJobs", "ctx.requestJob", "perLinePerDay", "schedule:", "export async function scheduled"]) expect(body, piece).toContain(piece);
     }
     const order = (text: string, a: string, b: string) => expect(text.indexOf(a)).toBeLessThan(text.indexOf(b));
-    order(en, "## Agent packages", "## Night shift");
-    order(es, "## Paquetes de agentes", "## Turno nocturno");
+    order(en, "## Agent packages", "## Initiative");
+    order(es, "## Paquetes de agentes", "## Iniciativa");
     expect(section(en, "## Agent packages")).toMatch(/your user's permissions/);
     expect(section(es, "## Paquetes de agentes")).toMatch(/permisos de tu usuario/);
   });
@@ -678,7 +678,7 @@ describe("AGENTS.md", () => {
   it.runIf(old !== undefined)("loses no code fragment of the guide it was split from", () => {
     const text = guide();
     // Fragments renamed since (night shift → initiative) are looked up under their new names.
-    const renamed = (f: string) => f.replace(/nightShift\.hours/g, "initiative.window").replace(/nightShift/g, "initiative").replace(/usdPerNight/g, "usdPerInitiative");
+    const renamed = (f: string) => f.replace(/nightShift\.hours/g, "initiative.window").replace(/nightShift/g, "initiative").replace(/usdPerNight/g, "usdPerInitiative").replace(/night-shift/g, "initiative");
     const missing = [...old!.replace(/\r\n/g, "\n").matchAll(/`[^`\n]+`/g)].map((m) => renamed(m[0])).filter((f) => !text.includes(f));
     expect(missing).toEqual([]);
   });

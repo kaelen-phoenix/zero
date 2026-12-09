@@ -36,7 +36,7 @@ async function panel() {
 
 const idea = (line: string, title: string) => ({ line, title, why: "falla seguido", change: "agregar tests", estimatedUsd: 0.5, paths: ["src/x.ts"] });
 
-/** A proposal the night shift took on its own, with its job. */
+/** A proposal the initiative took on its own, with its job. */
 function autonomous(ctx: FactoryContext, title: string) {
   const p = ctx.store.createProposal(idea("tienda", title));
   const { job } = requestWork(ctx, { text: title, line: "tienda", source: { kind: "initiative", proposal: p.id, autonomy: "build" } });

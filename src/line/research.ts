@@ -169,7 +169,7 @@ const ownerWork = (store: Store) => activeJobs(store).length > 0;
  * Research while the factory is idle: each research skill of each line gets
  * at most one run and its own note quota per local day, the pairs researched
  * least recently first (so the ones a short pass skipped go first the next
- * day), with the night shift's gates and its shared spending cap.
+ * day), with the initiative's gates and its shared spending cap.
  */
 export async function researchPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, signal?: AbortSignal): Promise<void> {
   const research = ctx.config.research;
@@ -354,7 +354,7 @@ async function investigate(ctx: FactoryContext, line: LineConfig, topic: string,
 
 /**
  * The research run the person in charge asked for, whatever the factory is doing: one call on one line about their
- * topic, with its own cap and none of the night shift's hours, quotas or skills. The request goes right before the run
+ * topic, with its own cap and none of the initiative's hours, quotas or skills. The request goes right before the run
  * so it never runs twice, and its record is written with it and again when the run ends.
  */
 export async function researchOnDemandPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, opts: { signal?: AbortSignal } = {}): Promise<void> {

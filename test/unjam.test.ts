@@ -68,7 +68,7 @@ describe("unjam station", () => {
     expect(rule("EBUSY")).toContain("`machine`");
     expect(rule("several times")).toContain("`fix`");
     expect(rule("several times")).toContain("retries");
-    const docs = readFileSync(new URL("../docs/agents/night-shift.md", import.meta.url), "utf8");
+    const docs = readFileSync(new URL("../docs/agents/initiative.md", import.meta.url), "utf8");
     expect(docs).toContain("`flaky-test`");
     expect(docs).toContain("EBUSY");
   });
@@ -387,7 +387,7 @@ describe("fix jobs from unjam", () => {
   const lineOf = (ctx: Ctx) => ctx.config.lines[0]!;
   const unjamProposals = (ctx: Ctx) => ctx.store.listProposals({ line: "tienda" }).filter((p) => p.origin === "unjam");
 
-  it("on a build line opens a low-priority night-shift job of origin unjam", async () => {
+  it("on a build line opens a low-priority initiative job of origin unjam", async () => {
     const { ctx } = factory({ initiative: { autonomy: "build" } });
     const pr = blockedPr(ctx, 1);
     await unjamPass(ctx, diagnosing([fix({ jams: [`pr:${pr.id}`] })]).runner, at(3));
@@ -992,7 +992,7 @@ describe("unjam during the day", () => {
     return ctx.store.updateJob(job.id, { status: "running" });
   };
 
-  it("runs with jobs running, outside the night shift's hours, when a pull request is blocked for hours", async () => {
+  it("runs with jobs running, outside the initiative's hours, when a pull request is blocked for hours", async () => {
     const { ctx } = factory({ concurrency: 2, initiative: { window: "22:00-06:00" } }, at(14));
     stuck(ctx, at(14));
     runningJob(ctx);

@@ -48,7 +48,7 @@ export async function decisionsPass(ctx: FactoryContext, api: CoordApi, machine:
 async function applyDecision(ctx: FactoryContext, record: DecisionRecord, machine: MachineIdentity, claims: Map<string, ClaimRecord>): Promise<boolean> {
   const { target, decision, note } = record;
   if ("proposal" in target) {
-    // Only a pending one: what the night shift built on its own is decided through its job's question.
+    // Only a pending one: what the initiative built on its own is decided through its job's question.
     if (ctx.store.getProposal(target.proposal)?.status !== "pending") return false;
     if (decision === "approve") approveProposal(ctx, target.proposal);
     else await rejectProposal(ctx, target.proposal, note);

@@ -101,7 +101,7 @@ const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
  * The recruiter while the factory is idle: at most once every
- * `recruit.everyDays` days, with the night shift's gates and its shared
+ * `recruit.everyDays` days, with the initiative's gates and its shared
  * spending cap. What it finds only enters the catalog; adding an agent is
  * always the person in charge's call, whatever the line's autonomy.
  */

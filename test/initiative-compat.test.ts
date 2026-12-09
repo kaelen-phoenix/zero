@@ -79,3 +79,15 @@ describe("the coordination wire", () => {
     expect(b.store.getJob(job.id)?.source).toMatchObject({ kind: "initiative", proposal: "pp" });
   });
 });
+
+describe("the old name is gone from visible texts", () => {
+  it("only the migration and the wire constants keep it", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const out = execFileSync(
+      "grep",
+      ["-rEil", "night[- ]?shift|turno (de )?noct|turno (de )?noche|nocturno", "src", "agents", "site", "README.md", "README.es.md", "AGENTS.md", "docs/agents"],
+      { encoding: "utf8" },
+    ).split("\n").filter(Boolean).sort();
+    expect(out).toEqual(["src/config.ts", "src/coord/protocol.ts", "src/coord/queue.ts", "src/state/store.ts"]);
+  });
+});

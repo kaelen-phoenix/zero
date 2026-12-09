@@ -237,7 +237,7 @@ describe("merge commit of pull requests", () => {
 });
 
 /**
- * What a pull-request line looks like after GitHub merged the night shift's
+ * What a pull-request line looks like after GitHub merged the initiative's
  * pull request #7 and the owner pulled main: a merge (or squash) commit on
  * main, and the job delivered as a pull request with no commit recorded.
  */

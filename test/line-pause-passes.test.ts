@@ -100,7 +100,7 @@ describe("intake skips a paused line", () => {
   });
 });
 
-describe("the night shift skips a paused line", () => {
+describe("the initiative skips a paused line", () => {
   it("scout runs only for the active line", async () => {
     const ctx = twoLines();
     pauseLine(ctx, "newoman");
@@ -109,7 +109,7 @@ describe("the night shift skips a paused line", () => {
     expect(agents.calls.map((c) => c.line)).toEqual(["otra"]);
   });
 
-  it("a paused line's queued request does not keep the night shift from the active line", async () => {
+  it("a paused line's queued request does not keep the initiative from the active line", async () => {
     const ctx = twoLines();
     pauseLine(ctx, "newoman");
     requestWork(ctx, { text: "espera", line: "newoman" });

@@ -35,17 +35,17 @@ describe("priority levels", () => {
     expect(isPriority("altísima")).toBe(false);
   });
 
-  it("defaults owner requests to media and package or autonomous night-shift jobs to baja", () => {
+  it("defaults owner requests to media and package or autonomous initiative jobs to baja", () => {
     const ctx = factory();
     expect(requestWork(ctx, { text: "algo", line: "web" }).job.priority).toBe("media");
     expect(requestWork(ctx, { text: "del paquete", line: "web", source: PACKAGE }).job.priority).toBe("baja");
-    expect(requestWork(ctx, { text: "nocturno", line: "web", source: NIGHT }).job.priority).toBe("baja");
+    expect(requestWork(ctx, { text: "iniciativa", line: "web", source: NIGHT }).job.priority).toBe("baja");
     expect(requestWork(ctx, { text: "aprobado", line: "web", source: { kind: "initiative", proposal: "q" } }).job.priority).toBe("media");
   });
 
   it("reads legacy rows with the source-based default", () => {
     const ctx = factory();
-    const { job: night } = requestWork(ctx, { text: "nocturno", line: "web", source: NIGHT });
+    const { job: night } = requestWork(ctx, { text: "iniciativa", line: "web", source: NIGHT });
     const { job: plain } = requestWork(ctx, { text: "algo", line: "web" });
     ctx.store.db.prepare("UPDATE jobs SET priority = NULL").run();
     expect(ctx.store.getJob(night.id)!.priority).toBe("baja");

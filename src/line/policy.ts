@@ -62,7 +62,7 @@ export function touchesManifest(paths: string[]): boolean {
 
 /**
  * License and legal texts zero recognizes on its own: changing them is for
- * the owner, never for the night shift.
+ * the owner, never for the initiative.
  */
 const LEGAL_FILES = [
   /(^|\/)(license|licence|copying|notice)(\.[^/]*)?$/i,
@@ -81,7 +81,7 @@ export function touchesLegal(paths: string[]): boolean {
 }
 
 /**
- * Whether a initiative job may integrate without the owner: `build` always
+ * Whether an initiative job may integrate without the owner: `build` always
  * asks; `auto` continues to the normal level policy.
  */
 export function decideInitiative(autonomy: Autonomy): PolicyDecision {

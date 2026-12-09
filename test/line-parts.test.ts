@@ -333,7 +333,7 @@ describe("verification", () => {
       expect(protectedTouched(files, defaults, [".claude/settings.json"])).toEqual([".Claude/settings.json"]);
     });
 
-    it("drops night-shift proposals on another spelling and keeps unrelated ones", () => {
+    it("drops initiative proposals on another spelling and keeps unrelated ones", () => {
       const idea = (title: string, path: string): ScoutOutput["proposals"][number] => ({
         title,
         why: "w",

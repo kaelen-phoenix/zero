@@ -27,7 +27,7 @@ function factory(over: Record<string, unknown> = {}, start = at(3)) {
   return { ctx, set: (d: Date) => (clock = d) };
 }
 
-/** What the night shift delivers under `auto`: a branch merged with --no-ff into main, recorded as the job's delivery. */
+/** What the initiative delivers under `auto`: a branch merged with --no-ff into main, recorded as the job's delivery. */
 function autonomousMerge(ctx: FactoryContext, title: string, approvals: Record<string, boolean> = {}): { proposal: Proposal; commit: string } {
   const line = ctx.config.lines[0]!;
   const branch = `zero/${title.replace(/\W+/g, "-").toLowerCase()}`;
@@ -175,7 +175,7 @@ describe("promotion of pending proposals", () => {
     expect(ctx.store.getProposal(p.id)!.status).toBe("pending");
   });
 
-  it("promotes nothing with the night shift off, outside its hours or with the andon on", async () => {
+  it("promotes nothing with the initiative off, outside its hours or with the andon on", async () => {
     const cases = [
       { initiative: "off" },
       { initiative: { autonomy: "propose", window: "01:00-05:00" }, now: at(12) },

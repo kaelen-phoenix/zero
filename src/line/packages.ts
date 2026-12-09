@@ -956,7 +956,7 @@ export function whenBusyStations(ctx: FactoryContext): boolean {
  * The regular turn of the stations that declare `whenBusy`, whatever the line is doing: with jobs
  * queued or running, or a self-update waiting to switch. It takes no job slot and waits neither for
  * the box nor for a line's repository; the andon, the budget, a missing secret and a turn under way
- * still hold a station back, and its `ctx.runAgent` keeps the night's cap. A station with an
+ * still hold a station back, and its `ctx.runAgent` keeps the initiative's cap. A station with an
  * on-demand run pending is left to `onDemandPass`. Shares `stationLastKey` and `busyStations` with
  * `packagesPass`, so a station runs at most once per `everyMinutes` across both.
  */

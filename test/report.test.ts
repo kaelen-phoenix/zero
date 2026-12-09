@@ -163,8 +163,8 @@ describe("monthly report: each delivered job", () => {
     expect(origins.find((o) => o.includes("#12"))).toContain("Issue de GitHub");
     expect(origins).toContain("Pedido de la persona responsable");
     expect(origins).toContain("Investigación");
-    expect(origins).toContain("Propuesta del turno nocturno aprobada por la persona responsable");
-    expect(origins).toContain("Propuesta que el turno nocturno tomó por su cuenta");
+    expect(origins).toContain("Propuesta de la iniciativa aprobada por la persona responsable");
+    expect(origins).toContain("Propuesta que la iniciativa tomó por su cuenta");
   });
 
   it("links the pull request even when it has a commit", async () => {

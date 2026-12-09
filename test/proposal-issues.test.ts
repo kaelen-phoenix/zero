@@ -269,7 +269,7 @@ describe("proposals as GitHub issues", () => {
     expect(gh.ops("comment", 6)[0]!.body).toContain("La persona responsable rechazó esta propuesta");
   });
 
-  it("never says the owner approved what the night shift took on its own", async () => {
+  it("never says the owner approved what the initiative took on its own", async () => {
     const ctx = factory([{ name: "demo", repo: githubRepo(), initiative: { autonomy: "build" } }]);
     const p = ctx.store.createProposal({ ...idea, line: "demo" });
     const gh = fakeGitHub();
@@ -279,7 +279,7 @@ describe("proposals as GitHub issues", () => {
     await syncProposalIssues(ctx, () => gh.api);
     const [comment] = gh.ops("comment", 5);
     expect(comment!.body).not.toContain("La persona responsable aprobó");
-    expect(comment!.body).toContain("turno nocturno");
+    expect(comment!.body).toContain("iniciativa");
     expect(comment!.body).toContain("hasta que la persona responsable la apruebe");
     expect(comment!.body).toContain("build");
     expect(comment!.body).toContain(job.id);

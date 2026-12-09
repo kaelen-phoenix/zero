@@ -91,7 +91,7 @@ describe("asking for an on-demand unjam run", () => {
 });
 
 describe("running it", () => {
-  it("runs with jobs running and queued, outside the night shift's hours", async () => {
+  it("runs with jobs running and queued, outside the initiative's hours", async () => {
     const ctx = factory({ initiative: { window: "22:00-06:00" } });
     failedJob(ctx);
     ctx.store.updateJob(ctx.store.createJob({ line: "tienda", kind: "request", request: "x", budgetUsd: 1 }).id, { status: "running" });
@@ -103,7 +103,7 @@ describe("running it", () => {
     expect(readDiagnosis(ctx.store, "tienda")).toMatchObject({ at: at(14).toISOString() });
   });
 
-  it("runs with the night shift off", async () => {
+  it("runs with the initiative off", async () => {
     const ctx = factory({ initiative: "off" });
     failedJob(ctx);
     const agents = diagnosing();

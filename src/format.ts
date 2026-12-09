@@ -281,13 +281,13 @@ export function sentLine(e: OutboxEntry): string {
   return `${decision === "approve" ? "aprobar" : "rechazar"} ${"job" in target ? `el trabajo ${target.job}` : `la propuesta ${target.proposal}`} en la máquina ${e.toName}: ${sentState(e)}`;
 }
 
-/** Proposals of the night shift waiting for the owner, `away` those on other machines; `detail` adds why and what would change. */
+/** Proposals of the initiative waiting for the owner, `away` those on other machines; `detail` adds why and what would change. */
 export function formatProposals(proposals: Proposal[], detail = false, away: FactoryProposal[] = []): string {
   if (!proposals.length && !away.length) return "No hay propuestas pendientes.";
   const rows = proposals.map(
     (p) =>
       `${p.id} · ${p.line} · ${p.title} (costo estimado ${usd(p.estimatedUsd)})` +
-      (p.status === "approved" ? ` · construido por el turno nocturno, espera tu aprobación para integrar (trabajo ${p.jobId})` : "") +
+      (p.status === "approved" ? ` · construido por la iniciativa, espera tu aprobación para integrar (trabajo ${p.jobId})` : "") +
       (p.researchNote ? ` · nace de la nota de investigación ${p.researchNote}${p.thirdParty ? ", agrega algo de terceros" : ""}${p.business ? ", de negocio" : ""}` : "") +
       (detail ? `\nPor qué: ${p.why}\nQué cambiaría: ${p.change}` : ""),
   );

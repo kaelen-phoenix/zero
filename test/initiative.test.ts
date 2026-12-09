@@ -25,7 +25,7 @@ function factory(over: Record<string, unknown> = {}, start = at(3)) {
 
 const nightJobs = (ctx: FactoryContext) => ctx.store.listJobs().filter((j) => j.source?.kind === "initiative");
 
-/** What scout does on a `build`/`auto` line: a proposal approved by the night shift, with its job. */
+/** What scout does on a `build`/`auto` line: a proposal approved by the initiative, with its job. */
 function autonomousJob(ctx: FactoryContext, autonomy: "build" | "auto", over: Partial<Pick<Proposal, "researchNote" | "thirdParty">> = {}, line = "demo"): { proposal: Proposal; job: Job } {
   const proposal = ctx.store.createProposal({ ...idea("Agregar /health"), line, ...over });
   const { job } = requestWork(ctx, { text: "Agregar /health", line, source: { kind: "initiative", proposal: proposal.id, autonomy } });
@@ -54,7 +54,7 @@ describe("proposals by autonomy", () => {
     expect(nightJobs(ctx)).toHaveLength(0);
   });
 
-  it("build: approved by the night shift into a queued job", async () => {
+  it("build: approved by the initiative into a queued job", async () => {
     const { ctx } = factory({ initiative: { autonomy: "build" } });
     await scoutPass(ctx, scouting([idea("Cubrir egress")]).runner, at(3));
     const [p] = ctx.store.listProposals();
@@ -209,7 +209,7 @@ describe("proposalAutonomy", () => {
   });
 });
 
-describe("integrating night-shift jobs", () => {
+describe("integrating initiative jobs", () => {
   function line(opts: { level?: string; onTimeout?: string; autonomy?: Autonomy; research?: Record<string, unknown> } = {}) {
     const repo = gitRepo();
     let clock = Date.parse("2026-10-26T10:00:00Z");
@@ -305,7 +305,7 @@ describe("integrating night-shift jobs", () => {
     expect(posts).toContainEqual(expect.objectContaining({ kind: "lesson", body: expect.stringContaining("no lo quiero") }));
   });
 
-  it("refuses to approve again while the night shift is still building", () => {
+  it("refuses to approve again while the initiative is still building", () => {
     const { ctx } = line();
     const { proposal } = autonomousJob(ctx, "build");
     expect(() => approveProposal(ctx, proposal.id)).toThrow(/se está construyendo/);
@@ -351,14 +351,14 @@ describe("integrating night-shift jobs", () => {
 });
 
 describe("scheduling", () => {
-  it("orders owner jobs before the night shift's own", () => {
+  it("orders owner jobs before the initiative's own", () => {
     const night = { id: "n", source: { kind: "initiative", proposal: "p", autonomy: "auto" } } as Job;
     const approved = { id: "a", source: { kind: "initiative", proposal: "q" } } as Job;
     const owner = { id: "o" } as Job;
     expect(ownerFirst([night, approved, owner]).map((j) => j.id)).toEqual(["a", "o", "n"]);
   });
 
-  it("starts the owner's job first and the night shift's only when nothing else is left", async () => {
+  it("starts the owner's job first and the initiative's only when nothing else is left", async () => {
     const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo(), verify: [passes] }, { name: "blog", repo: gitRepo(), verify: [passes] }] });
     const { job: night } = autonomousJob(ctx, "auto", {}, "demo");
     const { job: owner } = requestWork(ctx, { text: "pedido del dueño", line: "blog" });
@@ -371,7 +371,7 @@ describe("scheduling", () => {
     expect(Date.parse(nightStart)).toBeGreaterThanOrEqual(Date.parse(ownerDone.finishedAt!));
   });
 
-  it("starts the night shift's job when it is alone", async () => {
+  it("starts the initiative's job when it is alone", async () => {
     const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo(), verify: [passes] }] });
     const { job } = autonomousJob(ctx, "auto");
     await runDaemon(ctx, { once: true, pollMs: 10, agentRunner: () => fakeAgents({ build: (req) => void writeTree(req.cwd, { "src/a.ts": "ok" }) }).runner });
@@ -382,10 +382,10 @@ describe("scheduling", () => {
 describe("README", () => {
   const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 
-  it.each(["README.md", "README.es.md"])("%s documents the night shift and fallback", (file) => {
+  it.each(["README.md", "README.es.md"])("%s documents the initiative and fallback", (file) => {
     const readme = read(file);
     for (const s of ["maxAutoJobsPerDay", "autonomy", "zero proposals", "fallback", "initiative", "research:"]) expect(readme).toContain(s);
-    expect(readme).not.toContain("Turno nocturno (en camino)");
+    expect(readme).not.toContain("Iniciativa (en camino)");
   });
 
   it.each(["README.md", "README.es.md"])("%s documents proposal and research issues", (file) => {
@@ -432,7 +432,7 @@ describe("briefing", () => {
     ctx.store.updateJob(auto.job.id, { title: "Integrada" });
     ctx.store.finishJob(auto.job.id, "delivered", { delivery: { mode: "merge", branch: `zero/${auto.job.id}`, commit: "abc" } });
     const body = (await briefing(ctx)).body;
-    const section = body.slice(body.indexOf("## Turno nocturno"), body.indexOf("Período:"));
+    const section = body.slice(body.indexOf("## Iniciativa"), body.indexOf("Período:"));
     const proposed = section.indexOf("### Propuesto");
     const builtAt = section.indexOf("### Construido solo");
     const integrated = section.indexOf("### Integrado solo");

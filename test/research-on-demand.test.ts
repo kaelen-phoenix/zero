@@ -133,7 +133,7 @@ describe("asking for an express run", () => {
 });
 
 describe("running it", () => {
-  it("runs once with jobs running and queued, outside the night shift's hours", async () => {
+  it("runs once with jobs running and queued, outside the initiative's hours", async () => {
     const ctx = factory({ initiative: { window: "22:00-06:00" } });
     ctx.store.updateJob(ctx.store.createJob({ line: "tienda", kind: "request", request: "x", budgetUsd: 1 }).id, { status: "running" });
     ctx.store.createJob({ line: "tienda", kind: "request", request: "y", budgetUsd: 1 });
@@ -146,7 +146,7 @@ describe("running it", () => {
     expect(readResearchRequest(ctx.store)).toBeUndefined();
   });
 
-  it("runs with the night shift off, a zero quota and no research skill", async () => {
+  it("runs with the initiative off, a zero quota and no research skill", async () => {
     const ctx = factory({ initiative: "off", research: { perLinePerDay: 0 } });
     ask(ctx);
     await researchOnDemandPass(ctx, researching().runner, at(14));

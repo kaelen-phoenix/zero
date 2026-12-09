@@ -92,7 +92,7 @@ export interface DaemonOptions {
   deployCommand?: DeployCommand;
   /** Serve the control panel (and its tunnel when the owner turned it on). Defaults to on, except in `once` runs. */
   panel?: boolean;
-  /** Run the night shift (scout) while the factory is idle. Defaults to on, except in `once` runs. */
+  /** Run the initiative (scout) while the factory is idle. Defaults to on, except in `once` runs. */
   scout?: boolean;
   /** Run the unjam station (diagnosis of what holds the lines up) while the factory is idle. Defaults to on, except in `once` runs. */
   unjam?: boolean;
@@ -337,7 +337,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       .catch((err) => log.warn("jira intake failed", { error: String(err) }))
       .finally(() => (jiraIntake = undefined));
   };
-  // Night-shift proposals mirrored as GitHub issues, then research notes published, on every line with a GitHub remote, polled the same way.
+  // Initiative proposals mirrored as GitHub issues, then research notes published, on every line with a GitHub remote, polled the same way.
   let proposalsAt = 0;
   let publishing: Promise<void> | undefined;
   const syncProposals = () => {
@@ -392,7 +392,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         readingAlerts = undefined;
       });
   };
-  // Night-shift integrations the owner reverted on the base branch, read the same way.
+  // Initiative integrations the owner reverted on the base branch, read the same way.
   let revertsAt = 0;
   let checkingReverts: Promise<unknown> | undefined;
   const findReverts = () => {
@@ -591,7 +591,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     return packageUpdating();
   };
 
-  // The night shift: while the factory is idle, scout proposes work, the unjam station diagnoses what holds the lines up, research reads the web (once a day per line), the recruiter looks for public agents for the catalog and the
+  // The initiative: while the factory is idle, scout proposes work, the unjam station diagnoses what holds the lines up, research reads the web (once a day per line), the recruiter looks for public agents for the catalog and the
   // packages' stations do their own work, one idle run at a time and never holding up the owner's jobs. They run one after the other because they share
   // limits.usdPerInitiative: each computes what is left only after the others' spans are recorded. The packages' stations go last. Shutdown cuts them all but scout short.
   let idle: Promise<void> | undefined;
@@ -610,7 +610,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     if (stations) packagesAt = Date.now();
     idle = (async () => {
       if (scouts) {
-        await scoutPass(ctx, passRunner(ctx.config), now(), opts.issues ?? realIssues(ctx, meter, "scout")).catch((err) => log.warn("night shift failed", { error: String(err) }));
+        await scoutPass(ctx, passRunner(ctx.config), now(), opts.issues ?? realIssues(ctx, meter, "scout")).catch((err) => log.warn("initiative failed", { error: String(err) }));
         meter.endRun("scout");
       }
       // An unjam run asked for meanwhile goes before the next step, and never along with one.
@@ -956,7 +956,7 @@ export const passExecute = (box: () => BoxExecutor | undefined, jobsIn: (folder:
 /** Whether a queued job must wait although its line is free: `running` are the daemon's running jobs, `active` every queued or running job in the store. */
 export function waitsItsTurn(job: Job, running: Job[], active: Job[], now: Date = new Date()): boolean {
   const level = effectivePriority(job, now);
-  // Low priority (by default the night shift's own jobs and the packages') never goes ahead of other work: one at a time, and only while nothing else is queued or running.
+  // Low priority (by default the initiative's own jobs and the packages') never goes ahead of other work: one at a time, and only while nothing else is queued or running.
   if (level === "baja") return running.length > 0 || active.some((j) => j.status === "running" || priorityRank(effectivePriority(j, now)) > priorityRank(level));
   // At most one urgent job runs at a time; the next one waits without holding other lines back.
   if (level === "urgente") return running.some((j) => effectivePriority(j, now) === "urgente");

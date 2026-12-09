@@ -616,7 +616,7 @@ const STAGES: [ProposalStage, string][] = [
 
 function proposalCard(p: ProposalView): string {
   const decidable = p.stage === "pending" || p.awaitsIntegration;
-  const by = p.decidedBy === "initiative" ? "el turno nocturno, solo" : p.decidedBy === "owner" ? "vos" : "";
+  const by = p.decidedBy === "initiative" ? "la iniciativa, solo" : p.decidedBy === "owner" ? "vos" : "";
   const job = p.job
     ? `<p class="muted">Trabajo <a href="/job/${esc(p.job.id)}">${esc(p.job.id)}</a> · ${esc(p.job.status)}${p.awaitsIntegration ? ` · <span class="warn">construido, espera tu aprobación para integrarse</span>` : ""}${p.job.delivery ? ` · ${p.job.delivery.url ? `<a href="${esc(p.job.delivery.url)}">${esc(describeDelivery(p.job.delivery))}</a>` : esc(describeDelivery(p.job.delivery))}` : ""}</p>`
     : "";
@@ -631,7 +631,7 @@ ${p.researchNote ? `<p class="muted">Nació de la nota de investigación ${esc(p
 ${p.sourceIssueUrl ? `<p class="muted">Nació del issue #${esc(String(p.sourceIssue ?? ""))}: <a href="${esc(p.sourceIssueUrl)}">${esc(p.sourceIssueUrl)}</a></p>` : ""}
 ${p.forJobs?.length ? `<p class="muted">Agrega la capacidad que les faltó a ${esc(p.forJobs.join(", "))}: se reenvían cuando entre.</p>` : ""}
 ${p.issueUrl ? `<p class="muted">Issue: <a href="${esc(p.issueUrl)}">${esc(p.issueUrl)}</a></p>` : ""}
-${p.stage === "rejected" ? `<p class="bad">Rechazada: ${esc(p.note ?? "sin motivo")}</p>` : ""}${p.stage === "reverted" ? `<p class="bad">El turno nocturno la integró solo y la revertiste en la rama principal.</p>` : ""}${job}${actions}</div>`;
+${p.stage === "rejected" ? `<p class="bad">Rechazada: ${esc(p.note ?? "sin motivo")}</p>` : ""}${p.stage === "reverted" ? `<p class="bad">La iniciativa la integró solo y la revertiste en la rama principal.</p>` : ""}${job}${actions}</div>`;
 }
 
 const rejectForm = (id: string) => `<form method="post" action="/proposals/${esc(id)}/reject"><label for="r-${esc(id)}">Motivo del rechazo (opcional)</label><input id="r-${esc(id)}" type="text" name="note"><button class="danger">Rechazar</button></form>`;
@@ -650,15 +650,15 @@ function proposalLine(l: ProposalLine): string {
     const items = l.proposals.filter((p) => p.stage === stage);
     return items.length ? `<h3>${title} (${items.length})</h3>${items.map(proposalCard).join("")}` : "";
   }).join("");
-  return `<h2>${esc(l.line)}</h2><p class="muted">Autonomía del turno nocturno: <b>${esc(AUTONOMY[l.autonomy])}</b></p>${groups || `<p class="muted">Sin propuestas todavía.</p>`}`;
+  return `<h2>${esc(l.line)}</h2><p class="muted">Autonomía de la iniciativa: <b>${esc(AUTONOMY[l.autonomy])}</b></p>${groups || `<p class="muted">Sin propuestas todavía.</p>`}`;
 }
 
-/** The night shift's proposals of every line, grouped by where they stand, with each line's autonomy. */
+/** The initiative's proposals of every line, grouped by where they stand, with each line's autonomy. */
 export function proposalsPage(data: { research: Autonomy | "off"; lines: ProposalLine[]; away?: FactoryProposal[] }, nonce: string, flash?: string): string {
   const research = data.research === "off" ? "apagada" : AUTONOMY[data.research];
   return page(
     "Propuestas",
-    `<div class="card"><h1>Propuestas del turno nocturno</h1>
+    `<div class="card"><h1>Propuestas de la iniciativa</h1>
 <p class="muted">Lo que <code>scout</code> propone cuando la fábrica está libre. Las nacidas de una nota de investigación las regula la autonomía de investigación: <b>${esc(research)}</b>.</p></div>
 ${data.lines.map(proposalLine).join("")}${data.away?.length ? `<h2>En otras máquinas</h2>${data.away.map(awayProposal).join("")}` : ""}`,
     { nonce, flash, refresh: true, active: "/proposals" },
@@ -1191,7 +1191,7 @@ const AGENT_SUMMARY: Record<StationName, { name: string; does: string; cannot: s
     cannot: "No ve el repositorio ni modifica el código; dónde está cada cambio lo calcula la fábrica, no el agente.",
   },
   scout: {
-    name: "Turno nocturno (scout)",
+    name: "Iniciativa (scout)",
     does: "Cuando la fábrica está libre, mira el código, el townhall, las trazas de los últimos 30 días y las specs sin tests, y propone mejoras que vos aprobás o rechazás.",
     cannot: "No modifica el código ni construye nada; nunca propone tocar rutas protegidas ni cambios que pidan credenciales nuevas.",
   },
@@ -1288,7 +1288,7 @@ export function confirmArchivePage(line: string, nonce: string): string {
   return page(
     "Confirmar",
     `<div class="card"><h1>¿Archivar la línea ${esc(line)}?</h1>
-<p>Deja de tomar trabajo nuevo, issues, alertas y turno noche. Sus trabajos en cola o esperando terminan detenidos y sus propuestas pendientes quedan rechazadas.</p>
+<p>Deja de tomar trabajo nuevo, issues, alertas y iniciativa. Sus trabajos en cola o esperando terminan detenidos y sus propuestas pendientes quedan rechazadas.</p>
 <p class="muted">Su historial queda guardado: <code>zero line restore ${esc(line)}</code> la vuelve a poner a trabajar tal como estaba. No toca el repositorio ni GitHub.</p>
 <form method="post" action="/lines/archive"><input type="hidden" name="line" value="${esc(line)}"><input type="hidden" name="confirm" value="1"><button class="primary">Sí, archivarla</button></form>
 <p><a href="/agents">Cancelar</a></p></div>`,
@@ -1337,7 +1337,7 @@ ${agents}<h2>Líneas</h2>${lines}
 <h2>Catálogo</h2>${
       catalog.length
         ? catalog.map((e) => catalogCard(e, g.lines.map((l) => l.name))).join("")
-        : `<div class="card muted">El catálogo todavía no tiene agentes. Los suma el reclutador del turno nocturno; se ven también con <code>zero agent catalog</code>.</div>`
+        : `<div class="card muted">El catálogo todavía no tiene agentes. Los suma el reclutador de la iniciativa; se ven también con <code>zero agent catalog</code>.</div>`
     }`,
     { nonce, flash, active: "/agents" },
   );
