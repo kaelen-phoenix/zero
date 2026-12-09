@@ -441,10 +441,20 @@ function stationRequest(ctx: FactoryContext, station: PackageStation, now: Date,
 /** A path segment that names a repository's git folder, also by its Windows short name. */
 const gitSegment = (path: string) => path.split(/[\\/]/).some((part) => /^(?:\.git|git~\d+)$/i.test(part));
 
+/**
+ * `path` resolved from `dir` and moved onto `real`, the same folder with its links resolved, when it lies under `dir` as
+ * written: a path the station got from `dir` (say under macOS's /var, a link to /private/var) still lands inside.
+ */
+function onReal(dir: string, real: string, path: string): string {
+  const abs = resolve(dir, path);
+  return isInside(abs, resolve(dir)) ? join(real, relative(resolve(dir), abs)) : resolve(real, path);
+}
+
 /** A zip of `dataDir` as a real regular file there, or why not. */
-function dataZip(root: string, zip: unknown): { real: string } | { reason: string } {
+function dataZip(dataDir: string, zip: unknown): { real: string } | { reason: string } {
   if (typeof zip !== "string" || !zip) return { reason: "falta la ruta del zip, como texto" };
-  const from = resolve(root, zip);
+  const root = realpathSync(dataDir);
+  const from = onReal(dataDir, root, zip);
   if (!isInside(from, root)) return { reason: "el zip tiene que estar en la carpeta de datos del paquete" };
   let real: string;
   try {
@@ -463,12 +473,13 @@ async function stationUnzip(dataDir: string, reposDir: string, zip: unknown, des
   try {
     if (typeof zip !== "string" || typeof dest !== "string" || !zip || !dest) return { reason: "unzip necesita la ruta del zip y la del destino, como texto" };
     const root = realpathSync(dataDir);
-    const source = dataZip(root, zip);
+    const source = dataZip(dataDir, zip);
     if ("reason" in source) return source;
-    const to = resolve(root, dest);
+    let to = onReal(dataDir, root, dest);
     let base = root;
     if (!isInside(to, root)) {
       const repos = existsSync(reposDir) ? realpathSync(reposDir) : undefined;
+      if (repos) to = onReal(reposDir, repos, resolve(dataDir, dest));
       if (!repos || !isInside(to, repos) || to === repos) return { reason: "el destino tiene que estar en la carpeta de datos del paquete o en uno de sus repositorios" };
       // The repository's own folder is the root: a link on the way to the destination is refused from there.
       base = join(repos, relative(repos, to).split(sep)[0]!);
@@ -541,12 +552,13 @@ function stationRepos(ctx: FactoryContext, station: PackageStation, now: Date, s
         if (used >= station.repositories.perDay) return { reason: `ya creó ${used} de ${station.repositories.perDay} repositorios de hoy` };
         const repo = join(reposDir, name);
         if (existsSync(repo)) return { reason: `ya existe la carpeta del repositorio "${name}"` };
-        const source = asked.from === undefined ? undefined : dataZip(realpathSync(dataDir), asked.from);
+        const source = asked.from === undefined ? undefined : dataZip(dataDir, asked.from);
         if (source && "reason" in source) return source;
         await mkdir(repo, { recursive: true });
         try {
           if (source) {
-            const r = await unzip(source.real, repo, realpathSync(repo), { noGit: true });
+            const real = realpathSync(repo);
+            const r = await unzip(source.real, real, real, { noGit: true });
             if (!r.ok) throw new Refusal(r.reason);
           }
           git(["init", "-q", "-b", "main"], repo);
