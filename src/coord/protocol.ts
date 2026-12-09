@@ -910,3 +910,29 @@ export function stationState(api: CoordApi, o: { package: string; station: strin
     },
   };
 }
+
+/** An on-demand run asked on a machine that does not hold the lease, waiting for the holder to pick it up. */
+export const stationRequestRef = (pkg: string, station: string, machine: string): string => `stationreq/${pkg}/${station}/${machine}`;
+
+export interface StationRequest {
+  package: string;
+  station: string;
+  /** The machine that was asked. */
+  from: string;
+  at: string;
+  request?: string;
+}
+
+export function readStationRequest(ref: CoordRef | undefined): StationRequest | undefined {
+  const v = parse<StationRequest>(
+    ref,
+    (r) => typeof r.package === "string" && typeof r.station === "string" && isId(r.from) && isTime(r.at) && (r.request === undefined || (typeof r.request === "string" && r.request.length <= 4000)),
+  );
+  return v && ref && ref.name === stationRequestRef(v.package, v.station, v.from) ? v : undefined;
+}
+
+/** The requests waiting for this station's holder. */
+export async function listStationRequests(api: CoordApi, pkg: string, station: string): Promise<StationRequest[]> {
+  stationSegments(pkg, station);
+  return (await api.list(`stationreq/${pkg}/${station}/`)).flatMap((ref) => readStationRequest(ref) ?? []);
+}

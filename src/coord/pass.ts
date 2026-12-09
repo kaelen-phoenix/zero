@@ -4,7 +4,9 @@ import { githubHalt } from "../github-quota.js";
 import { machineCapabilities, machineIdentity } from "../machine.js";
 import type { Store } from "../state/store.js";
 import { decisionsPass, outboxPass } from "./actions.js";
+import { routeStationRuns } from "../line/packages.js";
 import { queuePass } from "./queue.js";
+import { stationsPass } from "./stations.js";
 import { heartbeat, listMachines, probeCoord, type CoordApi, type MachineView } from "./protocol.js";
 import { spendPass } from "./spend.js";
 import { statusPass } from "./status.js";
@@ -61,7 +63,7 @@ export async function probeOnce(ctx: { store: Store }, api: CoordApi, repository
  * conflicts (`coord:probe`), and once it passed, what each machine spent
  * (spendPass), the shared queue (queuePass), what other machines decided for
  * this one (decisionsPass), where every machine's jobs stand (statusPass) and
- * what was decided or asked for here (outboxPass). A decision attended here is
+ * what was decided or asked for here (outboxPass), and the leases of the stations with a list of machines (stationsPass). A decision attended here is
  * deleted only after the status tells what came of it.
  * Nothing at all without `distributed`, and nothing while GitHub holds a pause.
  */
@@ -86,6 +88,8 @@ export async function coordPass(
     await statusPass(ctx, api, machine, claims, now);
     for (const name of decisions.attended) await api.delete(name);
     await outboxPass(ctx, api, machine, decisions.refs, now);
+    await stationsPass(ctx, api, machine, machines, now);
+    await routeStationRuns(ctx, api, now);
   }
   return machines;
 }
