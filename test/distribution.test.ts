@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { installFolder, versionText } from "../src/self-update.js";
 import { gitRepo, tempDir } from "./helpers.js";
 
@@ -73,5 +74,91 @@ describe("version of the installed command", () => {
     const repo = gitRepo({ "package.json": JSON.stringify({ version: "4.5.6" }) });
     const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
     expect(versionText(repo)).toBe(`zero 4.5.6 (${commit})`);
+  });
+});
+
+interface ServerJson {
+  $schema: string;
+  name: string;
+  description: string;
+  version: string;
+  repository: { url: string; source: string };
+  packages: { registryType: string; identifier: string; version: string; transport: { type: string }; packageArguments: { type: string; value: string }[] }[];
+}
+
+describe("MCP registry", () => {
+  const server = JSON.parse(readFileSync("server.json", "utf8")) as ServerJson;
+
+  it("describes the npm package of this version", () => {
+    expect(server.$schema).toMatch(/^https:\/\/static\.modelcontextprotocol\.io\/schemas\/\d{4}-\d{2}-\d{2}\/server\.schema\.json$/);
+    expect(server.name).toBe("io.github.kaelen-phoenix/zero");
+    expect(server.name).toBe(pkg.mcpName);
+    expect(server.version).toBe(pkg.version);
+    expect(server.repository).toEqual({ url: "https://github.com/kaelen-phoenix/zero", source: "github" });
+    expect(server.packages).toHaveLength(1);
+    const npm = server.packages[0]!;
+    expect(npm.registryType).toBe("npm");
+    expect(npm.identifier).toBe(pkg.name);
+    expect(npm.version).toBe(pkg.version);
+    expect(npm.transport.type).toBe("stdio");
+    expect(npm.packageArguments).toEqual([{ type: "positional", value: "mcp" }]);
+  });
+
+  it("has a short description that names no vendor or client", () => {
+    expect(server.description.length).toBeGreaterThan(0);
+    expect(server.description.length).toBeLessThanOrEqual(100);
+    expect(server.description).not.toMatch(/claude|anthropic|codex|openai|opencode|cursor/i);
+  });
+});
+
+interface Workflow {
+  on: Record<string, unknown>;
+  permissions?: Record<string, string>;
+  jobs: Record<string, { needs?: string | string[]; steps: { run?: string; uses?: string }[] }>;
+}
+
+const workflow = (name: string) => {
+  const text = readFileSync(join(".github", "workflows", name), "utf8");
+  return { text, parsed: parse(text) as Workflow };
+};
+
+describe("publish workflow", () => {
+  const { text, parsed } = workflow("publish.yml");
+  const runs = (job: string) => parsed.jobs[job]!.steps.map((s) => s.run ?? "").join("\n");
+
+  it("runs only by hand or on a version tag", () => {
+    expect(Object.keys(parsed.on).sort()).toEqual(["push", "workflow_dispatch"]);
+    const push = parsed.on.push as Record<string, unknown>;
+    expect(push.tags).toEqual(["v*.*.*"]);
+    expect(push.branches).toBeUndefined();
+    expect(push["branches-ignore"]).toBeUndefined();
+  });
+
+  it("publishes to npm with provenance and to the MCP registry through OIDC, without token secrets", () => {
+    expect(parsed.permissions?.["id-token"]).toBe("write");
+    expect(text).toContain("id-token: write");
+    expect(runs("npm")).toContain("npm publish --provenance --access public");
+    expect(runs("npm")).toMatch(/GITHUB_REF_NAME.*v\$version/);
+    expect(runs("npm")).toContain("npm test");
+    const needs = parsed.jobs.mcp!.needs;
+    expect(Array.isArray(needs) ? needs : [needs]).toContain("npm");
+    expect(runs("mcp")).toContain("mcp-publisher validate");
+    expect(runs("mcp")).toContain("mcp-publisher login github-oidc");
+    expect(runs("mcp")).toContain("mcp-publisher publish");
+    expect(text).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
+  });
+});
+
+describe("CI workflow", () => {
+  const { parsed } = workflow("ci.yml");
+
+  it("validates server.json on every pull request and publishes nothing", () => {
+    expect(parsed.on).toHaveProperty("pull_request");
+    const steps = Object.values(parsed.jobs).flatMap((j) => j.steps);
+    expect(steps.some((s) => s.run?.includes("mcp-publisher validate"))).toBe(true);
+    for (const s of steps) {
+      expect(s.run ?? "").not.toContain("mcp-publisher publish");
+      expect(s.run ?? "").not.toContain("npm publish");
+    }
   });
 });
