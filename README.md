@@ -172,6 +172,7 @@ distributed:
 - **One budget.** What every machine spends counts against the same limits (`usdPerDay`, `usdPerNight`, `usdPerJob`), and a subscription has one quota: an engine paused on one machine by its plan or by `reservePercent` is paused on all. This assumes that they all use the same account. What the others spent arrives up to a heartbeat late, so several machines working at once can go a little over a cap.
 - **From any of them.** The chat, the CLI and the panel of any machine show the jobs of all, with the machine's name, and from there you can ask for work (also for a line that machine does not have), answer, approve, and decide proposals. What is for another machine goes out with the next heartbeat and is applied with that machine's, not at once; if it is down, when it comes back. Stopping, discarding and merging a job, and its trace, are still for the machine that has it.
 - **Packages.** They are not copied between machines, and their stations can be pinned to one (see [Agent packages](#agent-packages)).
+- **Station failover.** A package's station can list several machines and run on the first one that is alive, with another taking it over if it goes down (see [Agent packages](#agent-packages)).
 
 Without `distributed`, a single-machine factory works as always and sends nothing. The reasons and the protocol are in `docs/adr/0007-fabrica-distribuida.md`.
 
@@ -883,6 +884,21 @@ packages:
 ```
 
 **Stations pinned to a machine.** With several machines (see [Several machines](#several-machines-zero-unirse)), `machine` pins every station of a package and `machines` only the ones it names, to one machine: its `distributed.machine` (or the host name when there is none; upper and lower case do not matter) or its id. A pinned station never runs on another machine, whether in its period, with the factory busy, at its scheduled times, on demand or from an upload: zero does not even import its module there, and asking for it there is refused naming the right machine. A name that matches no machine leaves the station running nowhere. If `machines` names a station the package does not have, the package shows the problem and none of its stations run, so a typo never leaves one free to run anywhere. `zero package list` and the panel's "Paquetes" tab show the pinned machine. A package's agents and skills, and the jobs its stations request, are not pinned.
+
+**Failover between machines.** A station the package declares with `portable: true` in its manifest can list several machines, in `machines.<station>` or in `machine` for the whole package. It runs only on the first one that is alive; if that one sends no heartbeat for `failover.takeoverMinutes` (`distributed.leaseMinutes` by default), the next one takes it. The holder and an epoch that rises with every change are kept in a lease in the coordination repository, and two machines taking it at once cannot both win. Before each external effect the station records its attempt with its epoch through zero's API; if the epoch is no longer the current one the call fails and the station must stop before the effect, so a machine believed down that is still alive never acts in parallel. This protects only what the station does after that call: an effect it does without calling it is not covered. Stations also get a small shared state (records, last-run marks, attempt journals) that only the holder can write. With `returnToPrimary: when-idle` (the default) the first machine takes the station back only between passes, never in the middle of one; with `never`, not while the holder is alive. A scheduled pass missed during the handover runs late if it is within `lateRunMinutes` (60 by default) of its time, and is skipped otherwise. A station without `portable: true` with a list of several machines is refused: the package shows the problem and none of its stations runs, so an old package is never duplicated. A machine with an old version of zero never takes a station with failover. `zero status`, `zero package list` and the panel's "Paquetes" tab show where each station runs, its epoch and each backup as `listo` or `no listo (falta NOMBRE)` (a secret, the installation with `--permitir-codigo` or the version), and warn when no backup is ready. `zero package run` and `upload` from any machine are sent to the one that holds the station.
+
+```yaml
+packages:
+  - npm: hello-zero
+    allowCode: true
+    machines:
+      note: [home-pc, cloud]       # a list = failover, in that order (the station needs portable: true)
+      other: home-pc               # a single name pins it, as always
+    failover:                      # optional
+      takeoverMinutes: 10
+      returnToPrimary: when-idle
+      lateRunMinutes: 60
+```
 
 **The manifest**, `zero-package.yaml`. `interface` says which version of this format the package was written for: this zero supports `interface: 1` and leaves out any other, saying which one it asked for. Unknown keys are refused, so a manifest cannot choose an engine or a model. Every path must be relative and stay inside the package's folder, links included, and a skill's folder cannot hold links at all.
 

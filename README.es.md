@@ -172,6 +172,7 @@ distributed:
 - **Un solo presupuesto.** Lo que gastan todas las máquinas cuenta contra los mismos límites (`usdPerDay`, `usdPerNight`, `usdPerJob`), y una suscripción tiene un solo cupo: un motor pausado en una máquina por su plan o por `reservePercent` se pausa en todas. Esto supone que todas usan la misma cuenta. Lo que gastaron las otras llega con hasta un latido de atraso, así que varias máquinas a la vez pueden pasarse un poco de un tope.
 - **Desde cualquiera.** El chat, la CLI y el panel de cualquier máquina muestran los trabajos de todas, con el nombre de la máquina, y desde ahí podés pedir trabajos (también para una línea que esa máquina no tiene), responder, aprobar y decidir propuestas. Lo que es para otra máquina sale con el próximo latido y se aplica con el de ella, no al instante; si está caída, cuando vuelva. Detener, descartar y fusionar un trabajo, y su traza, siguen siendo de la máquina que lo tiene.
 - **Paquetes.** No se copian entre máquinas, y sus estaciones se pueden fijar a una (ver [Paquetes de agentes](#paquetes-de-agentes)).
+- **Failover de estaciones.** La estación de un paquete puede listar varias máquinas y correr en la primera que está viva, y si se cae la toma otra (ver [Paquetes de agentes](#paquetes-de-agentes)).
 
 Sin `distributed`, una fábrica de una sola máquina funciona como siempre y no manda nada. Las razones y el protocolo están en `docs/adr/0007-fabrica-distribuida.md`.
 
@@ -882,6 +883,21 @@ packages:
 ```
 
 **Estaciones fijadas a una máquina.** Con varias máquinas (ver [Varias máquinas](#varias-máquinas-zero-unirse)), `machine` fija todas las estaciones de un paquete y `machines` solo las que nombra, a una máquina: su `distributed.machine` (o el nombre del equipo si no hay; no importan las mayúsculas) o su id. Una estación fijada nunca corre en otra máquina, ni en su período, ni con la fábrica ocupada, ni en sus horarios, ni a demanda, ni por un archivo subido: zero ni siquiera importa ahí su módulo, y pedirla desde ahí se rechaza nombrando la máquina correcta. Un nombre que no coincide con ninguna máquina deja la estación sin correr en ninguna. Si `machines` nombra una estación que el paquete no trae, el paquete muestra el problema y ninguna de sus estaciones corre, así un error de tipeo nunca deja una libre para correr en cualquier lado. `zero package list` y la pestaña "Paquetes" del panel muestran la máquina fijada. Los agentes y las skills de un paquete, y los trabajos que piden sus estaciones, no quedan fijados.
+
+**Failover entre máquinas.** Una estación que el paquete declara con `portable: true` en su manifiesto puede listar varias máquinas, en `machines.<estación>` o en `machine` para todo el paquete. Corre solo en la primera que está viva; si esa no manda latido durante `failover.takeoverMinutes` (por defecto `distributed.leaseMinutes`), la toma la siguiente. La máquina que la tiene y una época que sube con cada cambio se guardan en una concesión en el repositorio de coordinación, y dos máquinas que la toman a la vez no pueden ganar las dos. Antes de cada efecto externo la estación registra su intento con su época mediante la API de zero; si la época ya no es la vigente la llamada falla y la estación debe frenar antes del efecto, así una máquina que se creía caída pero sigue viva nunca actúa en paralelo. Esto protege solo lo que la estación hace después de esa llamada: un efecto que hace sin llamarla no queda cubierto. Las estaciones también reciben un estado compartido chico (registros, marcas de última corrida, diarios de intentos) que solo escribe quien tiene la concesión. Con `returnToPrimary: when-idle` (el default) la primera máquina recupera la estación solo entre pasadas, nunca a mitad de una; con `never`, no mientras la que la tiene esté viva. Una pasada a horario que se perdió durante el relevo corre tarde si está dentro de `lateRunMinutes` (60 por defecto) de su hora, y si no se omite. Una estación sin `portable: true` con una lista de varias máquinas se rechaza: el paquete muestra el problema y ninguna de sus estaciones corre, así un paquete viejo nunca se duplica. Una máquina con una versión vieja de zero nunca toma una estación con failover. `zero status`, `zero package list` y la pestaña "Paquetes" del panel muestran dónde corre cada estación, su época y cada respaldo como `listo` o `no listo (falta NOMBRE)` (un secreto, la instalación con `--permitir-codigo` o la versión), y avisan cuando ningún respaldo está listo. `zero package run` y `upload` desde cualquier máquina se encaminan a la que tiene la estación.
+
+```yaml
+packages:
+  - npm: hello-zero
+    allowCode: true
+    machines:
+      note: [home-pc, cloud]       # a list = failover, in that order (the station needs portable: true)
+      other: home-pc               # a single name pins it, as always
+    failover:                      # optional
+      takeoverMinutes: 10
+      returnToPrimary: when-idle
+      lateRunMinutes: 60
+```
 
 **El manifiesto**, `zero-package.yaml`. `interface` dice para qué versión de este formato se escribió el paquete: este zero soporta `interface: 1` y deja afuera cualquier otra, diciendo cuál pidió. Las claves desconocidas se rechazan, así que un manifiesto no puede elegir motor ni modelo. Toda ruta tiene que ser relativa y quedarse dentro de la carpeta del paquete, enlaces incluidos, y la carpeta de una skill no puede tener ningún enlace.
 
