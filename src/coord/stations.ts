@@ -4,7 +4,7 @@ import { log } from "../log.js";
 import { machineIdentity, type MachineIdentity } from "../machine.js";
 import { pinnedMachines } from "../packages.js";
 import type { Store } from "../state/store.js";
-import { CoordConflict, recordStationAttempt, setStationBusy, stationLeasePass, stationState, type CoordApi, type MachineView, type StationState } from "./protocol.js";
+import { CoordConflict, readStationLeaseOf, recordStationAttempt, setStationBusy, stationLeasePass, stationState, type CoordApi, type MachineView, type StationReadiness, type StationState } from "./protocol.js";
 
 /** What this machine last learned about a station's lease: {holds, epoch?, machine?, checkedAt}. */
 export const stationHoldKey = (pkg: string, station: string): string => `coord:station:${pkg}/${station}`;
@@ -79,10 +79,13 @@ export async function stationsPass(ctx: FactoryContext, api: CoordApi, machine: 
     const key = stationHoldKey(station.package, station.name);
     const keep = (hold: Omit<StationHold, "checkedAt">) => ctx.store.setKv(key, JSON.stringify({ ...hold, checkedAt: now.toISOString() } satisfies StationHold));
     if (!listsMe(station, machine)) {
-      keep({ holds: false });
+      // Not a candidate, but it shows where the station runs.
+      const lease = await readStationLeaseOf(api, station.package, station.name).catch(() => undefined);
+      keep({ holds: false, ...(lease && { epoch: lease.epoch, machine: lease.machine }) });
       continue;
     }
-    const ids = list.flatMap((name) => (isMe(name, machine) ? machine.id : (machines.find((m) => isMe(name, m))?.id ?? [])));
+    // A machine that does not publish the lease capability is an old version: it never takes a failover station.
+    const ids = list.flatMap((name) => (isMe(name, machine) ? machine.id : (machines.find((m) => isMe(name, m) && m.capabilities.leases === true)?.id ?? [])));
     try {
       const terms = failoverTerms(ctx, station);
       const result = await stationLeasePass(api, { package: station.package, station: station.name, machines: ids, self: machine.id, now, ...terms });
@@ -158,4 +161,78 @@ export async function claimSlot(ctx: FactoryContext, station: PackageStation, at
     if (!(err instanceof CoordConflict)) log.warn(`${station.package}/${station.name}: no se pudo marcar la hora ${at} en el estado compartido`, { error: String(err) });
     return false;
   }
+}
+
+/**
+ * What this machine publishes in its heartbeat for each station with a list of machines:
+ * whether it can run it (package installed with allow-code, declared secrets present) and the package's version.
+ */
+export function stationReadiness(ctx: Pick<FactoryContext, "config" | "secrets">): Record<string, StationReadiness> {
+  const loaded = ctx.config.loadedPackages;
+  const out: Record<string, StationReadiness> = {};
+  for (const p of loaded?.packages ?? []) {
+    for (const name of p.stations) {
+      const station = loaded?.stations.find((s) => s.package === p.name && s.name === name);
+      if (!failoverMachines({ entry: p.entry, name }).length) continue;
+      const missing = station ? station.secrets.filter((s) => !ctx.secrets.has(s)) : [p.entry.allowCode ? "el paquete" : "--permitir-codigo"];
+      out[`${p.name}/${name}`] = { ready: missing.length === 0, missing, version: p.version };
+    }
+  }
+  return out;
+}
+
+export interface FailoverMachineView {
+  name: string;
+  /** `holder` runs the station; the rest are backups. */
+  role: "holder" | "backup";
+  state: "ready" | "not-ready" | "old" | "silent";
+  /** What a not-ready machine lacks. */
+  missing: string[];
+  alive: boolean;
+}
+
+export interface FailoverView {
+  /** The holder as the last lease pass saw it. */
+  holder?: string;
+  epoch?: number;
+  machines: FailoverMachineView[];
+  /** Set when no backup is ready. */
+  warning?: string;
+}
+
+/** Where a station with a list runs, its epoch and whether each machine of the list is ready; undefined for a station without a list. */
+export function failoverView(ctx: Pick<FactoryContext, "store" | "config">, station: PackageStation, machines: MachineView[]): FailoverView | undefined {
+  const list = failoverMachines(station);
+  if (!list.length) return undefined;
+  const me = machineIdentity(ctx.store, ctx.config);
+  const known = knownHolder(ctx.store, station);
+  const ref = `${station.package}/${station.name}`;
+  const rows = list.map((name) => {
+    const self = isMe(name, me);
+    const view = machines.find((m) => isMe(name, m) || m.id === (self ? me.id : undefined));
+    const id = self ? me.id : view?.id;
+    return { name: self ? me.name : (view?.name ?? name), id, view, self };
+  });
+  const holderId = known.machine;
+  const holderRow = rows.find((r) => r.id !== undefined && r.id === holderId);
+  const out: FailoverMachineView[] = rows.map((r) => {
+    const beat = r.view;
+    const base = { name: r.name, role: r === holderRow || (holderRow === undefined && !holderId && r === rows[0]) ? ("holder" as const) : ("backup" as const), alive: r.self || beat?.alive === true };
+    if (r.self) {
+      const mine = stationReadiness(ctx as Pick<FactoryContext, "config" | "secrets">)[ref];
+      return { ...base, ...(mine?.ready ? { state: "ready" as const, missing: [] } : { state: "not-ready" as const, missing: mine?.missing ?? [] }) };
+    }
+    if (!beat) return { ...base, state: "silent", missing: [] };
+    if (beat.capabilities.leases !== true) return { ...base, state: "old", missing: [] };
+    const theirs = beat.stations?.[ref];
+    return { ...base, ...(theirs?.ready ? { state: "ready" as const, missing: [] } : { state: "not-ready" as const, missing: theirs?.missing ?? (theirs ? [] : ["el paquete"]) }) };
+  });
+  const backups = out.filter((m) => m.role === "backup");
+  const noReady = !backups.some((m) => m.state === "ready" && m.alive);
+  return {
+    ...(holderId && { holder: holderRow?.name ?? holderId }),
+    ...(known.epoch !== undefined && { epoch: known.epoch }),
+    machines: out,
+    ...(noReady && { warning: `la estación ${ref} tiene failover pero ningún respaldo está listo` }),
+  };
 }

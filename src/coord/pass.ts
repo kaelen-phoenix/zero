@@ -6,7 +6,7 @@ import type { Store } from "../state/store.js";
 import { decisionsPass, outboxPass } from "./actions.js";
 import { routeStationRuns } from "../line/packages.js";
 import { queuePass } from "./queue.js";
-import { stationsPass } from "./stations.js";
+import { stationReadiness, stationsPass } from "./stations.js";
 import { heartbeat, listMachines, probeCoord, type CoordApi, type MachineView } from "./protocol.js";
 import { spendPass } from "./spend.js";
 import { statusPass } from "./status.js";
@@ -78,7 +78,7 @@ export async function coordPass(
   const machine = machineIdentity(ctx.store, ctx.config);
   await probeOnce(ctx, api, distributed.repository, machine.id, now);
   const jobs = ctx.store.listJobs({ status: ["running"] }).map((j) => j.id);
-  await heartbeat(api, machine, machineCapabilities(ctx.config, box), jobs, now);
+  await heartbeat(api, machine, machineCapabilities(ctx.config, box), jobs, now, stationReadiness(ctx));
   const machines = await listMachines(api, now, distributed.leaseMinutes);
   ctx.store.setKv(MACHINES_KEY, JSON.stringify(machines));
   if (coordReady(ctx)) {

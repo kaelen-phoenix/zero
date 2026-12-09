@@ -15,7 +15,7 @@ afterEach(cleanup);
 const NOON = new Date(2026, 5, 10, 12, 1);
 const at = (base: Date, minutes: number) => new Date(base.getTime() + minutes * 60_000);
 const runner = () => fakeAgents({}).runner;
-const caps = { platform: "linux" as const, box: false, engines: [] };
+const caps = { platform: "linux" as const, box: false, engines: [], leases: true as const };
 
 /** One package `plus` whose portable station `cm` runs scheduled, on demand and as a regular pass; every call is noted in a file. */
 function plus() {

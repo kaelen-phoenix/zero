@@ -83,6 +83,30 @@ export interface MachineRecord {
   at: string;
   capabilities: MachineCapabilities;
   jobs: string[];
+  /** Whether this machine can run each station of a list, by `<package>/<station>`; absent from machines that do not publish it. */
+  stations?: Record<string, StationReadiness>;
+}
+
+/** What a machine of a station's list publishes about running it: ready, or what it lacks (a secret's name, `--permitir-codigo`, the package). */
+export interface StationReadiness {
+  ready: boolean;
+  missing: string[];
+  version?: string;
+}
+
+const MAX_READINESS = 200;
+
+/** The readiness a heartbeat carries, only the well-formed entries and never more than a bounded number. */
+function readReadiness(v: unknown): Record<string, StationReadiness> | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const out: Record<string, StationReadiness> = {};
+  for (const [key, raw] of Object.entries(v).slice(0, MAX_READINESS)) {
+    const r = raw as Record<string, unknown> | null;
+    if (!r || typeof r !== "object" || typeof r.ready !== "boolean" || !Array.isArray(r.missing) || !r.missing.every(isName) || r.missing.length > 50) continue;
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(key)) continue;
+    out[key] = { ready: r.ready, missing: [...r.missing], ...(isName(r.version) && { version: r.version }) };
+  }
+  return out;
 }
 
 export interface MachineView extends MachineRecord {
@@ -117,8 +141,15 @@ const readClaim = (ref: CoordRef | undefined): ClaimRecord | undefined =>
       (v.released === undefined || (v.released === true && typeof v.status === "string" && /^[a-z]{1,20}$/.test(v.status))),
   );
 
-const readMachine = (ref: CoordRef | undefined): MachineRecord | undefined =>
-  parse<MachineRecord>(ref, (v) => typeof v.id === "string" && typeof v.name === "string" && typeof v.at === "string" && Array.isArray(v.jobs) && typeof v.capabilities === "object" && v.capabilities !== null);
+const readMachine = (ref: CoordRef | undefined): MachineRecord | undefined => {
+  const v = parse<MachineRecord>(ref, (r) => typeof r.id === "string" && typeof r.name === "string" && typeof r.at === "string" && Array.isArray(r.jobs) && typeof r.capabilities === "object" && r.capabilities !== null);
+  if (!v) return undefined;
+  // Strict on what leases and readiness say: anything but `true` is a machine that does not understand them.
+  const { leases, ...caps } = v.capabilities;
+  const stations = readReadiness((v as { stations?: unknown }).stations);
+  const { stations: _raw, ...rest } = v;
+  return { ...rest, capabilities: { ...caps, ...(leases === true && { leases: true as const }) }, ...(stations && { stations }) };
+};
 
 function within(at: string, now: Date, leaseMinutes: number): boolean {
   const t = Date.parse(at);
@@ -631,13 +662,14 @@ export async function probeCoord(api: CoordApi, id: string): Promise<ProbeResult
 }
 
 /** Writes this machine's heartbeat: public fields only. */
-export async function heartbeat(api: CoordApi, machine: MachineIdentity, capabilities: MachineCapabilities, jobs: string[], now: Date): Promise<MachineRecord> {
+export async function heartbeat(api: CoordApi, machine: MachineIdentity, capabilities: MachineCapabilities, jobs: string[], now: Date, stations?: Record<string, StationReadiness>): Promise<MachineRecord> {
   const record: MachineRecord = {
     id: machine.id,
     name: machine.name,
     at: now.toISOString(),
-    capabilities: { platform: capabilities.platform, box: capabilities.box, engines: [...capabilities.engines] },
+    capabilities: { platform: capabilities.platform, box: capabilities.box, engines: [...capabilities.engines], ...(capabilities.leases && { leases: true as const }) },
     jobs: [...jobs],
+    ...(stations && Object.keys(stations).length && { stations }),
   };
   await api.write(machineRef(machine.id), JSON.stringify(record));
   return record;

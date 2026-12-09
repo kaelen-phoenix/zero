@@ -24,7 +24,7 @@ import { acquirePackageUpdateLock, attemptOf, isAutomaticUpdate, packageRunUnder
 import { pidAlive } from "./leftovers.js";
 import { aheadText, installedVersion, lookForRelease, pinProblem, stableReleases, tagRef, type StableLook } from "./package-channel.js";
 import { isGitSource, parseGitSource, pinnedTo, stableChannelProblem } from "./package-source.js";
-import { failoverMachines } from "./coord/stations.js";
+import { failoverMachines, failoverView, type FailoverView } from "./coord/stations.js";
 import { entryName, factoryConfig, isInside, loadPackages, MANIFEST, packageDataDir, packageFolder, pinnedMachine, readManifest, withPackages, type PackageManifest } from "./packages.js";
 import { dataFile, readTabData, tabFile, visibleItems, type TabData, type TabItem } from "./package-tabs.js";
 import { answerJob, approveJob, type Decision } from "./line/answer.js";
@@ -558,6 +558,8 @@ export interface FactoryStatus {
   github?: GithubStatus;
   /** Every machine of a distributed factory as the last coordination pass saw them; absent without `distributed`. */
   machines?: MachineView[];
+  /** Stations with a list of machines that have no ready backup. */
+  failoverWarnings?: string[];
   /** The unfinished and lately finished jobs of every machine, each once (see `factoryView`); absent while this machine is the only one. */
   jobs?: FactoryJob[];
   /** What was decided or asked for here for other machines, on its way or lately ended; absent with none. */
@@ -1012,6 +1014,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const { merges, outages, billing } = mergeViews(ctx);
   const installFreshness = readInstallFreshness(ctx.store);
   const byHand = packagesToApplyByHand(ctx, now);
+  const failoverWarnings = ctx.config.loadedPackages?.stations.flatMap((st) => failoverView(ctx, st, readMachines(ctx.store) ?? [])?.warning ?? []) ?? [];
   return {
     level: effectiveLevel(ctx.config, box.availability),
     isolation: ctx.config.isolation,
@@ -1030,6 +1033,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     ...(installBehind(installFreshness) && { install: installFreshness }),
     github: githubStatus(ctx.store, now),
     ...(ctx.config.distributed && { machines: readMachines(ctx.store) ?? [], linesAway: linesAway(ctx) }),
+    ...(failoverWarnings.length && { failoverWarnings }),
     ...(jobs && { jobs }),
     ...(sent.length && { sent }),
     box,
@@ -3360,6 +3364,8 @@ export interface PackageStationView {
   machine?: string;
   /** Whether that machine is another one, so it does not run here. */
   elsewhere?: true;
+  /** Where a station with a list of machines runs, its epoch and each backup's readiness. */
+  failover?: FailoverView;
 }
 
 /** A package's tab as the panel's menu links it. */
@@ -3492,6 +3498,7 @@ export function packageList(ctx: FactoryContext): PackageList {
           const pendingGuest = pendingSince !== undefined ? readStationGuest(ctx, p.name, name)?.name : undefined;
           const lastOnDemand = station?.onDemand ? readStationRun(ctx, p.name, name) : undefined;
           const machine = pinnedMachine(p.entry, name);
+          const failover = station && failoverView(ctx, station, readMachines(ctx.store) ?? []);
           return {
             name,
             allowed: Boolean(station),
@@ -3504,6 +3511,7 @@ export function packageList(ctx: FactoryContext): PackageList {
             ...(station?.whenBusy && { whenBusy: true as const }),
             ...(machine !== undefined && { machine }),
             ...(station && !runsHere(ctx, station) && { elsewhere: true as const }),
+            ...(failover && { failover }),
           };
         }),
       };
