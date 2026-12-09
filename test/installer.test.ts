@@ -20,6 +20,17 @@ afterEach(() => {
 /** Whether sh can be started here; the behaviour tests skip without it. */
 const shWorks = spawnSync("sh", ["-c", "exit 0"]).status === 0;
 
+/** Whether a script in the temp folder can run; the box mounts it noexec, and the fake node and git are scripts. */
+const tmpRuns = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-exec-"));
+  try {
+    writeFileSync(join(dir, "probe"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    return spawnSync(join(dir, "probe")).status === 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 /** A prefix that starts sh with no reachable /dev/tty, or undefined when that cannot be arranged here. */
 function noTerminal(): string[] | undefined {
   if (!shWorks) return undefined;
@@ -125,7 +136,7 @@ describe("installer scripts", () => {
 });
 
 describe("install.sh behaviour", () => {
-  it.skipIf(!shWorks)("refuses an old Node and touches nothing", () => {
+  it.skipIf(!shWorks || !tmpRuns)("refuses an old Node and touches nothing", () => {
     const { env, base } = fakeTools("v20.11.0");
     const target = join(base, "target");
     mkdirSync(target);
