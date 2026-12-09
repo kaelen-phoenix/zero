@@ -73,7 +73,7 @@ export type JobSource =
   | { kind: "jira-issue"; site: string; key: string; url: string }
   /**
    * A proposal of the scout station: approved by the owner (no autonomy), or
-   * taken by the night shift on its own under the line's `build` or `auto` autonomy.
+   * taken by the initiative on its own under the line's `build` or `auto` autonomy.
    */
   | { kind: "initiative"; proposal: string; autonomy?: "build" | "auto"; origin?: ProposalOrigin }
   /** A research note the owner turned into work. */
@@ -144,7 +144,7 @@ export interface SpanRow {
   attrs: Record<string, unknown>;
 }
 
-/** `reverted`: the night shift integrated it on its own and the owner reverted it on the base branch. */
+/** `reverted`: the initiative integrated it on its own and the owner reverted it on the base branch. */
 export type ProposalStatus = "pending" | "approved" | "rejected" | "reverted";
 
 /** Who drafted a proposal that is not scout's: the unjam station, or a performance audit the person in charge asked for. */
@@ -167,7 +167,7 @@ export interface Proposal {
   note?: string;
   /** The job an approval opened. */
   jobId?: string;
-  /** Who decided it: the owner, or the night shift on its own (line autonomy `build` or `auto`). */
+  /** Who decided it: the owner, or the initiative on its own (line autonomy `build` or `auto`). */
   decidedBy?: "owner" | "initiative";
   /** The research note it was born from, when scout cited one of the line's notes. */
   researchNote?: string;
@@ -592,7 +592,7 @@ export class Store {
     this.renameLegacyInitiative();
   }
 
-  /** Records written before the night shift became the initiative: jobs' source kind, proposals' decider and kv keys. Idempotent. */
+  /** Records written before the initiative became the initiative: jobs' source kind, proposals' decider and kv keys. Idempotent. */
   private renameLegacyInitiative() {
     this.db.exec(`
 UPDATE jobs SET source = json_set(source, '$.kind', 'initiative') WHERE json_extract(source, '$.kind') = 'night-shift';
@@ -821,7 +821,7 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
 
   /**
    * Decides a proposal that is still `from` (pending by default; approved when
-   * the owner rejects work the night shift took on its own, or when it was
+   * the owner rejects work the initiative took on its own, or when it was
    * reverted); false when it no longer was. The job and who decided are kept when not given.
    */
   updateProposal(id: string, patch: { status: "approved" | "rejected" | "reverted"; note?: string; jobId?: string; decidedBy?: "owner" | "initiative"; from?: ProposalStatus }): boolean {
@@ -831,7 +831,7 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
     return Number(r.changes) === 1;
   }
 
-  /** Jobs the night shift opened on its own (with an autonomy) since `since`, across every line. */
+  /** Jobs the initiative opened on its own (with an autonomy) since `since`, across every line. */
   autonomousJobsSince(since: Date): number {
     const row = this.db
       .prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_at >= ? AND json_extract(source, '$.kind') = 'initiative' AND json_extract(source, '$.autonomy') IS NOT NULL")

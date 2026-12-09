@@ -31,7 +31,7 @@ Qué tiene zero hoy:
 
 Se proponen seis ideas, en el orden del pedido. El orden de prioridad recomendado es 4 (workflows de soliloq, el mayor ahorro inmediato y sin código en zero), 3 (presupuesto conocido, para no volver a quedar cortados), 2, 5, 1 y 6. Las propuestas 2, 3, 5 y parte de la 1 son cambios en zero (trabajos futuros en la línea zero); la 4 y la otra parte de la 1 son cambios en el repositorio de soliloq (trabajos futuros en esa línea, que este trabajo no toca); la 6 es una revisión de cuentas. Ninguna se aplica sin que quien está a cargo la apruebe. Todos los ahorros son estimaciones a partir de las cifras de arriba, no lecturas de la factura.
 
-Un trabajo de construcción no puede escribir en la pestaña Propuestas (esa lista la llenan el turno de noche, unjam y la promoción), así que cada idea queda escrita acá para que el turno de noche la proponga o para que la pidas directamente.
+Un trabajo de construcción no puede escribir en la pestaña Propuestas (esa lista la llenan el iniciativa, unjam y la promoción), así que cada idea queda escrita acá para que el turno de noche la proponga o para que la pidas directamente.
 
 ### Propuesta 1 — Tren de integración por línea
 
@@ -96,7 +96,7 @@ Es la de mayor ahorro inmediato y no necesita código en zero. Cambios en `.gith
 
 Repasar el plan de Claude, Vercel y Supabase con los datos del informe mensual: `lines[].services` ya lee Vercel y Supabase (y GitHub) una vez por día y los muestra en la sección "Servicios" del informe. Ninguna de esas cifras se midió para este documento; todo lo que sigue es estimado.
 
-- Claude: con suscripción, el costo es fijo y lo que importa son las ventanas de uso; el ahorro está en no gastar llamadas en trabajos que van a fallar en CI (propuestas 1, 2 y 4 reducen intentos de arreglo de checks) y en limitar el turno de noche (`limits.usdPerNight`) si no se aprueban sus propuestas.
+- Claude: con suscripción, el costo es fijo y lo que importa son las ventanas de uso; el ahorro está en no gastar llamadas en trabajos que van a fallar en CI (propuestas 1, 2 y 4 reducen intentos de arreglo de checks) y en limitar el iniciativa (`limits.usdPerNight`) si no se aprueban sus propuestas.
 - Vercel: los despliegues de vista previa por cada pull request de líneas web pueden apagarse o limitarse a ramas de tanda, si el plan cobra por build.
 - Supabase: un proyecto de staging pausado cuando no se usa, o compartido entre líneas, si el plan cobra por proyecto.
 

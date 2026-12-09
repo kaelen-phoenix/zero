@@ -50,11 +50,11 @@ const InitiativeSchema = z.union([
   z.literal("off"),
   z
     .object({
-      /** Limits the night shift to these local hours; absent: any time the factory is idle. */
+      /** Limits the initiative to these local hours; absent: any time the factory is idle. */
       window: HoursSchema.optional(),
       /** How far proposals go on their own on lines without a `initiative.autonomy` of their own. */
       autonomy: AutonomySchema.default("propose"),
-      /** Jobs the night shift opens on its own per local day, across every line; past it, proposals wait for the owner. */
+      /** Jobs the initiative opens on its own per local day, across every line; past it, proposals wait for the owner. */
       maxAutoJobsPerDay: z.number().int().min(0).default(3),
       /** Pending scout proposals at which a line's scout stops calling the model; unjam proposals do not count. */
       maxPendingProposals: z.number().int().min(0).default(10),
@@ -405,7 +405,7 @@ export const LineSchema = z.object({
     .partial()
     .strict()
     .optional(),
-  /** How far the night shift goes on its own on this line; absent: the global `initiative.autonomy`. */
+  /** How far the initiative goes on its own on this line; absent: the global `initiative.autonomy`. */
   initiative: z
     .object({
       autonomy: AutonomySchema.optional(),
@@ -482,7 +482,7 @@ export const FactorySchema = z
         usdPerJob: z.number().positive().default(3),
         /** Share of each subscription window (5 hours, week) the factory leaves to the owner, in percent. 0 = use the whole plan. */
         reservePercent: z.number().min(0).max(99).default(0),
-        /** What the idle-time stations (scout, research and the packages' stations) may spend together per night shift period; per-use billing only. */
+        /** What the idle-time stations (scout, research and the packages' stations) may spend together per initiative period; per-use billing only. */
         usdPerInitiative: z.number().nonnegative().default(1),
         protectedPaths: z.array(z.string()).default([".github/**", ".zero/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]),
       })
@@ -516,9 +516,9 @@ export const FactorySchema = z
     initiative: InitiativeSchema.default({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 }),
     /** Absent: on, one note per line with a research skill per day. */
     research: ResearchSchema.default({ topics: [], perLinePerDay: 1, usdPerRun: 2, autonomy: "propose" }),
-    /** Absent: on, with the night shift's gates, at most two jobs a day. */
+    /** Absent: on, with the initiative's gates, at most two jobs a day. */
     unjam: UnjamSchema.default({ maxJobsPerDay: 2, urgentAfterHours: 2 }),
-    /** Absent: on, with the night shift's gates, once a week, at most three findings a run. */
+    /** Absent: on, with the initiative's gates, once a week, at most three findings a run. */
     recruit: RecruitSchema.default({ everyDays: 7, perPass: 3 }),
     /** Absent: on, with the default texts. */
     signature: SignatureSchema.default({ text: DEFAULT_SIGNATURE_TEXT, trailer: DEFAULT_SIGNATURE_TRAILER }),
@@ -824,7 +824,7 @@ export function customAgentChain(config: Pick<FactoryConfig, "engine" | "fallbac
 /** Every station that runs an agent, in line order. */
 export const AGENT_STATIONS: readonly StationName[] = ["spec", "build", "review", "security", "reply", "scout", "research", "unjam", "recruit"];
 
-/** How far the night shift goes on its own on a line: the line's own setting, else the global one. */
+/** How far the initiative goes on its own on a line: the line's own setting, else the global one. */
 export function lineAutonomy(config: Pick<FactoryConfig, "initiative">, line: Pick<LineConfig, "initiative">): Autonomy {
   return line.initiative?.autonomy ?? (config.initiative === "off" ? "propose" : config.initiative.autonomy);
 }
