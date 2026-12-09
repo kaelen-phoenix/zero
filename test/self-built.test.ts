@@ -39,8 +39,8 @@ describe("self-built count", () => {
   });
 });
 
-describe("self-built workflow", () => {
-  const wf = read(".github/workflows/self-built.yml");
+describe("self-built workflow template", () => {
+  const wf = read("scripts/self-built.workflow.yml");
 
   it("runs weekly and by hand with only GITHUB_TOKEN, and never pushes to main", () => {
     expect(wf).toMatch(/schedule:\s*\n\s*- cron:/);

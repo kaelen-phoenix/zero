@@ -1,5 +1,5 @@
 // Counts how many merged pull requests of a repository were shipped by zero (head branch zero/*) and writes a
-// shields.io endpoint JSON. Node built-ins only; the workflow .github/workflows/self-built.yml runs it with GITHUB_TOKEN.
+// shields.io endpoint JSON. Node built-ins only; the workflow scripts/self-built.workflow.yml (copied to .github/workflows/) runs it with GITHUB_TOKEN.
 import { writeFileSync } from "node:fs";
 
 const PAGE = 100;
