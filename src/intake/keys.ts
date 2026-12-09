@@ -16,5 +16,5 @@ export const securityAlertsProblemKey = (line: string) => `security-alerts.probl
 /** Hidden mark on every comment the factory posts, so it never answers itself (it comments as the owner). */
 export const FACTORY_MARK = "<!-- zero -->";
 
-/** Label of the issues that record night-shift proposals: decided by the proposal sync, never taken by the intake. */
+/** Label of the issues that record initiative proposals: decided by the proposal sync, never taken by the intake. */
 export const PROPOSAL_LABEL = "zero:propuesta";

@@ -387,7 +387,7 @@ describe("priority in the daemon", () => {
 
   it("orders them after other jobs, keeping their order", () => {
     const fromPackage = { id: "p", source: SOURCE } as Job;
-    const night = { id: "n", source: { kind: "night-shift", proposal: "x", autonomy: "auto" } } as Job;
+    const night = { id: "n", source: { kind: "initiative", proposal: "x", autonomy: "auto" } } as Job;
     const plain = { id: "o" } as Job;
     expect(ownerFirst([fromPackage, night, plain]).map((j) => j.id)).toEqual(["o", "p", "n"]);
   });

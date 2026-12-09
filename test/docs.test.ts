@@ -13,7 +13,7 @@ const en = read("README.md");
 const es = read("README.es.md");
 
 const AREAS = [
-  "core", "daemon", "production-line", "auto-merge", "night-shift", "packages", "engines",
+  "core", "daemon", "production-line", "auto-merge", "initiative", "packages", "engines",
   "panel", "reports", "box-and-egress", "intake", "distributed", "self-update", "site",
 ];
 const areaFiles = () => readdirSync(new URL("../docs/agents/", import.meta.url)).filter((f) => f.endsWith(".md"));
@@ -47,7 +47,7 @@ function markdownFiles(dir: string): string[] {
 describe("README in English and Spanish", () => {
   it("explain how Codex is billed in both languages", () => {
     for (const readme of [en, es]) {
-      for (const word of ["ChatGPT", "CODEX_API_KEY", "OPENAI_API_KEY", "usdPerNight", "reservePercent"]) expect(readme).toContain(word);
+      for (const word of ["ChatGPT", "CODEX_API_KEY", "OPENAI_API_KEY", "usdPerInitiative", "reservePercent"]) expect(readme).toContain(word);
     }
   });
 
@@ -252,10 +252,10 @@ describe("documentation up to date", () => {
       section(en, "## Next steps"), section(en, "## Where it is going"),
     ];
     for (const text of upcoming) {
-      expect(text).not.toMatch(/Turno nocturno|Night shift/i);
+      expect(text).not.toMatch(/Iniciativa|Initiative/i);
       expect(text).not.toMatch(/Skills asignables|assignable skills/i);
     }
-    expect(es).not.toContain("Turno nocturno (en camino)");
+    expect(es).not.toContain("Iniciativa (en camino)");
   });
 
   it("documents OTLP export as available in both READMEs", () => {
@@ -414,7 +414,7 @@ describe("several machines and a Linux machine in the cloud", () => {
     expect(machines[0]).not.toMatch(/next step|for now each machine/i);
     expect(machines[1]).not.toMatch(/paso siguiente|próximo paso|por ahora cada máquina/i);
     for (const text of machines) {
-      for (const piece of ["--add-readme", "ZERO_HOME/lines", "platforms", "usdPerNight", "reservePercent", "integrate: pull-request", "0007-fabrica-distribuida.md"]) expect(text, piece).toContain(piece);
+      for (const piece of ["--add-readme", "ZERO_HOME/lines", "platforms", "usdPerInitiative", "reservePercent", "integrate: pull-request", "0007-fabrica-distribuida.md"]) expect(text, piece).toContain(piece);
     }
     expect(machines[0]).toContain("A shared queue");
     expect(machines[1]).toContain("Una cola común");
@@ -436,8 +436,8 @@ describe("agent packages", () => {
       for (const piece of ["zero-package.yaml", "interface: 1", "allowCode", "zero package add", "export async function pass", "ctx.runAgent", "ctx.deliveredJobs", "ctx.requestJob", "perLinePerDay", "schedule:", "export async function scheduled"]) expect(body, piece).toContain(piece);
     }
     const order = (text: string, a: string, b: string) => expect(text.indexOf(a)).toBeLessThan(text.indexOf(b));
-    order(en, "## Agent packages", "## Night shift");
-    order(es, "## Paquetes de agentes", "## Turno nocturno");
+    order(en, "## Agent packages", "## Initiative");
+    order(es, "## Paquetes de agentes", "## Iniciativa");
     expect(section(en, "## Agent packages")).toMatch(/your user's permissions/);
     expect(section(es, "## Paquetes de agentes")).toMatch(/permisos de tu usuario/);
   });
@@ -677,7 +677,9 @@ describe("AGENTS.md", () => {
   })();
   it.runIf(old !== undefined)("loses no code fragment of the guide it was split from", () => {
     const text = guide();
-    const missing = [...old!.replace(/\r\n/g, "\n").matchAll(/`[^`\n]+`/g)].map((m) => m[0]).filter((f) => !text.includes(f));
+    // Fragments renamed since (night shift → initiative) are looked up under their new names.
+    const renamed = (f: string) => f.replace(/nightShift\.hours/g, "initiative.window").replace(/nightShift/g, "initiative").replace(/usdPerNight/g, "usdPerInitiative").replace(/night-shift/g, "initiative");
+    const missing = [...old!.replace(/\r\n/g, "\n").matchAll(/`[^`\n]+`/g)].map((m) => renamed(m[0])).filter((f) => !text.includes(f));
     expect(missing).toEqual([]);
   });
 });

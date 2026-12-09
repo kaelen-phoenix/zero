@@ -69,7 +69,7 @@ describe("when the recruiter runs", () => {
     expect(agents.calls).toHaveLength(2);
   });
 
-  it("steps aside for queued or running work, the andon, off and the night shift off", async () => {
+  it("steps aside for queued or running work, the andon, off and the initiative off", async () => {
     const agents = recruiting();
     for (const status of ["queued", "running"] as const) {
       const busy = factory();
@@ -81,7 +81,7 @@ describe("when the recruiter runs", () => {
     andon.store.setKv(ANDON_KEY, "on");
     await recruitPass(andon, agents.runner, at(3));
     await recruitPass(factory({ recruit: "off" }), agents.runner, at(3));
-    await recruitPass(factory({ nightShift: "off" }), agents.runner, at(3));
+    await recruitPass(factory({ initiative: "off" }), agents.runner, at(3));
     const recent = factory();
     recent.store.setKv(RECRUIT_KEY, new Date(at(3).getTime() - 2 * DAY).toISOString());
     await recruitPass(recent, agents.runner, at(3));
@@ -142,7 +142,7 @@ describe("recruit prompt", () => {
 
 describe("what the recruiter stores", () => {
   it("a finding for an auto line stays proposed and adds no agent", async () => {
-    const ctx = factory({ lines: [{ name: "demo", repo: gitRepo(), nightShift: { autonomy: "auto" } }] });
+    const ctx = factory({ lines: [{ name: "demo", repo: gitRepo(), initiative: { autonomy: "auto" } }] });
     await recruitPass(ctx, recruiting().runner, at(3));
     const [entry] = ctx.store.listCatalog();
     expect(entry).toMatchObject({ name: "a11y-reviewer", status: "proposed", line: "demo", gap: "nadie revisa accesibilidad", license: "MIT", reviewedAt: at(3).toISOString() });

@@ -277,7 +277,9 @@ export interface QueueRecord {
 
 /** The longest request a queue record may carry. */
 export const MAX_QUEUED_REQUEST = 100_000;
-const SOURCE_KINDS = ["github-issue", "linear-issue", "jira-issue", "night-shift", "research", "package", "security-alert", "pull-request"];
+/** `night-shift` is the wire name of the initiative: machines of the previous version only know it, so it is what gets written. */
+export const LEGACY_INITIATIVE_KIND = "night-shift";
+const SOURCE_KINDS = ["github-issue", "linear-issue", "jira-issue", "night-shift", "initiative", "research", "package", "security-alert", "pull-request"];
 
 /** Only plain fields: strings, finite numbers, booleans and lists of them, as every JobSource is. */
 function isSource(v: unknown): v is QueueRecord["source"] {
@@ -389,7 +391,7 @@ export interface SpendSlot {
   engine: string;
   /** How they were billed on the machine that made them. */
   billing: "api" | "subscription" | "unknown";
-  /** Whether they count against `limits.usdPerNight`. */
+  /** Whether they count against `limits.usdPerInitiative`. */
   idle: boolean;
   usd: number;
 }

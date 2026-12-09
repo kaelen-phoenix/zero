@@ -148,7 +148,7 @@ describe("GitHub issues as requests", () => {
     expect(asked).toEqual([["kaelen/demo", ctx.config.lines[0]]]);
   });
 
-  it("leaves night-shift proposal issues to the proposal sync, even when labeled by a writer", async () => {
+  it("leaves initiative proposal issues to the proposal sync, even when labeled by a writer", async () => {
     const ctx = issueFactory();
     const gh = fakeGitHub();
     gh.open(9, { labels: ["zero:propuesta"] });

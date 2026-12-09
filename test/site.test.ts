@@ -154,7 +154,7 @@ describe("sitio del proyecto: archivos", () => {
 describe("sitio del proyecto: contenido", () => {
   it("presenta las secciones en orden, con marcadores numerados", () => {
     const ids = [...html.matchAll(/<section id="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids).toEqual(["hero", "synopsis", "line", "autonomy", "night-shift", "guarantees", "ci", "install", "workflow", "compatibility", "contact", "links"]);
+    expect(ids).toEqual(["hero", "synopsis", "line", "autonomy", "initiative", "guarantees", "ci", "install", "workflow", "compatibility", "contact", "links"]);
     ids.slice(1).forEach((id, i) => {
       const marker = /<span class="marker" data-marker[^>]*>(\d+)<\/span>/.exec(section(id!));
       expect(marker?.[1], id).toBe(String(i + 1).padStart(2, "0"));
@@ -216,14 +216,14 @@ describe("sitio del proyecto: contenido", () => {
     }
   });
 
-  it("nombra las estaciones, los niveles, las autonomías y el turno nocturno", () => {
+  it("nombra las estaciones, los niveles, las autonomías y la iniciativa", () => {
     for (const fact of ["spec", "build", "verify", "review", "security", "integrate", "L0", "L1", "L2", "L3", "propose", "auto", "scout", "research"]) {
       expect(html, fact).toContain(fact);
     }
     for (const station of ["spec", "build", "verify", "review", "security", "integrate"]) expect(section("line")).toContain(`<code>${station}</code>`);
     for (const level of ["L0", "L1", "L2", "L3"]) expect(section("autonomy")).toContain(`<code>${level}</code>`);
     for (const autonomy of ["propose", "build", "auto"]) expect(section("autonomy")).toContain(`<dt><code>${autonomy}</code></dt>`);
-    for (const station of ["scout", "research"]) expect(section("night-shift")).toContain(`<dt><code>${station}</code></dt>`);
+    for (const station of ["scout", "research"]) expect(section("initiative")).toContain(`<dt><code>${station}</code></dt>`);
     const guarantees = section("guarantees");
     for (const g of ["Rutas protegidas", "Verificación", "Secretos fuera de los archivos", "Caja de aislamiento"]) expect(guarantees).toContain(g);
   });

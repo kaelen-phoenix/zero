@@ -8,11 +8,11 @@ import type { Post } from "./types.js";
 import { installBehind, type InstallFreshness } from "../install-freshness.js";
 
 /**
- * What the night shift did in the period: new proposals left for the owner,
+ * What the initiative did in the period: new proposals left for the owner,
  * jobs it built on its own that wait to be integrated, jobs it integrated on
  * its own, and the other jobs born from a proposal that finished.
  */
-export interface NightShiftReport {
+export interface InitiativeReport {
   proposals: Proposal[];
   built?: Job[];
   integrated?: Job[];
@@ -61,21 +61,21 @@ const jobLabel = (j: Job) => `\`${j.id}\` (${j.line}) ${j.title ?? j.request.spl
  * human and what the network learned. Built from the shared metrics and the
  * townhall, without calling any model.
  */
-export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressSummary, unmerged: { url: string; why?: string }[] = [], night: NightShiftReport = { proposals: [], jobs: [] }, research: ResearchNote[] = [], packages: Job[] = [], alerts: BriefingAlert[] = [], onDemand: BriefingOnDemand = { pending: [], runs: [] }, outages: Outage[] = [], billing: BillingHold[] = [], jams: JamView[] = [], install?: InstallFreshness, selfUpdates: SelfUpdateEntry[] = [], selfUpdateRetry?: SelfUpdateRetry, trains: TrainView[] = []): Briefing {
+export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressSummary, unmerged: { url: string; why?: string }[] = [], initiative: InitiativeReport = { proposals: [], jobs: [] }, research: ResearchNote[] = [], packages: Job[] = [], alerts: BriefingAlert[] = [], onDemand: BriefingOnDemand = { pending: [], runs: [] }, outages: Outage[] = [], billing: BillingHold[] = [], jams: JamView[] = [], install?: InstallFreshness, selfUpdates: SelfUpdateEntry[] = [], selfUpdateRetry?: SelfUpdateRetry, trains: TrainView[] = []): Briefing {
   const ofKind = (kind: Post["kind"]) => posts.filter((p) => p.kind === kind);
   const day = metrics.to.slice(0, 10);
   const sections: string[] = [];
-  const built = night.built ?? [];
-  const integrated = night.integrated ?? [];
-  if (night.proposals.length || built.length || integrated.length || night.jobs.length) {
-    const proposalOf = (j: Job) => (j.source?.kind === "night-shift" ? j.source.proposal : j.id);
+  const built = initiative.built ?? [];
+  const integrated = initiative.integrated ?? [];
+  if (initiative.proposals.length || built.length || integrated.length || initiative.jobs.length) {
+    const proposalOf = (j: Job) => (j.source?.kind === "initiative" ? j.source.proposal : j.id);
     sections.push(
       [
-        "## Turno nocturno",
-        ...(night.proposals.length
+        "## Iniciativa",
+        ...(initiative.proposals.length
           ? [
               "### Propuesto (espera tu decisión)",
-              ...night.proposals.map((p) => `- \`${p.id}\` (${p.line}) **${p.title}** · costo estimado ${usd(p.estimatedUsd)}${p.researchNote ? ` · nace de la nota \`${p.researchNote}\`` : ""}`),
+              ...initiative.proposals.map((p) => `- \`${p.id}\` (${p.line}) **${p.title}** · costo estimado ${usd(p.estimatedUsd)}${p.researchNote ? ` · nace de la nota \`${p.researchNote}\`` : ""}`),
               "Aprobar: `zero proposals approve <id>` · Rechazar: `zero proposals reject <id>` (también desde el chat).",
             ]
           : []),
@@ -87,7 +87,7 @@ export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressS
             ]
           : []),
         ...(integrated.length ? ["### Integrado solo", ...integrated.map((j) => `- ${jobLabel(j)}: ${outcome(j)}`)] : []),
-        ...(night.jobs.length ? ["### Otros trabajos del turno nocturno", ...night.jobs.map((j) => `- ${jobLabel(j)}: ${outcome(j)}`)] : []),
+        ...(initiative.jobs.length ? ["### Otros trabajos de la iniciativa", ...initiative.jobs.map((j) => `- ${jobLabel(j)}: ${outcome(j)}`)] : []),
       ].join("\n"),
     );
   }
