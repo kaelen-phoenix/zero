@@ -45,6 +45,16 @@ describe("npm package", () => {
     expect(outside).toEqual([]);
     expect(files).toContain("agents/build.md");
     expect(files).toContain("box/Dockerfile");
+
+    // npm never packs package-lock.json, so the box image must build from what the tarball has.
+    const dockerfile = readFileSync(join("box", "Dockerfile"), "utf8");
+    const sources = [...dockerfile.matchAll(/^COPY (?!--from)(.+) \S+$/gm)].flatMap((m) => m[1]!.split(/\s+/));
+    expect(sources.length).toBeGreaterThan(0);
+    for (const source of sources) {
+      const pattern = new RegExp(`^${source.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}(/|$)`);
+      expect(files.some((f) => pattern.test(f)), source).toBe(true);
+    }
+    expect(dockerfile).toMatch(/if \[ -f package-lock\.json \]; then npm ci --omit=dev; else npm install --omit=dev; fi/);
   }, 60_000);
 });
 

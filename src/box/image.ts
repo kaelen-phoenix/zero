@@ -11,7 +11,7 @@ export function zeroRoot(): string {
   return fileURLToPath(new URL("../../", import.meta.url));
 }
 
-/** Files the image copies from the zero package. The image tag is their content hash. */
+/** Files the image copies from the zero package. The image tag is their content hash. package-lock.json is optional: npm never packs it. */
 const CONTEXT = ["package.json", "package-lock.json", "dist", "agents", "skills", "box/Dockerfile"];
 
 function files(root: string): string[] {
