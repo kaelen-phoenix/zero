@@ -17,6 +17,8 @@ export interface MachineCapabilities {
   platform: NodeJS.Platform;
   box: boolean;
   engines: string[];
+  /** Understands station leases: only a machine that says so may take a station with a list of machines. */
+  leases?: true;
 }
 
 /** A host name as a machine name: letters, digits and `-` only. */
@@ -41,5 +43,5 @@ export function machineCapabilities(
   platform: NodeJS.Platform = process.platform,
 ): MachineCapabilities {
   const engines = [...new Set(AGENT_STATIONS.flatMap((s) => stationChain(config, s).map((l) => l.engine)))].sort();
-  return { platform, box: box?.ready === true, engines };
+  return { platform, box: box?.ready === true, engines, leases: true };
 }
