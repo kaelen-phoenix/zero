@@ -91,8 +91,8 @@ describe("asking for an on-demand unjam run", () => {
 });
 
 describe("running it", () => {
-  it("runs with jobs running and queued, outside the night shift's hours", async () => {
-    const ctx = factory({ nightShift: { hours: "22:00-06:00" } });
+  it("runs with jobs running and queued, outside the initiative's hours", async () => {
+    const ctx = factory({ initiative: { window: "22:00-06:00" } });
     failedJob(ctx);
     ctx.store.updateJob(ctx.store.createJob({ line: "tienda", kind: "request", request: "x", budgetUsd: 1 }).id, { status: "running" });
     ctx.store.createJob({ line: "tienda", kind: "request", request: "y", budgetUsd: 1 });
@@ -103,8 +103,8 @@ describe("running it", () => {
     expect(readDiagnosis(ctx.store, "tienda")).toMatchObject({ at: at(14).toISOString() });
   });
 
-  it("runs with the night shift off", async () => {
-    const ctx = factory({ nightShift: "off" });
+  it("runs with the initiative off", async () => {
+    const ctx = factory({ initiative: "off" });
     failedJob(ctx);
     const agents = diagnosing();
     ask(ctx, "tienda");
@@ -168,7 +168,7 @@ describe("running it", () => {
 
 describe("the regular pass's limits", () => {
   it("keeps unjam.maxJobsPerDay", async () => {
-    const ctx = factory({ nightShift: { autonomy: "auto" }, unjam: { maxJobsPerDay: 1 } });
+    const ctx = factory({ initiative: { autonomy: "auto" }, unjam: { maxJobsPerDay: 1 } });
     const jams = [`job:${failedJob(ctx).id}`];
     ask(ctx);
     await unjamOnDemandPass(ctx, diagnosing([fix({ jams })]).runner, at(14));
@@ -183,7 +183,7 @@ describe("the regular pass's limits", () => {
   });
 
   it("repeats no title an unjam proposal still holds", async () => {
-    const ctx = factory({ nightShift: { autonomy: "propose" } });
+    const ctx = factory({ initiative: { autonomy: "propose" } });
     const jams = [`job:${failedJob(ctx).id}`];
     ask(ctx);
     await unjamOnDemandPass(ctx, diagnosing([fix({ jams })]).runner, at(14));
@@ -203,8 +203,8 @@ describe("the regular pass's limits", () => {
     expect(readUnjamRun(ctx.store)).toMatchObject({ outcome: "ok", reason: "la línea tienda no tiene trabas", lines: [{ line: "tienda", jams: 0, causes: 0 }] });
   });
 
-  it("caps each call with what is left of usdPerNight", async () => {
-    const ctx = factory({ limits: { usdPerNight: 1 } });
+  it("caps each call with what is left of usdPerInitiative", async () => {
+    const ctx = factory({ limits: { usdPerInitiative: 1 } });
     failedJob(ctx);
     spend(ctx, "scout", 0.4);
     const agents = diagnosing();
@@ -213,8 +213,8 @@ describe("the regular pass's limits", () => {
     expect(agents.calls[0]!.maxBudgetUsd).toBeCloseTo(0.6);
   });
 
-  it("calls no agent with usdPerNight spent, and ends as stopped", async () => {
-    const ctx = factory({ limits: { usdPerNight: 1 } });
+  it("calls no agent with usdPerInitiative spent, and ends as stopped", async () => {
+    const ctx = factory({ limits: { usdPerInitiative: 1 } });
     failedJob(ctx);
     spend(ctx, "scout", 1);
     const agents = diagnosing();
@@ -222,7 +222,7 @@ describe("the regular pass's limits", () => {
     await unjamOnDemandPass(ctx, agents.runner, at(14));
     expect(agents.calls).toHaveLength(0);
     expect(readUnjamRequest(ctx.store)).toBeUndefined();
-    expect(readUnjamRun(ctx.store)).toMatchObject({ outcome: "stopped", reason: expect.stringContaining("usdPerNight"), lines: [] });
+    expect(readUnjamRun(ctx.store)).toMatchObject({ outcome: "stopped", reason: expect.stringContaining("usdPerInitiative"), lines: [] });
   });
 });
 

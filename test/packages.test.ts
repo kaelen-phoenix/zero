@@ -636,7 +636,7 @@ describe("a station's agents and budget", () => {
   it("never calls the engine with the night cap used up", async () => {
     const out = join(tempDir(), "run.json");
     const { dir } = stationPkg({ top: `import { writeFileSync } from "node:fs";`, body: `writeFileSync(${JSON.stringify(out)}, JSON.stringify(await ctx.runAgent({ prompt: "p" })));` });
-    const ctx = await factory([{ path: dir, allowCode: true }], { limits: { usdPerNight: 0.3 } });
+    const ctx = await factory([{ path: dir, allowCode: true }], { limits: { usdPerInitiative: 0.3 } });
     ctx.tracer.start(AGENT_SPAN, { attrs: { "gen_ai.agent.name": "scout" } }).end("ok", { "zero.cost.usd": 0.3 });
     const agents = fakeAgents({});
     await pass(ctx, agents.runner, new Date());

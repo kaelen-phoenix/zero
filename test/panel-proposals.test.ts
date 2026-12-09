@@ -17,9 +17,9 @@ async function panel() {
   const ctx = testFactory({
     level: "L2",
     isolation: "worktree",
-    nightShift: { autonomy: "propose" },
+    initiative: { autonomy: "propose" },
     lines: [
-      { name: "tienda", repo: gitRepo(), nightShift: { autonomy: "build" } },
+      { name: "tienda", repo: gitRepo(), initiative: { autonomy: "build" } },
       { name: "blog", repo: gitRepo() },
     ],
   });
@@ -36,11 +36,11 @@ async function panel() {
 
 const idea = (line: string, title: string) => ({ line, title, why: "falla seguido", change: "agregar tests", estimatedUsd: 0.5, paths: ["src/x.ts"] });
 
-/** A proposal the night shift took on its own, with its job. */
+/** A proposal the initiative took on its own, with its job. */
 function autonomous(ctx: FactoryContext, title: string) {
   const p = ctx.store.createProposal(idea("tienda", title));
-  const { job } = requestWork(ctx, { text: title, line: "tienda", source: { kind: "night-shift", proposal: p.id, autonomy: "build" } });
-  ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+  const { job } = requestWork(ctx, { text: title, line: "tienda", source: { kind: "initiative", proposal: p.id, autonomy: "build" } });
+  ctx.store.updateProposal(p.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
   return { proposal: p, job };
 }
 
@@ -94,7 +94,7 @@ describe("panel proposals tab", () => {
     expect(ok.headers.get("location")).toMatch(/^\/proposals\?msg=/);
     const stored = p.ctx.store.getProposal(proposal.id)!;
     expect(stored).toMatchObject({ status: "approved", decidedBy: "owner" });
-    expect(p.ctx.store.getJob(stored.jobId!)!.source).toMatchObject({ kind: "night-shift", proposal: proposal.id });
+    expect(p.ctx.store.getJob(stored.jobId!)!.source).toMatchObject({ kind: "initiative", proposal: proposal.id });
   });
 
   it("approving a built proposal lets its job integrate", async () => {

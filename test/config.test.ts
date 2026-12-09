@@ -197,54 +197,54 @@ describe("detection", () => {
 describe("night shift configuration", () => {
   it("defaults to on, at any hour, proposing", () => {
     const cfg = parseFactory("");
-    expect(cfg.nightShift).toEqual({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 });
-    expect(cfg.limits.usdPerNight).toBe(1);
+    expect(cfg.initiative).toEqual({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 });
+    expect(cfg.limits.usdPerInitiative).toBe(1);
     expect(cfg.stations.scout).toMatchObject({ maxTurns: 40, timeoutMinutes: 15 });
   });
 
   it("accepts the owner's per-line autonomy", () => {
     const cfg = parseFactory(
       [
-        "nightShift: { maxAutoJobsPerDay: 3 }",
+        "initiative: { maxAutoJobsPerDay: 3 }",
         "lines:",
-        "  - { name: zero, repo: /r/zero, nightShift: { autonomy: auto } }",
-        "  - { name: newoman, repo: /r/newoman, nightShift: { autonomy: auto } }",
-        "  - { name: solilok, repo: /r/solilok, nightShift: { autonomy: propose } }",
+        "  - { name: zero, repo: /r/zero, initiative: { autonomy: auto } }",
+        "  - { name: newoman, repo: /r/newoman, initiative: { autonomy: auto } }",
+        "  - { name: solilok, repo: /r/solilok, initiative: { autonomy: propose } }",
         "  - { name: otra, repo: /r/otra }",
       ].join("\n"),
     );
     expect(cfg.lines.map((l) => lineAutonomy(cfg, l))).toEqual(["auto", "auto", "propose", "propose"]);
-    expect(lineAutonomy(parseFactory("nightShift: { autonomy: build }"), { nightShift: undefined })).toBe("build");
+    expect(lineAutonomy(parseFactory("initiative: { autonomy: build }"), { initiative: undefined })).toBe("build");
   });
 
   it("caps pending proposals per line, the line's own value first", () => {
     const cfg = parseFactory(
       [
-        "nightShift: { autonomy: build, maxPendingProposals: 10 }",
+        "initiative: { autonomy: build, maxPendingProposals: 10 }",
         "lines:",
-        "  - { name: a, repo: /r/a, nightShift: { maxPendingProposals: 2 } }",
+        "  - { name: a, repo: /r/a, initiative: { maxPendingProposals: 2 } }",
         "  - { name: b, repo: /r/b }",
       ].join("\n"),
     );
     expect(cfg.lines.map((l) => linePendingCap(cfg, l))).toEqual([2, 10]);
     expect(lineAutonomy(cfg, cfg.lines[0]!)).toBe("build");
-    expect(linePendingCap(parseFactory("nightShift: off"), { nightShift: undefined })).toBe(10);
+    expect(linePendingCap(parseFactory("initiative: off"), { initiative: undefined })).toBe(10);
     for (const bad of ["-1", "1.5"]) {
-      expect(() => parseFactory(`nightShift: { maxPendingProposals: ${bad} }`)).toThrow(ConfigError);
-      expect(() => parseFactory(`lines:\n  - { name: a, repo: /r/a, nightShift: { maxPendingProposals: ${bad} } }`)).toThrow(ConfigError);
+      expect(() => parseFactory(`initiative: { maxPendingProposals: ${bad} }`)).toThrow(ConfigError);
+      expect(() => parseFactory(`lines:\n  - { name: a, repo: /r/a, initiative: { maxPendingProposals: ${bad} } }`)).toThrow(ConfigError);
     }
   });
 
   it("turns off", () => {
-    expect(parseFactory("nightShift: off").nightShift).toBe("off");
+    expect(parseFactory("initiative: off").initiative).toBe("off");
   });
 
   it("refuses bad hours and autonomy", () => {
     for (const hours of ["25:00-08:00", "tonight"]) {
-      expect(() => parseFactory(`nightShift: { hours: "${hours}" }`)).toThrow(ConfigError);
-      expect(() => parseFactory(`nightShift: { hours: "${hours}" }`)).toThrow(/nightShift\.hours/);
+      expect(() => parseFactory(`initiative: { window: "${hours}" }`)).toThrow(ConfigError);
+      expect(() => parseFactory(`initiative: { window: "${hours}" }`)).toThrow(/initiative\.window/);
     }
-    expect(() => parseFactory("lines:\n  - { name: a, repo: /r/a, nightShift: { autonomy: yolo } }")).toThrow(ConfigError);
+    expect(() => parseFactory("lines:\n  - { name: a, repo: /r/a, initiative: { autonomy: yolo } }")).toThrow(ConfigError);
   });
 });
 
@@ -349,5 +349,46 @@ describe("panel.tunnel", () => {
     }
     expect(() => parseFactory("panel: { tunnel: { hostname: abc.trycloudflare.com } }\nlines: []\n")).toThrow(/trycloudflare/);
     expect(() => parseFactory("panel: { tunnel: { hostname: zero.example.com, token: abc } }\nlines: []\n")).toThrow(/token/);
+  });
+});
+
+describe("legacy night shift keys", () => {
+  const legacy = "nightShift: { hours: '22:00-06:00', autonomy: auto }\nlimits: { usdPerNight: 4 }\nlines:\n  - { name: a, repo: /r/a, nightShift: { autonomy: build } }\n";
+  const current = "initiative: { window: '22:00-06:00', autonomy: auto }\nlimits: { usdPerInitiative: 4 }\nlines:\n  - { name: a, repo: /r/a, initiative: { autonomy: build } }\n";
+
+  it("loads the new keys", () => {
+    const cfg = parseFactory("initiative: { window: '22:00-06:00', autonomy: build }\nlimits: { usdPerInitiative: 2 }");
+    expect(cfg.initiative).toMatchObject({ window: "22:00-06:00", autonomy: "build" });
+    expect(cfg.limits.usdPerInitiative).toBe(2);
+  });
+
+  it("keeps the defaults", () => {
+    const cfg = parseFactory("");
+    expect(cfg.initiative).toMatchObject({ autonomy: "propose", maxAutoJobsPerDay: 3, maxPendingProposals: 10 });
+    expect(cfg.limits.usdPerInitiative).toBe(1);
+  });
+
+  it("reads the legacy keys as the new ones", () => {
+    expect(parseFactory(legacy)).toEqual(parseFactory(current));
+    expect(parseFactory("nightShift: off").initiative).toBe("off");
+  });
+
+  it("prefers initiative when both are present", () => {
+    expect(parseFactory("nightShift: off\ninitiative: { autonomy: build }").initiative).toMatchObject({ autonomy: "build" });
+  });
+
+  it("rewrites the legacy keys when editing, keeping comments, and is idempotent", async () => {
+    const dir = tempDir();
+    const path = join(dir, "zero.factory.yaml");
+    writeFileSync(path, `# mine\n${legacy}`);
+    await editFactory(path, (doc) => doc.set("level", "L2"));
+    const text = readFileSync(path, "utf8");
+    expect(text).toContain("# mine");
+    expect(text).toMatch(/initiative:/);
+    expect(text).toContain("window:");
+    expect(text).toContain("usdPerInitiative");
+    expect(text).not.toMatch(/nightShift|hours|usdPerNight/);
+    await editFactory(path, (doc) => doc.set("level", "L2"));
+    expect(readFileSync(path, "utf8")).toBe(text);
   });
 });

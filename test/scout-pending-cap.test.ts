@@ -12,8 +12,8 @@ const at = (h: number, m = 0, day = 29) => new Date(2026, 9, day, h, m);
 const idea = (title: string) => ({ title, why: "falla seguido", change: "agregar tests", estimatedUsd: 0.5, paths: ["test/x.test.ts"], needsNewCredentials: false });
 const scouting = () => fakeAgents({ scout: () => ({ output: { proposals: [idea("Una idea nueva")] } }) });
 
-function factory(lineShift?: Record<string, unknown>, nightShift: Record<string, unknown> = { autonomy: "propose" }) {
-  const ctx = testFactory({ isolation: "worktree", nightShift, lines: [{ name: "tienda", repo: gitRepo(), ...(lineShift && { nightShift: lineShift }) }] }, () => at(3));
+function factory(lineShift?: Record<string, unknown>, initiative: Record<string, unknown> = { autonomy: "propose" }) {
+  const ctx = testFactory({ isolation: "worktree", initiative, lines: [{ name: "tienda", repo: gitRepo(), ...(lineShift && { initiative: lineShift }) }] }, () => at(3));
   return ctx;
 }
 type Ctx = ReturnType<typeof factory>;

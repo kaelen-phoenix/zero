@@ -418,7 +418,7 @@ describe("deciding a proposal of another machine", () => {
       await pass(b, coord);
       await pass(a, coord);
     }
-    expect(a.store.listJobs()).toMatchObject([{ source: { kind: "night-shift", proposal: id }, status: "queued" }]);
+    expect(a.store.listJobs()).toMatchObject([{ source: { kind: "initiative", proposal: id }, status: "queued" }]);
     expect(a.store.getProposal(id)).toMatchObject({ status: "approved", decidedBy: "owner" });
     expect(b.store.listJobs()).toEqual([]);
     expect(decisions(coord)).toEqual([]);
@@ -444,10 +444,10 @@ describe("deciding a proposal of another machine", () => {
     await pass(a, coord);
     expect(a.store.listJobs()).toHaveLength(1);
     expect(decisions(coord)).toEqual([]);
-    // Nor one the night shift took on its own meanwhile.
+    // Nor one the initiative took on its own meanwhile.
     const taken = a.store.createProposal({ line: "tienda", title: "Otra", why: "x", change: "y", estimatedUsd: 1, paths: [] });
-    const { job } = requestWork(a, { text: "Otra", source: { kind: "night-shift", proposal: taken.id, autonomy: "build" } });
-    a.store.updateProposal(taken.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(a, { text: "Otra", source: { kind: "initiative", proposal: taken.id, autonomy: "build" } });
+    a.store.updateProposal(taken.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     askOwner(a, a.store.getJob(job.id)!, { kind: "before-integrate", text: "¿Integro?" });
     put(coord, decisionRef({ proposal: taken.id }), { target: { proposal: taken.id }, to: me(a).id, machine: me(b).id, name: "pc-b", at: NOW.toISOString(), decision: "approve" });
     await pass(a, coord);

@@ -35,8 +35,8 @@ const until = async (cond: () => boolean, ms = 10_000) => {
   }
 };
 
-describe("night shift hours", () => {
-  const shift = (hours?: string) => parseFactory(hours ? `nightShift: { hours: "${hours}" }` : "").nightShift;
+describe("initiative hours", () => {
+  const shift = (hours?: string) => parseFactory(hours ? `initiative: { window: "${hours}" }` : "").initiative;
   it("wraps past midnight", () => {
     expect(insideHours(shift("22:00-06:00"), at(23, 30))).toBe(true);
     expect(insideHours(shift("22:00-06:00"), at(5, 59))).toBe(true);
@@ -82,8 +82,8 @@ describe("when scout runs", () => {
       busy.ctx.store.updateJob(job.id, { status });
       await scoutPass(busy.ctx, agents.runner, at(3));
     }
-    await scoutPass(factory({ nightShift: "off" }).ctx, agents.runner, at(3));
-    await scoutPass(factory({ nightShift: { hours: "00:00-08:00" } }).ctx, agents.runner, at(12));
+    await scoutPass(factory({ initiative: "off" }).ctx, agents.runner, at(3));
+    await scoutPass(factory({ initiative: { window: "00:00-08:00" } }).ctx, agents.runner, at(12));
     const andon = factory();
     andon.ctx.store.setKv(ANDON_KEY, "on");
     await scoutPass(andon.ctx, agents.runner, at(3));
@@ -102,7 +102,7 @@ describe("when scout runs", () => {
   });
 
   it("with hours, the period is the window", async () => {
-    const { ctx } = factory({ nightShift: { hours: "22:00-06:00" } }, at(23));
+    const { ctx } = factory({ initiative: { window: "22:00-06:00" } }, at(23));
     const agents = scouting([]);
     await scoutPass(ctx, agents.runner, at(23));
     await scoutPass(ctx, agents.runner, at(5, 0, 30));
@@ -126,7 +126,7 @@ describe("when scout runs", () => {
 });
 
 describe("scout spending", () => {
-  it("stops at usdPerNight on per-use billing", async () => {
+  it("stops at usdPerInitiative on per-use billing", async () => {
     const { ctx } = factory();
     spent(ctx, 1);
     const agents = scouting([]);
@@ -171,7 +171,7 @@ describe("scout spending", () => {
   });
 });
 
-describe("what counts against usdPerNight", () => {
+describe("what counts against usdPerInitiative", () => {
   const record = (ctx: ReturnType<typeof factory>["ctx"], agent: string, usd: number, engine: string, quota?: QuotaReport) =>
     ctx.tracer.start(AGENT_SPAN, { attrs: { "gen_ai.agent.name": agent, "zero.engine": engine } }).end("ok", { "zero.cost.usd": usd, ...quotaAttrs(quota) });
   const subscription: QuotaReport = { billing: "subscription", windows: [] };
@@ -272,14 +272,14 @@ describe("proposals", () => {
     expect(agents.calls[0]!.prompt).toContain("Mejorar Caché");
   });
 
-  it("approves into a queued night-shift job, once", () => {
+  it("approves into a queued initiative job, once", () => {
     const { ctx } = factory();
     const p = ctx.store.createProposal({ ...idea("Cubrir egress"), line: "blog" });
     const r = approveProposal(ctx, p.id);
-    expect(r.job).toMatchObject({ line: "blog", status: "queued", source: { kind: "night-shift", proposal: p.id } });
+    expect(r.job).toMatchObject({ line: "blog", status: "queued", source: { kind: "initiative", proposal: p.id } });
     expect(r.job.request).toContain("Cubrir egress");
     expect(ctx.store.getProposal(p.id)).toMatchObject({ status: "approved", jobId: r.job.id, decidedAt: expect.any(String) });
-    expect(ctx.store.spansForJob(r.job.id).find((s) => s.name === "zero.job")!.attrs["zero.night_shift"]).toBe(true);
+    expect(ctx.store.spansForJob(r.job.id).find((s) => s.name === "zero.job")!.attrs["zero.initiative"]).toBe(true);
     expect(() => approveProposal(ctx, p.id)).toThrow(/ya fue aprobada/);
     expect(() => approveProposal(ctx, "00000000")).toThrow(/No existe la propuesta/);
     expect(ctx.store.listJobs()).toHaveLength(1);
@@ -339,15 +339,15 @@ describe("learning from rejections", () => {
 });
 
 describe("briefing", () => {
-  it("opens with the night shift when there are new proposals or night-shift jobs", async () => {
+  it("opens with the initiative when there are new proposals or initiative jobs", async () => {
     const { ctx } = factory();
-    expect((await briefing(ctx)).body).not.toContain("Turno nocturno");
+    expect((await briefing(ctx)).body).not.toContain("Iniciativa");
     const p = ctx.store.createProposal({ ...idea("Cubrir egress"), line: "blog" });
     const q = ctx.store.createProposal({ ...idea("Bajar costos"), line: "tienda" });
     const { job } = approveProposal(ctx, q.id);
     ctx.store.finishJob(job.id, "failed", { reason: "la verificación no pasó" });
     const body = (await briefing(ctx)).body;
-    expect(body.match(/^## .*/m)![0]).toBe("## Turno nocturno");
+    expect(body.match(/^## .*/m)![0]).toBe("## Iniciativa");
     expect(body).toContain(`\`${p.id}\` (blog) **Cubrir egress**`);
     expect(body).toContain(`\`${job.id}\` (tienda)`);
     expect(body).toContain("la verificación no pasó");

@@ -14,7 +14,7 @@ Where each part of the code lives and how it behaves, one file per area:
 - [Daemon](docs/agents/daemon.md): the background loop, job priorities, the single-daemon lock, the chat's MCP server and the factory's share of the GitHub quota.
 - [Production line](docs/agents/production-line.md): the line's state machine, its stations, verify, the dependency check, the regeneration drill and how a job ends.
 - [Auto-merge](docs/agents/auto-merge.md): pull requests after delivery: automatic and requested merges, conflicts, failed checks, outages, billing, cancelled runs and trains.
-- [Night shift](docs/agents/night-shift.md): what the factory does while idle: scout, research, unjam, and the reverts of what it integrated on its own.
+- [Initiative](docs/agents/initiative.md): what the factory does while idle: scout, research, unjam, and the reverts of what it integrated on its own.
 - [Packages](docs/agents/packages.md): agent packages: manifests, stations, tabs, repositories, and packages installed from git.
 - [Engines and agents](docs/agents/engines.md): the budget, the engine-agnostic agent runner and its adapters, custom agents, the agent catalog, the recruiter and skills.
 - [Panel](docs/agents/panel.md): the control panel, the remote chat and its tunnel.

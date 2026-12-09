@@ -7,7 +7,7 @@ import { log } from "../log.js";
 import type { MachineIdentity } from "../machine.js";
 import { isPriority } from "../priority.js";
 import type { Job, JobSource, Store } from "../state/store.js";
-import { claimSource, finished, listClaims, publishQueued, readQueueRecord, type ClaimRecord, type CoordApi, type JobNeeds, type QueueRecord } from "./protocol.js";
+import { claimSource, LEGACY_INITIATIVE_KIND, finished, listClaims, publishQueued, readQueueRecord, type ClaimRecord, type CoordApi, type JobNeeds, type QueueRecord } from "./protocol.js";
 
 /** `coord:job:<id>`: a local job this machine already published on the shared queue, or imported from it, with what it needs. */
 export const queuedKey = (id: string) => `coord:job:${id}`;
@@ -51,14 +51,16 @@ export function sourceKey(source: JobSource, jobId: string): string {
     "github-issue": (s: Extract<JobSource, { kind: "github-issue" }>) => `${s.repository.toLowerCase()}#${s.number}`,
     "linear-issue": (s: Extract<JobSource, { kind: "linear-issue" }>) => `${s.team}/${s.id}`,
     "jira-issue": (s: Extract<JobSource, { kind: "jira-issue" }>) => `${s.site}/${s.key}`,
-    "night-shift": (s: Extract<JobSource, { kind: "night-shift" }>) => s.proposal,
+    initiative: (s: Extract<JobSource, { kind: "initiative" }>) => s.proposal,
     research: (s: Extract<JobSource, { kind: "research" }>) => s.note,
     package: (s: Extract<JobSource, { kind: "package" }>) => `${s.package}/${s.station}/${jobId}`,
     "security-alert": (s: Extract<JobSource, { kind: "security-alert" }>) => `${s.repository.toLowerCase()}/${s.ecosystem}/${s.package}/${[...s.alerts].sort((a, b) => a - b).join(",")}`,
     "pull-request": (s: Extract<JobSource, { kind: "pull-request" }>) => `${s.repository.toLowerCase()}#${s.number}`,
   };
-  const id = (parts[source.kind] as (s: JobSource) => string)(source);
-  return `${source.kind}-${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+  const id = (parts[source.kind === (LEGACY_INITIATIVE_KIND as string) ? "initiative" : source.kind] as (s: JobSource) => string)(source);
+  // The key stays the one the previous version made, `night-shift-…`, so two machines of different versions never duplicate a job.
+  const kind = source.kind === "initiative" ? LEGACY_INITIATIVE_KIND : source.kind;
+  return `${kind}-${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
 }
 
 /** The intake's state for the origin, which names the job serving it; undefined for origins without one. */
@@ -130,7 +132,7 @@ export async function queuePass(ctx: QueueCtx, api: CoordApi, machine: MachineId
       kind: job.kind,
       request: scrubLocal(job.request, line),
       priority: job.priority ?? "media",
-      ...(job.source && { source: job.source as QueueRecord["source"] }),
+      ...(job.source && { source: wireSource(job.source) }),
       createdAt: job.createdAt,
       needs,
     };
@@ -138,6 +140,16 @@ export async function queuePass(ctx: QueueCtx, api: CoordApi, machine: MachineId
     store.setKv(queuedKey(job.id), JSON.stringify({ origin: "published", needs } satisfies QueuedState));
   }
   return claims;
+}
+
+/** A job's source as the previous version reads it: the initiative under its legacy kind. */
+function wireSource(source: JobSource): QueueRecord["source"] {
+  return (source.kind === "initiative" ? { ...source, kind: LEGACY_INITIATIVE_KIND } : source) as QueueRecord["source"];
+}
+
+/** A queue record's source as this version keeps it: the legacy kind of the initiative renamed. */
+function localSource(source: NonNullable<QueueRecord["source"]>): JobSource {
+  return (source.kind === LEGACY_INITIATIVE_KIND ? { ...source, kind: "initiative" } : source) as unknown as JobSource;
 }
 
 function importJob(ctx: QueueCtx, record: QueueRecord): void {
@@ -148,7 +160,7 @@ function importJob(ctx: QueueCtx, record: QueueRecord): void {
     kind: record.kind,
     request: record.request,
     budgetUsd: config.limits.usdPerJob,
-    ...(record.source && { source: record.source as unknown as JobSource }),
+    ...(record.source && { source: localSource(record.source) }),
     priority: isPriority(record.priority) ? record.priority : undefined,
     createdAt: record.createdAt,
   });

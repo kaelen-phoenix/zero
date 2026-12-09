@@ -128,7 +128,7 @@ export interface Diagnosis {
 
 /** The line's last diagnosis, replaced by each new one. */
 export const unjamKey = (line: string) => `unjam:${line}`;
-/** When the line was last diagnosed: once per night shift period. */
+/** When the line was last diagnosed: once per initiative period. */
 export const unjamPassKey = (line: string) => `unjam-pass:${line}`;
 
 /** A job the unjam station retried, with when (ISO): once in each job's life. */
@@ -470,7 +470,7 @@ function holdsTitle(ctx: FactoryContext, p: Proposal, now: Date): boolean {
 }
 
 /**
- * One night-shift proposal per `fix` cause, unless the line already has an unjam proposal of that title holding it, or
+ * One initiative proposal per `fix` cause, unless the line already has an unjam proposal of that title holding it, or
  * the cause touches protected paths or asks for new credentials. Each one follows the line's autonomy through
  * `takeOnItsOwn`, within the unjam station's daily cap. The proposal's why is the diagnosis followed by zero's evidence
  * from the cause's jams. The cause records the proposal and its open job.
@@ -755,7 +755,7 @@ const CUT = {
   andon: "la fábrica se detuvo (andon)",
   budget: "se alcanzó el presupuesto",
   engine: "no hay un motor disponible para el destrabador",
-  night: "se alcanzó el límite de gasto nocturno (limits.usdPerNight)",
+  initiative: "se alcanzó el límite de gasto de la iniciativa (limits.usdPerInitiative)",
 };
 
 /** What makes an `unjamPass` the one the person in charge asked for. */
@@ -772,12 +772,12 @@ export interface UnjamDemand {
 const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
- * The unjam station while the factory is idle, with the night shift's gates and its shared spending cap: every line
+ * The unjam station while the factory is idle, with the initiative's gates and its shared spending cap: every line
  * with jams and not yet diagnosed this period gets one call. A line without jams gets none, and loses its old diagnosis.
  * Failed jobs whose work is already in are closed first, so they are no jam.
  */
 export async function unjamPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, signal?: AbortSignal, merges?: MergeApiFactory, demand?: UnjamDemand): Promise<string | undefined> {
-  const shift = ctx.config.nightShift;
+  const shift = ctx.config.initiative;
   // Asked for by the person in charge: neither the hours, nor the owner's work, nor the period hold it back, and the period's mark is not its own.
   if (ctx.config.unjam === "off" || (!demand && (shift === "off" || !insideHours(shift, now)))) return undefined;
   const period = periodStart(shift, now);
@@ -802,8 +802,8 @@ export async function unjamPass(ctx: FactoryContext, runAgent: AgentRunner, now:
     if (!choice.available) return CUT.engine;
     let maxBudgetUsd: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, period, now, ctx.config);
-      if (left <= 0) return CUT.night;
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, period, now, ctx.config);
+      if (left <= 0) return CUT.initiative;
       maxBudgetUsd = Math.round(left * 1e6) / 1e6;
     }
     if (!demand) ctx.store.setKv(unjamPassKey(line.name), period.toISOString());
@@ -895,10 +895,10 @@ export function closeInterruptedUnjam(ctx: FactoryContext, now: Date): void {
 export const unjamUrgentKey = (line: string) => `unjam-urgent:${line}`;
 
 /**
- * The unjam station during the day, outside the idle run and whatever the night shift's hours: a line with a pull
+ * The unjam station during the day, outside the idle run and whatever the initiative's hours: a line with a pull
  * request blocked at least `unjam.urgentAfterHours` gets a diagnosis, at most once per that many hours. It never
  * competes with the owner's work: only with the andon off, budget left, an engine for unjam, a free slot under
- * `concurrency` and no queued job above low priority, and with the rest of `limits.usdPerNight` as its cap.
+ * `concurrency` and no queued job above low priority, and with the rest of `limits.usdPerInitiative` as its cap.
  */
 export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, opts: { running: number; signal?: AbortSignal; merges?: MergeApiFactory }): Promise<number> {
   const unjam = ctx.config.unjam;
@@ -928,7 +928,7 @@ export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner
     if (!choice.available) return ran;
     let maxBudgetUsd: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, periodStart(ctx.config.nightShift, now), now, ctx.config);
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, periodStart(ctx.config.initiative, now), now, ctx.config);
       if (left <= 0) return ran;
       maxBudgetUsd = Math.round(left * 1e6) / 1e6;
     }

@@ -68,7 +68,7 @@ describe("unjam station", () => {
     expect(rule("EBUSY")).toContain("`machine`");
     expect(rule("several times")).toContain("`fix`");
     expect(rule("several times")).toContain("retries");
-    const docs = readFileSync(new URL("../docs/agents/night-shift.md", import.meta.url), "utf8");
+    const docs = readFileSync(new URL("../docs/agents/initiative.md", import.meta.url), "utf8");
     expect(docs).toContain("`flaky-test`");
     expect(docs).toContain("EBUSY");
   });
@@ -150,14 +150,14 @@ describe("when unjam runs", () => {
     const off = factory({ unjam: "off" });
     failedJob(off.ctx);
     await unjamPass(off.ctx, agents.runner, at(3));
-    const night = factory({ nightShift: "off" });
+    const night = factory({ initiative: "off" });
     failedJob(night.ctx);
     await unjamPass(night.ctx, agents.runner, at(3));
     expect(agents.calls).toHaveLength(0);
   });
 
-  it("shares usdPerNight with scout", async () => {
-    const { ctx } = factory({ limits: { usdPerNight: 1 } });
+  it("shares usdPerInitiative with scout", async () => {
+    const { ctx } = factory({ limits: { usdPerInitiative: 1 } });
     failedJob(ctx);
     ctx.tracer.start(AGENT_SPAN, { attrs: { "gen_ai.agent.name": "scout", "zero.engine": "claude" } }).end("ok", { "zero.cost.usd": 1, ...quotaAttrs({ billing: "api", windows: [] }) });
     const agents = diagnosing([]);
@@ -166,7 +166,7 @@ describe("when unjam runs", () => {
   });
 
   it("passes what is left as the call's cap, and its spend counts", async () => {
-    const { ctx } = factory({ limits: { usdPerNight: 1 } });
+    const { ctx } = factory({ limits: { usdPerInitiative: 1 } });
     failedJob(ctx);
     const agents = diagnosing([], 0.5);
     await unjamPass(ctx, agents.runner, at(3));
@@ -387,20 +387,20 @@ describe("fix jobs from unjam", () => {
   const lineOf = (ctx: Ctx) => ctx.config.lines[0]!;
   const unjamProposals = (ctx: Ctx) => ctx.store.listProposals({ line: "tienda" }).filter((p) => p.origin === "unjam");
 
-  it("on a build line opens a low-priority night-shift job of origin unjam", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" } });
+  it("on a build line opens a low-priority initiative job of origin unjam", async () => {
+    const { ctx } = factory({ initiative: { autonomy: "build" } });
     const pr = blockedPr(ctx, 1);
     await unjamPass(ctx, diagnosing([fix({ jams: [`pr:${pr.id}`] })]).runner, at(3));
     const [proposal] = unjamProposals(ctx);
-    expect(proposal).toMatchObject({ status: "approved", decidedBy: "night-shift", change: "Arreglá el workflow de android", paths: ["android/app/build.gradle"] });
+    expect(proposal).toMatchObject({ status: "approved", decidedBy: "initiative", change: "Arreglá el workflow de android", paths: ["android/app/build.gradle"] });
     expect(proposal!.why.startsWith("El workflow de android falla\n\nEvidencia:")).toBe(true);
     const job = ctx.store.getJob(proposal!.jobId!)!;
-    expect(job).toMatchObject({ status: "queued", priority: "baja", source: { kind: "night-shift", proposal: proposal!.id, autonomy: "build", origin: "unjam" } });
+    expect(job).toMatchObject({ status: "queued", priority: "baja", source: { kind: "initiative", proposal: proposal!.id, autonomy: "build", origin: "unjam" } });
     expect(readDiagnosis(ctx.store, "tienda")!.causes[0]).toMatchObject({ proposal: proposal!.id, job: job.id });
   });
 
   it("on a propose line leaves the proposal pending", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" } });
     const pr = blockedPr(ctx, 1);
     await unjamPass(ctx, diagnosing([fix({ jams: [`pr:${pr.id}`] })]).runner, at(3));
     const [proposal] = unjamProposals(ctx);
@@ -411,7 +411,7 @@ describe("fix jobs from unjam", () => {
   });
 
   it("opens at most unjam.maxJobsPerDay jobs, and the rest wait", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" }, unjam: { maxJobsPerDay: 1 } });
+    const { ctx } = factory({ initiative: { autonomy: "build" }, unjam: { maxJobsPerDay: 1 } });
     const a = blockedPr(ctx, 1);
     const b = blockedPr(ctx, 2);
     await unjamPass(ctx, diagnosing([fix({ jams: [`pr:${a.id}`] }), fix({ title: "Estabilizar el test del panel", jams: [`pr:${b.id}`] })]).runner, at(3));
@@ -420,7 +420,7 @@ describe("fix jobs from unjam", () => {
   });
 
   it("does not repeat a cause whose job is still open, or one the owner rejected", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" } });
+    const { ctx } = factory({ initiative: { autonomy: "build" } });
     const pr = blockedPr(ctx, 1);
     const jams = collectJams(ctx, lineOf(ctx), at(3));
     await unjamLine(ctx, lineOf(ctx), jams, diagnosing([fix({ jams: [`pr:${pr.id}`] })]).runner, at(3));
@@ -438,7 +438,7 @@ describe("fix jobs from unjam", () => {
   });
 
   it("proposes again once the earlier job finished", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" } });
+    const { ctx } = factory({ initiative: { autonomy: "build" } });
     const pr = blockedPr(ctx, 1);
     const jams = collectJams(ctx, lineOf(ctx), at(3));
     await unjamLine(ctx, lineOf(ctx), jams, diagnosing([fix({ jams: [`pr:${pr.id}`] })]).runner, at(3));
@@ -448,7 +448,7 @@ describe("fix jobs from unjam", () => {
   });
 
   const refusedFix = async (finishedAt: Date, reason: string, again: Date) => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" } });
+    const { ctx } = factory({ initiative: { autonomy: "build" } });
     const pr = blockedPr(ctx, 1);
     const jams = collectJams(ctx, lineOf(ctx), at(3));
     await unjamLine(ctx, lineOf(ctx), jams, diagnosing([fix({ jams: [`pr:${pr.id}`] })]).runner, at(3));
@@ -475,7 +475,7 @@ describe("fix jobs from unjam", () => {
   });
 
   it("drops a fix on protected paths or with new credentials", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" }, limits: { protectedPaths: ["infra/**"] } });
+    const { ctx } = factory({ initiative: { autonomy: "build" }, limits: { protectedPaths: ["infra/**"] } });
     const pr = blockedPr(ctx, 1);
     const jams = collectJams(ctx, lineOf(ctx), at(3));
     await unjamLine(ctx, lineOf(ctx), jams, diagnosing([fix({ paths: ["infra/ci.tf"], jams: [`pr:${pr.id}`] }), fix({ title: "Token nuevo", needsNewCredentials: true, jams: [`pr:${pr.id}`] })]).runner, at(3));
@@ -488,7 +488,7 @@ describe("fix jobs from unjam", () => {
     const { ctx } = factory();
     const proposal = ctx.store.createProposal({ line: "tienda", title: "Arreglar CI", why: "x", change: "y", estimatedUsd: 0, paths: [], origin: "unjam" });
     const { job } = approveProposal(ctx, proposal.id);
-    expect(job.source).toEqual({ kind: "night-shift", proposal: proposal.id, origin: "unjam" });
+    expect(job.source).toEqual({ kind: "initiative", proposal: proposal.id, origin: "unjam" });
   });
 });
 
@@ -498,7 +498,7 @@ describe("evidence and lessons", () => {
   const lessons = async (ctx: Ctx) => (await ctx.townhall.recall({ line: "tienda", kinds: ["lesson"] })).filter((p) => p.topic.startsWith("traba repetida"));
 
   it("lists the jobs, the pull requests and how many jams on the proposal", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" } });
     const job = failedJob(ctx);
     const pr = blockedPr(ctx, 9);
     const outage = { id: "outage:acme/tienda", line: "tienda", kind: "checks-outage" as const, text: "caído" };
@@ -514,7 +514,7 @@ describe("evidence and lessons", () => {
   });
 
   it("counts a cause seen in consecutive diagnoses", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" } });
     const job = failedJob(ctx);
     ctx.store.setKv(unjamKey("tienda"), JSON.stringify({ at: at(3, 0, 28).toISOString(), causes: [cause({ title: "actualizar el workflow de  Android", jams: [`job:${job.id}`], seen: 2 })] }));
     await unjamLine(ctx, lineOf(ctx), collectJams(ctx, lineOf(ctx), at(3)), diagnosing([fix({ jams: [`job:${job.id}`] }), cause({ title: "Otra", jams: [`job:${job.id}`] })]).runner, at(3));
@@ -695,7 +695,7 @@ describe("retrying a job", () => {
   const retry = (jams: string[]) => cause({ title: "Test intermitente del panel", kind: "flaky-test", action: "retry", todo: null, jams });
 
   it("unjam retries each job once in its life on a build line", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" } });
+    const { ctx } = factory({ initiative: { autonomy: "build" } });
     const job = specFailed(ctx);
     const line = ctx.config.lines[0]!;
     await unjamLine(ctx, line, collectJams(ctx, line, at(3)), diagnosing([retry([`job:${job.id}`])]).runner, at(3));
@@ -709,7 +709,7 @@ describe("retrying a job", () => {
   });
 
   it("counts retries in the daily cap", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" }, unjam: { maxJobsPerDay: 1 } });
+    const { ctx } = factory({ initiative: { autonomy: "build" }, unjam: { maxJobsPerDay: 1 } });
     const a = specFailed(ctx);
     const b = specFailed(ctx);
     const line = ctx.config.lines[0]!;
@@ -718,7 +718,7 @@ describe("retrying a job", () => {
   });
 
   it("on a propose line retries nothing and says how", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ initiative: { autonomy: "propose" } });
     const job = specFailed(ctx);
     const line = ctx.config.lines[0]!;
     await unjamLine(ctx, line, collectJams(ctx, line, at(3)), diagnosing([retry([`job:${job.id}`])]).runner, at(3));
@@ -845,7 +845,7 @@ describe("missing capabilities", () => {
   const onZero = (ctx: Ctx) => ctx.store.listProposals({ line: "zero" });
 
   it("proposes the capability on the target line, tied to the refused job", async () => {
-    const { ctx } = factory({ lines: lines(), nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ lines: lines(), initiative: { autonomy: "propose" } });
     const f = refused(ctx);
     const agents = diagnosing([capability({ jams: [`job:${f.id}`] })]);
     await unjamLine(ctx, tienda(ctx), collectJams(ctx, tienda(ctx), at(3)), agents.runner, at(3));
@@ -860,16 +860,16 @@ describe("missing capabilities", () => {
   });
 
   it("follows the target line's autonomy", async () => {
-    const { ctx } = factory({ lines: lines(), nightShift: { autonomy: "build" } });
+    const { ctx } = factory({ lines: lines(), initiative: { autonomy: "build" } });
     const f = refused(ctx);
     await unjamLine(ctx, tienda(ctx), collectJams(ctx, tienda(ctx), at(3)), diagnosing([capability({ jams: [`job:${f.id}`] })]).runner, at(3));
     const [proposal] = onZero(ctx);
-    expect(proposal).toMatchObject({ status: "approved", decidedBy: "night-shift" });
-    expect(ctx.store.getJob(proposal!.jobId!)).toMatchObject({ line: "zero", status: "queued", source: { kind: "night-shift", origin: "unjam" } });
+    expect(proposal).toMatchObject({ status: "approved", decidedBy: "initiative" });
+    expect(ctx.store.getJob(proposal!.jobId!)).toMatchObject({ line: "zero", status: "queued", source: { kind: "initiative", origin: "unjam" } });
   });
 
   it("becomes none for an unknown line or a job that did not stop at spec", async () => {
-    const { ctx } = factory({ lines: lines(), nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ lines: lines(), initiative: { autonomy: "propose" } });
     const f = refused(ctx);
     const built = failedJob(ctx, "verify falló");
     await unjamLine(ctx, tienda(ctx), collectJams(ctx, tienda(ctx), at(3)), diagnosing([capability({ line: "otra", jams: [`job:${f.id}`] }), capability({ title: "Otra capacidad", jams: [`job:${built.id}`] })]).runner, at(3));
@@ -881,11 +881,11 @@ describe("missing capabilities", () => {
   });
 
   it("is not repeated while an earlier one refused at spec holds its title", async () => {
-    const { ctx } = factory({ lines: lines(), nightShift: { autonomy: "build" } });
+    const { ctx } = factory({ lines: lines(), initiative: { autonomy: "build" } });
     const earlier = ctx.store.createProposal({ line: "zero", title: "Agregar exportar a PDF", why: "x", change: "y", estimatedUsd: 0, paths: [], origin: "unjam" });
     const job = ctx.store.createJob({ line: "zero", kind: "request", request: "exportar a PDF", budgetUsd: 1 });
     ctx.store.updateJob(job.id, { status: "failed", reason: `${SPEC_REFUSAL}: This is already done`, finishedAt: at(3, 0, 27).toISOString() });
-    ctx.store.updateProposal(earlier.id, { status: "approved", decidedBy: "night-shift", jobId: job.id });
+    ctx.store.updateProposal(earlier.id, { status: "approved", decidedBy: "initiative", jobId: job.id });
     const f = refused(ctx);
     await unjamLine(ctx, tienda(ctx), collectJams(ctx, tienda(ctx), at(3)), diagnosing([capability({ jams: [`job:${f.id}`] })]).runner, at(3));
     expect(onZero(ctx)).toHaveLength(1);
@@ -893,7 +893,7 @@ describe("missing capabilities", () => {
   });
 
   it("does not repeat a pending proposal, and records it", async () => {
-    const { ctx } = factory({ lines: lines(), nightShift: { autonomy: "propose" } });
+    const { ctx } = factory({ lines: lines(), initiative: { autonomy: "propose" } });
     const f = refused(ctx);
     const jams = collectJams(ctx, tienda(ctx), at(3));
     await unjamLine(ctx, tienda(ctx), jams, diagnosing([capability({ jams: [`job:${f.id}`] })]).runner, at(3));
@@ -992,8 +992,8 @@ describe("unjam during the day", () => {
     return ctx.store.updateJob(job.id, { status: "running" });
   };
 
-  it("runs with jobs running, outside the night shift's hours, when a pull request is blocked for hours", async () => {
-    const { ctx } = factory({ concurrency: 2, nightShift: { hours: "22:00-06:00" } }, at(14));
+  it("runs with jobs running, outside the initiative's hours, when a pull request is blocked for hours", async () => {
+    const { ctx } = factory({ concurrency: 2, initiative: { window: "22:00-06:00" } }, at(14));
     stuck(ctx, at(14));
     runningJob(ctx);
     const agents = diagnosing([]);
@@ -1095,7 +1095,7 @@ describe("a train cause", () => {
   function trainFactory(autonomy: string) {
     const repo = gitRepo();
     gitIn(repo, "remote", "add", "origin", "https://github.com/acme/tienda.git");
-    return factory({ lines: [{ name: "tienda", repo, integrate: "pull-request", autoMerge: true, nightShift: { autonomy } }] });
+    return factory({ lines: [{ name: "tienda", repo, integrate: "pull-request", autoMerge: true, initiative: { autonomy } }] });
   }
   const trainCause = (jams: string[]) => cause({ title: "Pull requests que se pisan", kind: "code", action: "train", jams, todo: null });
 

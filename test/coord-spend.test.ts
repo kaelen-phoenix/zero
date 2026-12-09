@@ -201,7 +201,7 @@ describe("the day's cap", () => {
 
 describe("the night's cap", () => {
   it("adds the idle spend of the other machines, so scout calls no engine billed per use", async () => {
-    const { ctx } = factory("pc-a", { limits: { usdPerNight: 1 }, lines: [{ name: "tienda", repo: gitRepo() }] }, at(3));
+    const { ctx } = factory("pc-a", { limits: { usdPerInitiative: 1 }, lines: [{ name: "tienda", repo: gitRepo() }] }, at(3));
     const agents = fakeAgents({ scout: () => ({ output: { proposals: [] } }) });
     others(ctx, record([slot(at(2), 1, { idle: true })]));
     await scoutPass(ctx, agents.runner, at(3));

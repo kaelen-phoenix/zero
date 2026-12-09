@@ -136,8 +136,8 @@ describe("merge integration", () => {
     if (!r.ok) throw new Error(r.reason);
     expect(who(repo, "main")).toBe(`Dueña <duena@example.com>|${ZERO}`);
     const proposal = ctx.store.createProposal({ title: "Agregar health", why: "falla", change: "health", estimatedUsd: 0.5, paths: ["src/health.ts"], line: line.name });
-    const { job } = requestWork(ctx, { text: "Agregar health", line: line.name, source: { kind: "night-shift", proposal: proposal.id, autonomy: "auto" } });
-    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: "Agregar health", line: line.name, source: { kind: "initiative", proposal: proposal.id, autonomy: "auto" } });
+    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     ctx.store.finishJob(job.id, "delivered", { approvals: {}, delivery: r.delivery });
     gitIn(repo, "revert", "-m", "1", "--no-edit", r.delivery.commit!);
     expect(await detectReverts(ctx)).toBe(1);

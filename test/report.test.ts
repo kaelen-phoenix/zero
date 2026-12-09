@@ -151,8 +151,8 @@ describe("monthly report: each delivered job", () => {
     const sources: (JobSource | undefined)[] = [
       undefined,
       { kind: "github-issue", repository: "o/r", number: 12, url: "https://github.com/o/r/issues/12" },
-      { kind: "night-shift", proposal: "p1" },
-      { kind: "night-shift", proposal: "p2", autonomy: "build" },
+      { kind: "initiative", proposal: "p1" },
+      { kind: "initiative", proposal: "p2", autonomy: "build" },
       { kind: "research", note: "n1" },
       { kind: "jira-issue", site: "https://acme.atlassian.net", key: "ABC-7", url: "https://acme.atlassian.net/browse/ABC-7" },
     ];
@@ -163,8 +163,8 @@ describe("monthly report: each delivered job", () => {
     expect(origins.find((o) => o.includes("#12"))).toContain("Issue de GitHub");
     expect(origins).toContain("Pedido de la persona responsable");
     expect(origins).toContain("Investigación");
-    expect(origins).toContain("Propuesta del turno nocturno aprobada por la persona responsable");
-    expect(origins).toContain("Propuesta que el turno nocturno tomó por su cuenta");
+    expect(origins).toContain("Propuesta de la iniciativa aprobada por la persona responsable");
+    expect(origins).toContain("Propuesta que la iniciativa tomó por su cuenta");
   });
 
   it("links the pull request even when it has a commit", async () => {

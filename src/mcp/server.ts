@@ -214,8 +214,8 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
   tool(
     "zero_proposals",
     {
-      title: "Propuestas del turno nocturno",
-      description: "Work the factory's scout station proposed on its own while idle, still waiting for the owner (including ones the night shift built on its own that wait to be integrated): id, line, title, why, what would change, estimated cost and the research note it came from.",
+      title: "Propuestas de la iniciativa",
+      description: "Work the factory's scout station proposed on its own while idle, still waiting for the owner (including ones the initiative built on its own that wait to be integrated): id, line, title, why, what would change, estimated cost and the research note it came from.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -226,7 +226,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     "zero_proposal_decide",
     {
       title: "Aprobar o rechazar una propuesta",
-      description: "Pass the owner's decision on a scout proposal. 'approve' turns it into a normal job of its line, or lets a job the night shift already built integrate; 'reject' archives it and stops such a job. Only use the owner's actual answer.",
+      description: "Pass the owner's decision on a scout proposal. 'approve' turns it into a normal job of its line, or lets a job the initiative already built integrate; 'reject' archives it and stops such a job. Only use the owner's actual answer.",
       inputSchema: {
         id: z.string(),
         decision: z.enum(["approve", "reject"]),
@@ -322,7 +322,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     "zero_unjam",
     {
       title: "Destrabar ahora",
-      description: "Ask the factory to run the unjam station once, now: it diagnoses what is stuck on a line, or on every line, without waiting for the night shift or for queued and running jobs, within its usual limits. At most one pending run. Only when the owner asks for it.",
+      description: "Ask the factory to run the unjam station once, now: it diagnoses what is stuck on a line, or on every line, without waiting for the initiative or for queued and running jobs, within its usual limits. At most one pending run. Only when the owner asks for it.",
       inputSchema: { line: z.string().optional().describe("Project (line) name; every line without it.") },
     },
     ({ line }) =>
@@ -340,7 +340,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     {
       title: "Investigar ahora",
       description:
-        "Ask the factory to research one topic on the web now, for one line, without waiting for the night shift or for queued and running jobs, within the budget and its own spending cap. At most one pending run. It leaves normal research notes (zero_research); when it ends, a later zero answer carries a notice to relay to the owner. Only when the owner asks for it.",
+        "Ask the factory to research one topic on the web now, for one line, without waiting for the initiative or for queued and running jobs, within the budget and its own spending cap. At most one pending run. It leaves normal research notes (zero_research); when it ends, a later zero answer carries a notice to relay to the owner. Only when the owner asks for it.",
       inputSchema: {
         topic: z.string().describe("What to investigate, in the owner's words; at most 2000 characters."),
         line: z.string().optional().describe("Project (line) name; optional when the factory has a single line."),
@@ -419,7 +419,7 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     {
       title: "Archivar una línea",
       description:
-        "Take a line (project) out of work: it stops taking new jobs, issues, alerts and night-shift work, its queued and waiting jobs end stopped and its pending proposals are closed; its history is kept and the owner brings it back with `zero line restore <line>`. A line with a running job has to have it stopped first; package lines cannot be archived. Only when the owner asks for it.",
+        "Take a line (project) out of work: it stops taking new jobs, issues, alerts and initiative work, its queued and waiting jobs end stopped and its pending proposals are closed; its history is kept and the owner brings it back with `zero line restore <line>`. A line with a running job has to have it stopped first; package lines cannot be archived. Only when the owner asks for it.",
       inputSchema: { line: z.string().describe("Project (line) name.") },
       annotations: { destructiveHint: true },
     },

@@ -50,7 +50,7 @@ export const ScoutOutput = z.object({
 export type ScoutOutput = z.infer<typeof ScoutOutput>;
 type Idea = ScoutOutput["proposals"][number];
 
-type NightShift = FactoryConfig["nightShift"];
+type Initiative = FactoryConfig["initiative"];
 
 const minutes = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
@@ -58,19 +58,19 @@ const minutes = (hhmm: string) => {
 };
 const window = (hours: string) => hours.split("-").map(minutes) as [number, number];
 
-/** Whether `now` (local time) falls inside the night shift's hours, end excluded; a start later than the end wraps past midnight. */
-export function insideHours(shift: NightShift, now: Date): boolean {
+/** Whether `now` (local time) falls inside the initiative's hours, end excluded; a start later than the end wraps past midnight. */
+export function insideHours(shift: Initiative, now: Date): boolean {
   if (shift === "off") return false;
-  if (!shift.hours) return true;
-  const [from, to] = window(shift.hours);
+  if (!shift.window) return true;
+  const [from, to] = window(shift.window);
   const m = now.getHours() * 60 + now.getMinutes();
   return from <= to ? m >= from && m < to : m >= from || m < to;
 }
 
 /** When the period that contains `now` started: the day, or the window when hours are set. Each line is scouted once per period. */
-export function periodStart(shift: NightShift, now: Date): Date {
-  if (shift === "off" || !shift.hours) return startOfDay(now);
-  const [from] = window(shift.hours);
+export function periodStart(shift: Initiative, now: Date): Date {
+  if (shift === "off" || !shift.window) return startOfDay(now);
+  const [from] = window(shift.window);
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Math.floor(from / 60), from % 60);
   if (now.getHours() * 60 + now.getMinutes() < from) start.setDate(start.getDate() - 1);
   return start;
@@ -80,7 +80,7 @@ export { ON_DEMAND_ATTR, PACKAGE_AGENT_PREFIX };
 
 /**
  * What the idle-time stations (scout, research and the packages' stations) were really charged since `since`, so together they
- * never pass the night cap; with the `config` of a distributed factory, what its other machines were charged counts too.
+ * never pass the initiative cap; with the `config` of a distributed factory, what its other machines were charged counts too.
  */
 export function scoutSpent(store: Store, since: Date, now = new Date(), config?: Pick<FactoryConfig, "distributed">): number {
   const idle = store.spansSince(AGENT_SPAN, since).filter(isIdleCall);
@@ -165,7 +165,7 @@ const researchBlock = (n: ResearchNote) =>
 
 const issueBlock = (i: Issue) => [`### #${i.number}: ${i.title}`, `URL: ${i.url}`, i.body.slice(0, ISSUE_BODY_CHARS) || "(no body)"].join("\n");
 
-/** A change zero lets the night shift propose: no new credentials and no protected paths. */
+/** A change zero lets the initiative propose: no new credentials and no protected paths. */
 export function acceptableChange(idea: Pick<Idea, "paths" | "needsNewCredentials">, protectedPaths: string[]): boolean {
   if (idea.needsNewCredentials) return false;
   const paths = idea.paths.map((p) => ({ path: p.replace(/\\/g, "/").replace(/^\.\//, "") }));
@@ -202,7 +202,7 @@ export async function scoutLine(ctx: FactoryContext, line: LineConfig, runAgent:
   const taken = ctx.store.listProposals({ line: line.name, status: ["pending", "rejected", "approved", "reverted"] }).map((p) => p.title);
   const rejected = ctx.store
     .recentRejected(line.name, REJECTIONS_IN_PROMPT)
-    .map((p) => (p.status === "reverted" ? `- ${p.title} — reverted by the owner on the base branch after the night shift integrated it` : `- ${p.title} — rejected, owner's reason: ${p.note ?? "(none given)"}`));
+    .map((p) => (p.status === "reverted" ? `- ${p.title} — reverted by the owner on the base branch after the initiative integrated it` : `- ${p.title} — rejected, owner's reason: ${p.note ?? "(none given)"}`));
   const notes = ctx.store.listResearchNotes({ line: line.name, since: new Date(now.getTime() - NOTES_DAYS * DAY) });
   const choice = pickEngine(ctx.store, ctx.config, "scout", now);
   const record = readScoutMemory(ctx.store, line.name);
@@ -268,21 +268,21 @@ export function ownerOnly(proposal: Pick<Proposal, "business" | "commercial" | "
  * Business-born, commercial and legal proposals always wait (`ownerOnly`), and so do a performance audit's: the
  * audit never builds without the person in charge.
  */
-export function proposalAutonomy(config: Pick<FactoryConfig, "nightShift" | "research">, line: Pick<LineConfig, "nightShift">, proposal: Pick<Proposal, "researchNote" | "paths" | "business" | "commercial" | "origin">): Autonomy {
+export function proposalAutonomy(config: Pick<FactoryConfig, "initiative" | "research">, line: Pick<LineConfig, "initiative">, proposal: Pick<Proposal, "researchNote" | "paths" | "business" | "commercial" | "origin">): Autonomy {
   if (ownerOnly(proposal) || proposal.origin === "performance") return "propose";
   const own = lineAutonomy(config, line);
   return proposal.researchNote ? stricter(own, researchAutonomy(config)) : own;
 }
 
-/** Autonomous jobs the night shift may still open today, across every line. */
+/** Autonomous jobs the initiative may still open today, across every line. */
 function autoJobsLeft(ctx: FactoryContext, now: Date): number {
-  const shift = ctx.config.nightShift;
+  const shift = ctx.config.initiative;
   if (shift === "off") return 0;
   return shift.maxAutoJobsPerDay - ctx.store.autonomousJobsSince(startOfDay(now));
 }
 
 /**
- * Under `build` or `auto` autonomy, and below the daily cap, the night shift
+ * Under `build` or `auto` autonomy, and below the daily cap, the initiative
  * approves the proposal itself: a normal job of the line, marked with the
  * autonomy so the runner knows how far it may go. Otherwise it stays pending.
  * The unjam station's proposals also count against `unjam.maxJobsPerDay`.
@@ -295,10 +295,10 @@ export function takeOnItsOwn(ctx: FactoryContext, line: LineConfig, proposal: Pr
   ctx.store.transaction(() => {
     if (autoJobsLeft(ctx, now) <= 0) return;
     if (proposal.origin === "unjam" && unjamJobsLeft(ctx, now) <= 0) return;
-    const source = { kind: "night-shift" as const, proposal: proposal.id, autonomy, ...(proposal.origin && { origin: proposal.origin }) };
+    const source = { kind: "initiative" as const, proposal: proposal.id, autonomy, ...(proposal.origin && { origin: proposal.origin }) };
     const { job } = requestWork(ctx, { text: proposalRequest(proposal), line: line.name, source });
-    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
-    log.info("night shift took a proposal on its own", { line: line.name, proposal: proposal.id, job: job.id, autonomy, ...(proposal.origin && { origin: proposal.origin }) });
+    ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
+    log.info("initiative took a proposal on its own", { line: line.name, proposal: proposal.id, job: job.id, autonomy, ...(proposal.origin && { origin: proposal.origin }) });
     opened = job.id;
   });
   return opened;
@@ -321,7 +321,7 @@ export function promotePending(ctx: FactoryContext, now: Date): number {
     takeOnItsOwn(ctx, line, proposal, now);
     if (ctx.store.getProposal(proposal.id)?.status === "approved") promoted++;
   }
-  if (promoted) log.info("night shift promoted pending proposals", { promoted });
+  if (promoted) log.info("initiative promoted pending proposals", { promoted });
   return promoted;
 }
 
@@ -355,21 +355,21 @@ export async function scoutIssues(ctx: FactoryContext, line: LineConfig, api?: (
   }
 }
 
-/** Owner work queued or running: the night shift steps aside. */
+/** Owner work queued or running: the initiative steps aside. */
 const ownerWork = (store: Store) => activeJobs(store).length > 0;
 
 /**
- * The night shift: while the factory is idle, inside its hours and with quota
+ * The initiative: while the factory is idle, inside its hours and with quota
  * left, every line not yet scouted this period gets one scout run.
  */
 export async function scoutPass(ctx: FactoryContext, runAgent: AgentRunner, now: Date, issues?: (repository: string, line: LineConfig) => IssueApi | undefined): Promise<void> {
-  const shift = ctx.config.nightShift;
+  const shift = ctx.config.initiative;
   if (shift === "off" || !insideHours(shift, now)) return;
   if (ctx.store.getKv(ANDON_KEY) === "on") return;
   promotePending(ctx, now);
   const period = periodStart(shift, now);
   for (const line of ctx.config.lines) {
-    // A package's own repository is its station's business, not the night shift's.
+    // A package's own repository is its station's business, not the initiative's.
     if (line.package || linePaused(ctx.store, line.name)) continue;
     if (ctx.store.getKv(scoutedKey(line.name)) === period.toISOString()) continue;
     // Checked again before every line, so owner work that arrives mid-pass goes first.
@@ -379,7 +379,7 @@ export async function scoutPass(ctx: FactoryContext, runAgent: AgentRunner, now:
     if (!choice.available) return;
     let cap: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, period, now, ctx.config);
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, period, now, ctx.config);
       if (left <= 0) return;
       cap = Math.round(left * 1e6) / 1e6;
     }
