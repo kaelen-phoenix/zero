@@ -4,7 +4,9 @@ English · [Español](README.es.md)
 
 **zero in the loop**: the factory takes the human's place in the loop, and you decide where to step back in.
 
-zero is a **software factory that runs on your machine**. You ask it for work from your AI client's chat (Claude Code, Codex, agy…) or from the terminal. The factory specifies it, builds it, verifies it, reviews it and integrates it on its own, in the background, even if you close the chat.
+zero is a **software factory that runs on your machine**. You ask it for work from your AI client's chat or from the terminal. The factory specifies it, builds it, verifies it, reviews it and integrates it on its own, in the background, even if you close the chat.
+
+Works with Claude Code, Codex, OpenCode, Antigravity, Cursor and any MCP client; engines: Claude, Codex, ACP agents or any CLI. Each client has its adapter in [`integrations/`](integrations/README.md).
 
 It is open source (Apache-2.0) and free. Everyone has their own factory: nobody connects to yours.
 
@@ -70,7 +72,7 @@ By hand, from the repository:
 git clone https://github.com/kaelen-phoenix/zero && cd zero
 npm install && npm run build
 node dist/cli.js init       # creates ~/.zero/zero.factory.yaml and adds the current repo as a line
-node dist/cli.js install    # registers zero in Claude Code (and shows you how to do it in Codex / OpenCode)
+node dist/cli.js install    # registers zero in Claude Code (and shows how to do it in Codex, OpenCode, Antigravity and Cursor: see integrations/)
 node dist/cli.js box setup  # prepares the isolation box (asks permission before installing anything)
 ```
 

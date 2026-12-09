@@ -35,7 +35,7 @@ const USAGE = `zero: tu fábrica de software, en tu máquina
 
 Primeros pasos:
   zero init                      Crea la fábrica (y agrega el repo actual como línea)
-  zero install                   Registra zero en tus clientes de chat (Claude Code, …)
+  zero install                   Registra zero en tus clientes de chat (Claude Code, Codex, OpenCode, Antigravity, Cursor…)
   zero setup                     Asistente: con qué motores trabajar (suscripción, API key o ambas), límites, caja, panel y GitHub.
                                  Se puede volver a correr; con Docker: docker compose run --rm zero setup
   zero --version                 Versión instalada (y su commit)

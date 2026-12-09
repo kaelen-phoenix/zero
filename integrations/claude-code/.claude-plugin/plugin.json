@@ -1,0 +1,5 @@
+{
+  "name": "zero",
+  "description": "Software factory that runs on your machine: registers the zero MCP server.",
+  "version": "0.1.0"
+}

@@ -118,7 +118,13 @@ describe("zero install", () => {
   });
 
   it("prints configuration for clients it cannot verify", () => {
-    const [codex, opencode] = manualInstructions({ ...cmd, env: { ZERO_HOME: "/f" } });
+    const [codex, opencode, antigravity, cursor] = manualInstructions({ ...cmd, env: { ZERO_HOME: "/f" } });
+    expect(codex!.detail).toContain("integrations/codex");
+    expect(opencode!.detail).toContain("integrations/opencode");
+    expect(antigravity).toMatchObject({ client: "Antigravity", status: "manual" });
+    expect(antigravity!.detail).toContain("integrations/antigravity");
+    expect(cursor).toMatchObject({ client: "Cursor", status: "manual" });
+    expect(cursor!.detail).toContain("integrations/cursor");
     expect(codex!.detail).toContain('[mcp_servers.zero]\ncommand = "node"\nargs = ["/zero/dist/cli.js", "mcp"]\nenv = { ZERO_HOME = "/f" }');
     expect(JSON.parse(opencode!.detail.slice(opencode!.detail.indexOf("{")))).toEqual({
       mcp: { zero: { type: "local", command: ["node", "/zero/dist/cli.js", "mcp"], enabled: true, environment: { ZERO_HOME: "/f" } } },
@@ -184,5 +190,18 @@ describe("zero proposals (CLI)", () => {
     const r = cli(["proposals", "reject", p.id, "--note", "motivo"], ctx.home.root);
     expect(r.status).toBe(0);
     expect(ctx.store.getProposal(p.id)).toMatchObject({ status: "rejected", note: "motivo" });
+  });
+});
+
+describe("zero install points to the adapters", () => {
+  it("reports the integrations folder of every client", async () => {
+    const { install } = await import("../src/install.js");
+    const ctx = testFactory({});
+    const entry = join(tempDir("zero-entry-"), "cli.js");
+    writeFileSync(entry, "");
+    const reports = install(ctx.home, { entry, isAvailable: () => true, exec: () => ({ status: 0, output: "" }) });
+    expect(reports.map((r) => r.client)).toEqual(["Claude Code", "Codex", "OpenCode", "Antigravity", "Cursor"]);
+    expect(reports[0]!.status).toBe("already");
+    for (const [i, dir] of [[1, "codex"], [2, "opencode"], [3, "antigravity"], [4, "cursor"]] as const) expect(reports[i]!.detail).toContain(`integrations/${dir}`);
   });
 });
