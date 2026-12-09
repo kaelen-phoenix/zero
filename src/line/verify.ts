@@ -1,3 +1,4 @@
+import { dropNodeWarnings } from "../nodeWarnings.js";
 import { posix } from "node:path";
 import { sh, tryGit, type ShellResult } from "../shell.js";
 import type { Tracer } from "../telemetry/tracer.js";
@@ -202,7 +203,7 @@ export async function verifyChange(copy: WorkCopy, opts: VerifyOptions): Promise
       const why = r.timedOut
         ? `superó el tiempo límite de ${Math.round(timeoutMs / 60_000)} minutos (si el comando necesita más en esta máquina, el límite es \`verifyTimeoutMinutes\` de la línea, en el archivo de la fábrica)`
         : `terminó con código ${r.code}`;
-      return { ok: false, kind: "failed", feedback: `\`${command}\` ${why}:\n${r.output.slice(-MAX_FEEDBACK)}` };
+      return { ok: false, kind: "failed", feedback: `\`${command}\` ${why}:\n${dropNodeWarnings(r.output).slice(-MAX_FEEDBACK)}` };
     }
   }
   return { ok: true };

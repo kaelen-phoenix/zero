@@ -20,6 +20,17 @@ import { memoryKeyring, SecretStore } from "../src/keychain.js";
 const dirs: string[] = [];
 const stores: Store[] = [];
 
+/** False where the temp folder is mounted noexec (the box): tests that run a script or a hook placed there cannot work. */
+export const tmpRunsPrograms = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-exec-"));
+  try {
+    writeFileSync(join(dir, "probe"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    return spawnSync(join(dir, "probe")).status === 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 export function tempDir(prefix = "zero-test-"): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);

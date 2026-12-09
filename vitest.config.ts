@@ -1,9 +1,12 @@
 import { availableParallelism, freemem, totalmem } from "node:os";
 import { defineConfig } from "vitest/config";
+import { withoutProxyWarning } from "./src/box/run.js";
 import { testWorkers } from "./test/workers.js";
 
 export default defineConfig({
   test: {
+    // Fake engines the tests launch must not depend on the box's NODE_USE_ENV_PROXY=1, which makes Node warn on stderr.
+    env: { NODE_OPTIONS: withoutProxyWarning(process.env.NODE_OPTIONS) },
     // Line and daemon tests drive real git repositories end to end; on Windows under parallel load they can exceed the 5 s default;
     // the conflict tests take 17–31 s alone and went past 60 s in a whole run.
     testTimeout: 120_000,
