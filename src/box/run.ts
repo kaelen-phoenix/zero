@@ -44,14 +44,25 @@ export function ownerUser(o: OwnerIds): string[] {
   return o.runtime === "podman" ? ["--userns=keep-id", ...owner] : owner;
 }
 
+const EHPA_FLAG = "--disable-warning=UNDICI-EHPA";
+
+/** An existing NODE_OPTIONS value plus the flag that silences the experimental proxy agent warning, once. */
+export function withoutProxyWarning(nodeOptions: string | undefined): string {
+  const current = nodeOptions?.trim() ?? "";
+  if (current.split(/\s+/).includes(EHPA_FLAG)) return current;
+  return current ? `${current} ${EHPA_FLAG}` : EHPA_FLAG;
+}
+
 /** Inside the box only `localhost` is reached directly; everything else goes through the gate. */
-export function proxyEnv(proxy: string): string[] {
+export function proxyEnv(proxy: string, nodeOptions: string | undefined = process.env.NODE_OPTIONS): string[] {
   const direct = "localhost,127.0.0.1,::1";
   const vars: [string, string][] = [
     ["HTTP_PROXY", proxy], ["HTTPS_PROXY", proxy], ["http_proxy", proxy], ["https_proxy", proxy],
     ["NO_PROXY", direct], ["no_proxy", direct],
     // Node's own fetch honours the variables only with this flag.
     ["NODE_USE_ENV_PROXY", "1"],
+    // That flag makes Node warn about its experimental proxy agent on every start; only that warning is silenced.
+    ["NODE_OPTIONS", withoutProxyWarning(nodeOptions)],
   ];
   return vars.flatMap(([k, v]) => ["-e", `${k}=${v}`]);
 }

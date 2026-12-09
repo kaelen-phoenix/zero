@@ -1,3 +1,4 @@
+import { dropNodeWarnings } from "../nodeWarnings.js";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
@@ -584,7 +585,7 @@ async function prepareWorkCopy(deps: RunnerDeps, job: Job, line: LineConfig, iso
           for (const command of line.setup) {
             const r = await shell(command, bare.cwd, { timeoutMs: 20 * 60_000, parentId: span.id, station: "setup" });
             span.set({ "process.command_line": command, "process.exit.code": r.code });
-            if (r.code !== 0) throw new Error(`setup \`${command}\` terminó con código ${r.code}: ${r.output.slice(-2000)}`);
+            if (r.code !== 0) throw new Error(`setup \`${command}\` terminó con código ${r.code}: ${dropNodeWarnings(r.output).slice(-2000)}`);
           }
         });
       }

@@ -9,7 +9,7 @@ import { createZeroMcpServer } from "../src/mcp/server.js";
 import type { GitRunner } from "../src/package-install.js";
 import { compareVersions, listReleases, newestRelease, nextPatch, parseReleaseRequest, parseReleases, parseVersion } from "../src/releases.js";
 import { selfUpdateGit } from "../src/self-update.js";
-import { cleanup, gitIn, gitRepo, tempDir, testFactory, writeTree } from "./helpers.js";
+import { cleanup, gitIn, gitRepo, tempDir, testFactory, tmpRunsPrograms, writeTree } from "./helpers.js";
 
 afterEach(cleanup);
 
@@ -321,7 +321,7 @@ describe("zero liberar", () => {
     expect(tags()).toEqual([`v1.5.0 ${first}`]);
   });
 
-  it("never forces, and tells when the remote says no", async () => {
+  it.skipIf(!tmpRunsPrograms)("never forces, and tells when the remote says no", async () => {
     const { repo, bare, first, tags } = published();
     const ok = await release(repo, ["1.0.0"]);
     expect(ok.pushes).toHaveLength(1);

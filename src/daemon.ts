@@ -444,6 +444,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     if (!distributed || (opts.once && !opts.coord) || !coordReady(ctx)) return undefined;
     return (opts.coord ?? realCoord(meter))(distributed.repository);
   };
+  ctx.stationCoord = protocol;
   // The factory's lines, published and cloned in a pass of their own: a slow clone never holds up the heartbeat nor the start of jobs. A shutdown cuts it.
   let linesAt = 0;
   let sharingLines: Promise<unknown> | undefined;

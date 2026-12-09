@@ -7,7 +7,7 @@ import { parseFactory } from "../src/config.js";
 import { formatPackages } from "../src/format.js";
 import { busyPass, onDemandPass, onDemandPending, packagesPass, scheduledPass, stationLastKey, stationOnDemandKey, whenBusyStations } from "../src/line/packages.js";
 import { MACHINE_ID_KEY, machineIdentity } from "../src/machine.js";
-import { factoryConfig, packageDataDir } from "../src/packages.js";
+import { factoryConfig, packageDataDir, pinnedMachine, pinnedMachines } from "../src/packages.js";
 import { packagesPage } from "../src/panel/html.js";
 import { cleanup, fakeAgents, gitRepo, tempDir, testFactory, writeTree } from "./helpers.js";
 import { makeZip } from "./zip.js";
@@ -19,7 +19,7 @@ const NOON = new Date(2026, 5, 10, 12, 1);
 const runner = () => fakeAgents({}).runner;
 
 /** Package `plus`, with station `cm` (every way to run) and station `otra` (regular only); each notes its import and its calls. */
-function plus() {
+function plus(portable = false) {
   const dir = tempDir("zero-pkg-");
   const marker = join(tempDir("zero-marker-"), "calls.txt");
   const module = (name: string) => `import { appendFileSync } from "node:fs";
@@ -34,7 +34,7 @@ export async function scheduled() { note("scheduled"); }
       name: "plus",
       version: "1.0.0",
       stations: [
-        { name: "cm", module: "cm.mjs", schedule: ["12:00"], onDemand: true, whenBusy: true, uploads: { maxMb: 1 } },
+        { name: "cm", module: "cm.mjs", schedule: ["12:00"], onDemand: true, whenBusy: true, uploads: { maxMb: 1 }, ...(portable && { portable: true }) },
         { name: "otra", module: "otra.mjs", whenBusy: true },
       ],
     }),
@@ -75,6 +75,52 @@ describe("machine and machines in the factory file", () => {
       { path: "./a", allowCode: false, machine: "pc-casa", machines: { cm: "nube" } },
       { path: "./b", allowCode: false },
     ]);
+  });
+
+  it("keeps a list in order and fills the failover defaults", () => {
+    const cfg = parseFactory("packages:\n  - path: ./a\n    machine: [x, y]\n    machines: { cm: [m1, m2] }\n    failover: { takeoverMinutes: 5 }\n  - path: ./b\n    failover: {}\n");
+    expect(cfg.packages![0]).toMatchObject({ machine: ["x", "y"], machines: { cm: ["m1", "m2"] }, failover: { takeoverMinutes: 5, returnToPrimary: "when-idle", lateRunMinutes: 60 } });
+    expect(cfg.packages![1]!.failover).toEqual({ returnToPrimary: "when-idle", lateRunMinutes: 60 });
+  });
+
+  it.each(["failover: { returnToPrimary: sometimes }", "machines: { cm: [] }", "machine: []", "failover: { lateRunMinutes: -1 }", "failover: { other: 1 }"])("refuses %s", (field) => {
+    expect(() => parseFactory(`packages:\n  - path: ./a\n    ${field}\n`)).toThrow();
+  });
+
+  it("names the key of a bad failover", () => {
+    expect(() => parseFactory("packages:\n  - path: ./a\n    failover: { returnToPrimary: sometimes }\n")).toThrow(/returnToPrimary/);
+  });
+
+  it("pinnedMachine keeps a name and takes the first of a list; pinnedMachines gives them all", () => {
+    expect(pinnedMachine({ machines: { a: "m1" }, machine: "z" }, "a")).toBe("m1");
+    expect(pinnedMachines({ machines: { a: ["m1", "m2"] }, machine: "z" }, "a")).toEqual(["m1", "m2"]);
+    expect(pinnedMachine({ machines: { a: ["m1", "m2"] } }, "a")).toBe("m1");
+    expect(pinnedMachines({ machine: ["x", "y"] }, "b")).toEqual(["x", "y"]);
+    expect(pinnedMachines({}, "a")).toEqual([]);
+  });
+
+  it("refuses a non-portable station with several machines, naming it, and loads none of the package", async () => {
+    const { dir } = plus();
+    const ctx = await factory(dir, { machines: { cm: ["pc-casa", "nube"] } }, "nube");
+    expect(ctx.config.loadedPackages!.problems).toEqual([{ package: "plus", reason: expect.stringMatching(/"cm".*portable/) }]);
+    expect(ctx.config.loadedPackages!.stations).toEqual([]);
+  });
+
+  it("refuses it too when the list is the whole package's machine", async () => {
+    const ctx = await factory(plus().dir, { machine: ["pc-casa", "nube"] }, "nube");
+    expect(ctx.config.loadedPackages!.problems).toHaveLength(1);
+  });
+
+  it("loads a portable station with its list", async () => {
+    const ctx = await factory(plus(true).dir, { machines: { cm: ["pc-casa", "nube"], otra: "nube" } }, "nube");
+    expect(ctx.config.loadedPackages!.problems).toEqual([]);
+    expect(ctx.config.loadedPackages!.stations.map((s) => [s.name, s.portable])).toEqual([["cm", true], ["otra", false]]);
+  });
+
+  it("loads a non-portable station with a single name", async () => {
+    const ctx = await factory(plus().dir, { machines: { cm: "nube" } }, "nube");
+    expect(ctx.config.loadedPackages!.problems).toEqual([]);
+    expect(ctx.config.loadedPackages!.stations).toHaveLength(2);
   });
 
   it.each(["machine: ''", "machine: '  '", "machines: { cm: '' }", "machines: [cm]", "machine: 3"])("refuses %s", (field) => {

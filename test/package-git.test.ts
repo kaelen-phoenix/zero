@@ -11,7 +11,7 @@ import { packageUpdatesPass, remoteCommit } from "../src/line/package-updates.js
 import { findOnPath, folderLockProblem, gitEnv, lockProblem, lockProblemAt, manifestAt, manifestNotAFile, npmCiArgs, npmCommand, npmSpecProblem, readSeen, realDependencies, realGit, runNpm, widening, type GitRunner } from "../src/package-install.js";
 import { isGitSource, parseGitSource } from "../src/package-source.js";
 import { factoryConfig, ManifestSchema } from "../src/packages.js";
-import { cleanup, gitIn, gitRepo, tempDir, testFactory, writeTree } from "./helpers.js";
+import { cleanup, gitIn, gitRepo, tempDir, testFactory, tmpRunsPrograms, writeTree } from "./helpers.js";
 
 // Real processes, watched: the list must start none.
 vi.mock("node:child_process", async (original) => {
@@ -259,7 +259,7 @@ describe("programs planted in a package's folder", () => {
     expect(opts.shell).toBe(false);
   }, 60_000);
 
-  it("PATH only counts when it is absolute", () => {
+  it.skipIf(!tmpRunsPrograms)("PATH only counts when it is absolute", () => {
     const near = tempDir();
     const real = tempDir();
     for (const dir of [near, real]) {
@@ -270,7 +270,7 @@ describe("programs planted in a package's folder", () => {
     expect(findOnPath("herramienta", [".exe"], [".", ""].join(delimiter))).toBeUndefined();
   });
 
-  it("starts npm through this Node, and refuses an npm only a shell could start", () => {
+  it.skipIf(!tmpRunsPrograms)("starts npm through this Node, and refuses an npm only a shell could start", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "npm.cmd"), "");
     writeFileSync(join(dir, "npm"), "");
