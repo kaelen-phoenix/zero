@@ -1,7 +1,7 @@
 import { availableParallelism, totalmem } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import config from "../vitest.config.js";
-import { testWorkers } from "./workers.js";
+import { cgroupCpuQuota, readCgroupCpuQuota, testWorkers } from "./workers.js";
 
 const MiB = 2 ** 20;
 const GiB = 2 ** 30;
@@ -34,6 +34,44 @@ describe("testWorkers", () => {
   it.each(["", "0", "-2", "2.5", "abc"])("ignores the invalid override %j", (override) => {
     expect(testWorkers({ cpus: 4, freeMem: 64 * GiB, totalMem: 64 * GiB, override })).toBe(4);
   });
+
+  it("is limited by the cgroup CPU quota", () => {
+    expect(testWorkers({ cpus: 16, cpuQuota: 2, freeMem: 64 * GiB, totalMem: 64 * GiB, memLimit: 4 * GiB })).toBe(2);
+  });
+
+  it("ignores a quota above the CPUs", () => {
+    expect(testWorkers({ cpus: 4, cpuQuota: 8, freeMem: 64 * GiB, totalMem: 64 * GiB })).toBe(4);
+  });
+
+  it("is limited by the memory limit", () => {
+    expect(testWorkers({ cpus: 16, freeMem: 64 * GiB, totalMem: 64 * GiB, memLimit: 6 * GiB, availableMem: 32 * GiB })).toBe(4);
+  });
+
+  it("is limited by the available memory", () => {
+    expect(testWorkers({ cpus: 16, freeMem: 64 * GiB, totalMem: 64 * GiB, memLimit: 32 * GiB, availableMem: 3 * GiB })).toBe(3);
+  });
+
+  it("lets the override win over the quota", () => {
+    expect(testWorkers({ cpus: 16, cpuQuota: 2, freeMem: 64 * GiB, totalMem: 64 * GiB, override: "5" })).toBe(5);
+  });
+});
+
+describe("cgroupCpuQuota", () => {
+  it("reads a limited quota", () => {
+    expect(cgroupCpuQuota("200000 100000\n")).toBe(2);
+  });
+
+  it("is undefined when unlimited", () => {
+    expect(cgroupCpuQuota("max 100000")).toBeUndefined();
+  });
+
+  it.each(["abc", "", "100 0"])("is undefined for garbage %j", (text) => {
+    expect(cgroupCpuQuota(text)).toBeUndefined();
+  });
+
+  it("is undefined when the file is missing", () => {
+    expect(readCgroupCpuQuota("/nonexistent/cpu.max")).toBeUndefined();
+  });
 });
 
 describe("vitest.config.ts", () => {
@@ -53,6 +91,8 @@ describe("vitest.config.ts", () => {
     expect(workers).toBeGreaterThanOrEqual(2);
     expect(workers).toBeLessThanOrEqual(Math.max(2, availableParallelism()));
     expect(workers).toBeLessThanOrEqual(Math.max(2, Math.floor(totalmem() / (1.5 * GiB))));
+    const quota = readCgroupCpuQuota();
+    if (quota !== undefined) expect(workers).toBeLessThanOrEqual(Math.max(2, Math.floor(quota)));
   });
 
   it("takes maxWorkers from ZERO_TEST_WORKERS", async () => {

@@ -5,6 +5,11 @@ import type { GateHost } from "../src/box/network.js";
 import type { BoxStatus } from "../src/box/status.js";
 import { resolveEngine, type EngineRequest } from "../src/engines/index.js";
 import { runJob } from "../src/line/runner.js";
+import { verifyChange } from "../src/line/verify.js";
+import { Store } from "../src/state/store.js";
+import { Tracer } from "../src/telemetry/tracer.js";
+import { openWorkCopy } from "../src/workspace.js";
+import { join } from "node:path";
 import { cleanup, fakeAgents, gitRepo, tempDir, testFactory, writeTree } from "./helpers.js";
 
 type Fake = (spec: { copy: string }) => { code: number; stdout: string; stderr: string; timedOut: boolean; cancelled: boolean };
@@ -12,8 +17,8 @@ const fake = vi.hoisted(() => ({ next: [] as Fake[], prompts: [] as string[] }))
 
 vi.mock("../src/box/run.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/box/run.js")>()),
-  runInBox: async (spec: { copy: string }, opts: { input: string }) => {
-    fake.prompts.push(JSON.parse(opts.input).request.prompt);
+  runInBox: async (spec: { copy: string }, opts: { input?: string }) => {
+    if (opts.input) fake.prompts.push(JSON.parse(opts.input).request.prompt);
     return fake.next.shift()!(spec);
   },
 }));
@@ -104,5 +109,47 @@ describe("a box run cut by its time limit", () => {
     expect(second).toContain("continuá desde ahí");
     expect(second).not.toContain("terminó de forma anormal");
     expect(second).not.toContain("Hacé cambios más chicos y enfocados");
+  });
+});
+
+describe("the box shell output", () => {
+  const shellOpts = (cwd: string) => ({ cwd, mount: "rw" as const, jobId: "j1", station: "verify" as const });
+
+  it("puts stderr first and stdout last", async () => {
+    const ctx = testFactory({ engine: "codex", lines: [] });
+    fake.next = [() => ({ code: 1, stdout: "OUT-END", stderr: "ERR-TEXT", timedOut: false, cancelled: false })];
+    const r = await boxFor(ctx).shell("npm test", shellOpts(tempDir()));
+    expect(r.code).toBe(1);
+    expect(r.timedOut).toBe(false);
+    expect(r.output.indexOf("ERR-TEXT")).toBeLessThan(r.output.indexOf("OUT-END"));
+    expect(r.output.endsWith("OUT-END")).toBe(true);
+  });
+
+  it("returns the gate error with code 1", async () => {
+    const ctx = testFactory({ engine: "codex", lines: [] });
+    ctx.secrets.set("OPENAI_API_KEY", "k");
+    const broken: GateHost = { open: async () => { throw new Error("sin red"); }, ingest: () => {} };
+    const r = await createBoxExecutor(ctx.config, READY, ctx.secrets, broken).shell("npm test", shellOpts(tempDir()));
+    expect(r).toMatchObject({ code: 1, timedOut: false });
+    expect(r.output).toContain("sin red");
+  });
+
+  it("keeps the failure summary in the verify feedback despite noisy stderr", async () => {
+    const ctx = testFactory({ engine: "codex", lines: [] });
+    const box = boxFor(ctx);
+    const copy = await openWorkCopy(gitRepo(), "main", "zero/j1", join(tempDir("zero-wt-"), "j1"));
+    fake.next = [() => ({ code: 1, stdout: "FAIL test/x.test.ts > does y\nTests 1 failed", stderr: "e".repeat(20_000), timedOut: false, cancelled: false })];
+    const r = await verifyChange(copy, {
+      commands: ["npm test"],
+      protectedPaths: [],
+      tracer: new Tracer(new Store(":memory:")),
+      jobId: "j1",
+      parentId: "p",
+      run: (command, o) => box.shell(command, { cwd: copy.cwd, mount: "rw", jobId: "j1", station: "verify", timeoutMs: o.timeoutMs }),
+    });
+    expect(r).toMatchObject({ ok: false, kind: "failed" });
+    const feedback = r.ok ? "" : (r as { feedback: string }).feedback;
+    expect(feedback).toContain("FAIL test/x.test.ts > does y");
+    expect(feedback).toContain("Tests 1 failed");
   });
 });
