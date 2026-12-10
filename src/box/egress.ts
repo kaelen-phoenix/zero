@@ -125,6 +125,16 @@ export function internalAddress(address: string): string | undefined {
   return INTERNAL.check(address, isIP(address) === 6 ? "ipv6" : "ipv4") ? `apunta a tu red local o a una dirección interna (${address})` : undefined;
 }
 
+/** A destination that is the box's own loopback: localhost, *.localhost, 127.0.0.0/8, ::1 and IPv4-mapped 127.x. */
+function loopbackName(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(h)?.[1];
+  const ip = mapped ?? h;
+  if (isIP(ip) === 4) return ip.startsWith("127.");
+  return isIP(ip) === 6 && /^(0*:)+0*1$/.test(ip) ;
+}
+
 /** Suspicions that need only the name and port. */
 function suspiciousName({ host, port }: Destination): string | undefined {
   if (isIP(host)) return internalAddress(host) ?? `es una dirección IP sin nombre de sitio (${host})`;
@@ -147,6 +157,7 @@ export function judgeName(dest: Destination, policy: EgressPolicy): Verdict | un
   const d = { host: normalizeHost(dest.host), port: dest.port };
   if (policy.block.some((s) => matchesSite(s, d))) return block("listed", "está en tu lista de sitios bloqueados");
   if (policy.allow.some((s) => matchesSite(s, d))) return ALLOWED;
+  if (loopbackName(d.host)) return block("not-allowed", "es la propia caja (loopback), que no sale por la puerta");
   const suspicion = suspiciousName(d);
   if (suspicion) return block("suspicious", suspicion);
   if (policy.mode === "allowlist") return block("not-allowed", "no está en tu lista de sitios permitidos");
