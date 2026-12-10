@@ -107,7 +107,7 @@ export function createBoxExecutor(config: FactoryConfig, status: BoxStatus, secr
         return { code: 1, output: r.gateError, timedOut: false };
       }
       span?.end(r.code === 0 ? "ok" : "error", { "process.exit.code": r.code });
-      return { code: r.code, output: `${r.stdout}${r.stderr}`, timedOut: r.timedOut };
+      return { code: r.code, output: `${r.stderr}${r.stdout}`, timedOut: r.timedOut };
     },
     execute: executeWith(config),
     agentRunner: (cfg) => createAgentRunner(cfg, { execute: executeWith(cfg) }),
