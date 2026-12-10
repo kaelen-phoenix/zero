@@ -13,12 +13,23 @@ import { resultPath, switchLockHeldAt, type SwitchPlan, type SwitchResult } from
 import { tryGit } from "./shell.js";
 import type { Store } from "./state/store.js";
 
-/** Where the running zero is installed: the parent of the folder holding cli.js (`dist` once built). */
+/**
+ * Where the running zero is installed: the parent of the folder holding cli.js (`dist` once built),
+ * following the symlinks npm's global bin and npx launch it through.
+ */
 export function installFolder(entry: string = process.argv[1] ?? ""): string {
-  return dirname(dirname(resolve(entry)));
+  return dirname(dirname(realPath(resolve(entry))));
 }
 
-/** `zero <version>` plus the install folder's short commit when git can tell it. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** `zero <version>` plus the short commit when the install folder is itself a git checkout, never an enclosing repository's. */
 export function versionText(install: string = installFolder()): string {
   let version = "desconocida";
   try {
@@ -26,7 +37,8 @@ export function versionText(install: string = installFolder()): string {
   } catch {
     // Without a readable package.json the version is unknown, never an error.
   }
-  const commit = tryGit(["rev-parse", "--short", "HEAD"], install);
+  const top = tryGit(["rev-parse", "--show-toplevel"], install);
+  const commit = top && realPath(top) === realPath(install) ? tryGit(["rev-parse", "--short", "HEAD"], install) : undefined;
   return commit ? `zero ${version} (${commit})` : `zero ${version}`;
 }
 

@@ -5,8 +5,9 @@ FROM node:22-bookworm
 RUN npm install -g @openai/codex && npm cache clean --force
 
 WORKDIR /opt/zero
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+# A clone has package-lock.json; an npm-installed zero has none (npm never packs it).
+COPY package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi && npm cache clean --force
 COPY dist ./dist
 COPY agents ./agents
 

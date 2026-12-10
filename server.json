@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.kaelen-phoenix/zero",
+  "title": "zero",
+  "description": "Software factory on your machine: turns requests into verified pull requests with any AI agent.",
+  "repository": {
+    "url": "https://github.com/kaelen-phoenix/zero",
+    "source": "github"
+  },
+  "websiteUrl": "https://zerointheloop.com",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "zero-in-the-loop",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

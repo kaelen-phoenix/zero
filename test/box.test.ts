@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { credentialProblems, engineCredentials, stationEngines } from "../src/box/credentials.js";
@@ -173,7 +173,7 @@ describe("box agent protocol", () => {
     expect(r.status).toBe(0);
     const result = decodeResult(r.stdout)!;
     expect(result.ok).toBe(true);
-    expect(result.text.toLowerCase()).toBe(work.toLowerCase());
+    expect(result.text.toLowerCase()).toBe(realpathSync(work).toLowerCase());
   });
 });
 

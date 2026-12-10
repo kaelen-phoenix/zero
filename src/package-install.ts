@@ -290,7 +290,8 @@ export async function npmSpecProblem(spec: string): Promise<string | undefined> 
 export const realDependencies: DependencyInstaller = async (dir) => {
   const problem = folderLockProblem(dir);
   if (problem) throw new Error(problem);
-  await runNpm([...npmCiArgs(), "--prefix", dir], NPM_TIMEOUT_MS);
+  // npm 11 takes a prefix reached through a link (macOS's /var) for a link of its own and finds the lock out of sync.
+  await runNpm([...npmCiArgs(), "--prefix", realpathSync(dir)], NPM_TIMEOUT_MS);
 };
 
 export const realNpmLatest: NpmLatest = async (name) => {

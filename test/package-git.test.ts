@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { stringify } from "yaml";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -242,7 +242,7 @@ describe("programs planted in a package's folder", () => {
     const [command, args, opts] = vi.mocked(spawn).mock.calls[0]!;
     expect(isAbsolute(command)).toBe(true);
     expect(outside(dir, command)).toBe(true);
-    expect(args.slice(-2)).toEqual(["--prefix", dir]);
+    expect(args.slice(-2)).toEqual(["--prefix", realpathSync(dir)]);
     expect(args).toEqual(expect.arrayContaining(npmCiArgs()));
     expect(outside(dir, opts.cwd)).toBe(true);
     expect(opts.shell).toBe(false);
