@@ -358,7 +358,7 @@ export function requestWork(ctx: FactoryContext, input: RequestInput): RequestRe
       "zero.level": level.level,
       "zero.priority": storedPriority(job),
       ...((input.source?.kind === "github-issue" || input.source?.kind === "linear-issue" || input.source?.kind === "jira-issue") && { "zero.source": input.source.url }),
-      ...(input.source?.kind === "night-shift" && { "zero.night_shift": true, "zero.proposal": input.source.proposal }),
+      ...(input.source?.kind === "initiative" && { "zero.initiative": true, "zero.proposal": input.source.proposal }),
       ...(input.source?.kind === "research" && { "zero.research_note": input.source.note }),
       ...(input.source?.kind === "package" && { "zero.package": `${input.source.package}/${input.source.station}` }),
       ...(input.source?.kind === "security-alert" && { "zero.security_alert": input.source.package, "zero.severity": input.source.severity }),
@@ -1149,12 +1149,12 @@ export async function briefing(ctx: FactoryContext, days = 1): Promise<Briefing>
   const posts = await ctx.townhall.recall({ since: from, limit: Number.MAX_SAFE_INTEGER });
   const status = factoryStatus(ctx);
   const unmerged = status.merges.filter((m) => m.status === "blocked");
-  const autonomous = (j: Job) => j.source?.kind === "night-shift" && Boolean(j.source.autonomy);
+  const autonomous = (j: Job) => j.source?.kind === "initiative" && Boolean(j.source.autonomy);
   const finished = ctx.store
     .listJobs({ status: [...FINAL_STATUSES], limit: -1 })
-    .filter((j) => j.source?.kind === "night-shift" && j.finishedAt && j.finishedAt >= from.toISOString() && j.finishedAt <= to.toISOString())
+    .filter((j) => j.source?.kind === "initiative" && j.finishedAt && j.finishedAt >= from.toISOString() && j.finishedAt <= to.toISOString())
     .reverse();
-  const night = {
+  const initiative = {
     proposals: ctx.store.listProposals({ status: ["pending"], since: from }),
     built: ctx.store.listJobs({ status: ["waiting"], limit: -1 }).filter((j) => autonomous(j) && awaitsIntegration(j)),
     integrated: finished.filter((j) => autonomous(j) && j.status === "delivered"),
@@ -1171,7 +1171,7 @@ export async function briefing(ctx: FactoryContext, days = 1): Promise<Briefing>
   const express = { pending: status.research.pending, runs: status.research.runs.filter((r) => inPeriod(r.startedAt, r.endedAt)) };
   const onDemand = { pending: pendingOnDemand(ctx), runs: onDemandRuns(ctx, from, to), unjam: { pending, ...(inPeriod(last?.startedAt, last?.endedAt) && { last }) }, research: express };
   const selfUpdates = readSelfUpdate(ctx.store).history.filter((e) => e.outcome !== "updated" && e.at >= from.toISOString() && e.at <= to.toISOString());
-  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, night, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains);
+  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, initiative, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains);
 }
 
 /** Research notes of the last `days` days (7 by default), newest first; of one line when given. */
@@ -1822,19 +1822,19 @@ export function proposalRequest(proposal: Pick<Proposal, "title" | "why" | "chan
   return `${proposal.title}\n\nPor qué: ${proposal.why}\n\nQué cambiaría: ${proposal.change}${issue}${note}`;
 }
 
-/** The job the night shift opened on its own for a proposal, while it is not finished. */
+/** The job the initiative opened on its own for a proposal, while it is not finished. */
 function autonomousJob(ctx: FactoryContext, proposal: Proposal): Job | undefined {
-  if (proposal.status !== "approved" || proposal.decidedBy !== "night-shift" || !proposal.jobId) return undefined;
+  if (proposal.status !== "approved" || proposal.decidedBy !== "initiative" || !proposal.jobId) return undefined;
   const job = ctx.store.getJob(proposal.jobId);
   return job && !FINAL_STATUSES.includes(job.status) ? job : undefined;
 }
 
-/** Built by the night shift on its own and parked until the owner lets it integrate. */
+/** Built by the initiative on its own and parked until the owner lets it integrate. */
 const awaitsIntegration = (job: Job | undefined): boolean => job?.status === "waiting" && job.question?.kind === "before-integrate";
 
 /**
  * Proposals of the scout station, oldest first. By default, the ones that wait
- * for the owner: pending, and those the night shift built on its own that
+ * for the owner: pending, and those the initiative built on its own that
  * wait to be integrated.
  */
 export function listProposals(ctx: FactoryContext, filter: { line?: string; status?: ProposalStatus[] } = {}): Proposal[] {
@@ -1851,7 +1851,7 @@ export interface ProposalView extends Proposal {
   stage: ProposalStage;
   /** The job it became, when it was approved. */
   job?: Pick<Job, "id" | "status" | "delivery" | "question">;
-  /** The night shift built it on its own and it waits for the owner to integrate it. */
+  /** The initiative built it on its own and it waits for the owner to integrate it. */
   awaitsIntegration: boolean;
 }
 
@@ -1861,7 +1861,7 @@ export interface ProposalLine {
   proposals: ProposalView[];
 }
 
-/** Every proposal of every line, newest first, with the job it became and each line's night-shift autonomy. */
+/** Every proposal of every line, newest first, with the job it became and each line's initiative autonomy. */
 export function proposalsView(ctx: FactoryContext): { research: Autonomy | "off"; lines: ProposalLine[]; away?: FactoryProposal[] } {
   const away = proposalsElsewhere(ctx);
   const all = ctx.store.listProposals().reverse();
@@ -1869,7 +1869,7 @@ export function proposalsView(ctx: FactoryContext): { research: Autonomy | "off"
     const job = p.jobId ? ctx.store.getJob(p.jobId) : undefined;
     const stage: ProposalStage =
       p.status === "pending" ? "pending" : p.status === "rejected" ? "rejected" : p.status === "reverted" ? "reverted" : !job || !FINAL_STATUSES.includes(job.status) ? "building" : job.status === "delivered" ? "delivered" : "ended";
-    return { ...p, stage, job: job && { id: job.id, status: job.status, delivery: job.delivery, question: job.question }, awaitsIntegration: p.decidedBy === "night-shift" && awaitsIntegration(job) };
+    return { ...p, stage, job: job && { id: job.id, status: job.status, delivery: job.delivery, question: job.question }, awaitsIntegration: p.decidedBy === "initiative" && awaitsIntegration(job) };
   };
   const names = [...new Set([...ctx.config.lines.map((l) => l.name), ...all.map((p) => p.line)])];
   return {
@@ -1891,7 +1891,7 @@ function pendingProposal(ctx: FactoryContext, id: string): Proposal {
 
 /**
  * Turns a pending proposal into a normal job of its line, marked as born from
- * the night shift. On a proposal the night shift already built on its own and
+ * the initiative. On a proposal the initiative already built on its own and
  * parked before integrating, approving lets that job integrate.
  */
 export function approveProposal(ctx: FactoryContext, id: string): RequestResult {
@@ -1899,12 +1899,12 @@ export function approveProposal(ctx: FactoryContext, id: string): RequestResult 
     const proposal = ctx.store.getProposal(id);
     const built = proposal && autonomousJob(ctx, proposal);
     if (built) {
-      if (!awaitsIntegration(built)) throw new Error(`La propuesta ${id} ya fue aprobada por el turno nocturno: el trabajo ${built.id} se está construyendo.`);
+      if (!awaitsIntegration(built)) throw new Error(`La propuesta ${id} ya fue aprobada por la iniciativa: el trabajo ${built.id} se está construyendo.`);
       const job = approveJob(ctx, built);
       return { job, level: currentLevel(ctx), next: "Vuelve a la cola y se integra según la configuración de la línea." };
     }
     pendingProposal(ctx, id);
-    const result = requestWork(ctx, { text: proposalRequest(proposal!), line: proposal!.line, source: { kind: "night-shift", proposal: id, ...(proposal!.origin && { origin: proposal!.origin }) } });
+    const result = requestWork(ctx, { text: proposalRequest(proposal!), line: proposal!.line, source: { kind: "initiative", proposal: id, ...(proposal!.origin && { origin: proposal!.origin }) } });
     ctx.store.updateProposal(id, { status: "approved", jobId: result.job.id, decidedBy: "owner" });
     return result;
   });
@@ -1913,7 +1913,7 @@ export function approveProposal(ctx: FactoryContext, id: string): RequestResult 
 /**
  * Archives a pending proposal, with the owner's reason when given, and leaves
  * the lesson in the townhall so scout does not propose it again. On a proposal
- * the night shift took on its own, it also stops that job (its branch is kept).
+ * the initiative took on its own, it also stops that job (its branch is kept).
  */
 export async function rejectProposal(ctx: FactoryContext, id: string, note?: string): Promise<Proposal> {
   const reason = note?.trim() || undefined;
@@ -3713,7 +3713,7 @@ export async function waitStationStart(ctx: FactoryContext, ref: string, request
 
 /**
  * Asks the daemon for one run of the unjam station as soon as it can, for a line or for every line that is not a
- * package's, whatever the factory is doing and outside the night shift's hours and periods. At most one pending in the
+ * package's, whatever the factory is doing and outside the initiative's hours and periods. At most one pending in the
  * factory; a refusal writes nothing.
  */
 export function requestUnjam(ctx: FactoryContext, line?: string, now = new Date()): StationRunResult {

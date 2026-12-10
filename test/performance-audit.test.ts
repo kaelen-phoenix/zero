@@ -174,7 +174,7 @@ describe("the audit pass", () => {
 
 describe("the audit never builds without approval", () => {
   it("keeps its proposals pending on a line whose autonomy is auto, and opens no job", async () => {
-    const ctx = factory({ nightShift: { autonomy: "auto" } });
+    const ctx = factory({ initiative: { autonomy: "auto" } });
     ask(ctx);
     await performanceAuditPass(ctx, auditing([idea("Index orders", "high")]).runner, at(14));
     const [proposal] = ctx.store.listProposals({ line: "web" });

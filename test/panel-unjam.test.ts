@@ -149,7 +149,7 @@ describe("the READMEs", () => {
 
   it("describe the command, the chat tool, the button and the limits in their unjam section", () => {
     for (const text of [section(read("README.md"), "## Unjam"), section(read("README.es.md"), "## Destrabador")]) {
-      for (const word of ["`zero destrabar`", "zero destrabar [line]", "zero_unjam", "Destrabar ahora", "unjam.maxJobsPerDay", "limits.usdPerNight"]) expect(text).toContain(word);
+      for (const word of ["`zero destrabar`", "zero destrabar [line]", "zero_unjam", "Destrabar ahora", "unjam.maxJobsPerDay", "limits.usdPerInitiative"]) expect(text).toContain(word);
     }
   });
 });

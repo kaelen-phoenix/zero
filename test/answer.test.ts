@@ -85,9 +85,9 @@ describe("rejecting", () => {
     expect(job.reason).not.toContain("queda disponible");
   });
 
-  it("says it for a night-shift job with a branch", async () => {
+  it("says it for an initiative job with a branch", async () => {
     const { deps, waiting } = setup();
-    const source: Job["source"] = { kind: "night-shift", proposal: "p1" };
+    const source: Job["source"] = { kind: "initiative", proposal: "p1" };
     const job = await answerJob(deps, waiting("before-integrate", undefined, { branch: "zero/x", source }), "reject");
     expect(job.reason).toContain("queda disponible");
   });

@@ -149,16 +149,16 @@ export function computeMetrics(store: Store, from: Date, to: Date = new Date()):
   };
 }
 
-/** Stations that work while the factory is idle (scout, research, the unjam station and the recruiter); they share `limits.usdPerNight`. */
+/** Stations that work while the factory is idle (scout, research, the unjam station and the recruiter); they share `limits.usdPerInitiative`. */
 const IDLE_STATIONS = new Set(["scout", "research", "unjam", "recruit"]);
 
 /** How an agent called by a package's station is recorded (`package:<package>/<station>`). */
 export const PACKAGE_AGENT_PREFIX = "package:";
 
-/** On the span of a research call the person in charge asked for: it has its own cap (`research.usdPerRun`) and takes nothing from the night's. */
+/** On the span of a research call the person in charge asked for: it has its own cap (`research.usdPerRun`) and takes nothing from the initiative's. */
 export const ON_DEMAND_ATTR = "zero.on_demand";
 
-/** Whether an agent call counts against `limits.usdPerNight`: one of an idle station or a package, unless it is research on demand. */
+/** Whether an agent call counts against `limits.usdPerInitiative`: one of an idle station or a package, unless it is research on demand. */
 export function isIdleCall(s: SpanRow): boolean {
   const agent = String(s.attrs["gen_ai.agent.name"]);
   if (agent === "research" && s.attrs[ON_DEMAND_ATTR]) return false;

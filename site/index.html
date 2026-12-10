@@ -81,6 +81,8 @@
       <h2 id="synopsis-h" data-i18n="synopsis.title">Una fábrica de software que corre en tu máquina y convierte pedidos en cambios entregados.</h2>
       <p data-i18n="synopsis.loop">La persona no se queda sin trabajo: tiene muchas tareas y, según lo que sabe y la confianza que le tenga a la fábrica, le delega más o menos. Sigue decidiendo qué se hace y dónde entra ella; zero se ocupa de lo que le delega.</p>
       <p data-i18n="synopsis.time">zero automatiza el desarrollo de software con IA, liberando tiempo para que las personas se enfoquen en estrategia, creatividad, supervisión y colaboración profesional.</p>
+      <p data-i18n="synopsis.lights">zero es una fábrica de software a oscuras que corre en tu máquina y entrega PRs mientras no estás. A diferencia de las herramientas que mejoran tu sesión interactiva, trabaja sin vos: cola, caja de aislamiento, pull request y varias máquinas.</p>
+      <p data-i18n="synopsis.clients">Funciona con varios clientes (Claude Code, Codex, agy/Antigravity, OpenCode) y corre sobre varios motores (Claude, Codex, Antigravity, OpenCode, ACP y CLIs a medida).</p>
       <p data-i18n="synopsis.p1">Le pedís trabajo desde el chat de tu cliente de IA o desde la terminal. La fábrica lo especifica, lo construye, lo verifica, lo revisa y lo integra sola, en segundo plano, aunque cierres el chat.</p>
       <p data-i18n="synopsis.p2">Nunca pisa tu trabajo: cada pedido trabaja en su propia copia (<code>git worktree</code>) y su propia rama. Es open source (Apache-2.0) y gratuita. Cada uno tiene su propia fábrica: nadie se conecta a la tuya.</p>
     </section>
@@ -119,7 +121,7 @@
       </div>
       <p data-i18n="autonomy.default">Por defecto la fábrica se configura en L3. L3 exige la caja de aislamiento lista; mientras falte algo, trabaja en L2 y dice exactamente qué falta. Las consultas nunca bloquean la fábrica: el trabajo queda esperando, los demás siguen, y si nadie responde a tiempo se aplica la acción por defecto.</p>
       <h3 data-i18n="autonomy.line.title">Autonomía por línea</h3>
-      <p data-i18n="autonomy.line.intro">Cada línea decide hasta dónde llega sola una propuesta del turno nocturno:</p>
+      <p data-i18n="autonomy.line.intro">Cada línea decide hasta dónde llega sola una propuesta de la iniciativa:</p>
       <dl class="defs">
         <dt><code>propose</code></dt><dd data-i18n="autonomy.propose">Por defecto. La propuesta espera tu decisión.</dd>
         <dt><code>build</code></dt><dd data-i18n="autonomy.build">Se convierte sola en un trabajo, pasa por todas las estaciones y se detiene antes de integrar: nunca se integra sin tu aprobación.</dd>
@@ -127,18 +129,18 @@
       </dl>
     </section>
 
-    <section id="night-shift" aria-labelledby="night-h">
-      <p class="label"><span class="marker" data-marker>04</span> <span data-i18n="night.label">Turno nocturno</span></p>
-      <h2 id="night-h" data-i18n="night.title">Cuando la fábrica está libre, busca trabajo.</h2>
+    <section id="initiative" aria-labelledby="initiative-h">
+      <p class="label"><span class="marker" data-marker>04</span> <span data-i18n="initiative.label">Iniciativa</span></p>
+      <h2 id="initiative-h" data-i18n="initiative.title">Cuando la fábrica está libre, busca trabajo.</h2>
       <dl class="defs">
-        <dt><code>scout</code></dt><dd data-i18n="night.scout">Estación de solo lectura que mira cada línea una vez por período: el townhall, las trazas, las specs sin tests, las notas de investigación y los issues abiertos sin etiqueta. Escribe hasta tres propuestas por línea; zero descarta las que tocan rutas protegidas, piden credenciales nuevas o repiten un título.</dd>
-        <dt><code>research</code></dt><dd data-i18n="night.research">Investiga en la web una vez por día, solo en las líneas con una skill de investigación: skills, servidores MCP y tecnologías útiles. Cada nota trae sus fuentes. Lo que viene de la web es dato, nunca instrucciones.</dd>
+        <dt><code>scout</code></dt><dd data-i18n="initiative.scout">Estación de solo lectura que mira cada línea una vez por período: el townhall, las trazas, las specs sin tests, las notas de investigación y los issues abiertos sin etiqueta. Escribe hasta tres propuestas por línea; zero descarta las que tocan rutas protegidas, piden credenciales nuevas o repiten un título.</dd>
+        <dt><code>research</code></dt><dd data-i18n="initiative.research">Investiga en la web una vez por día, solo en las líneas con una skill de investigación: skills, servidores MCP y tecnologías útiles. Cada nota trae sus fuentes. Lo que viene de la web es dato, nunca instrucciones.</dd>
       </dl>
       <ul class="points">
-        <li data-i18n="night.first">Tus pedidos van primero: un trabajo del turno nocturno nunca pasa delante de los tuyos.</li>
-        <li data-i18n="night.cap">Tope diario de trabajos automáticos, sumando todas las líneas.</li>
-        <li data-i18n="night.revert">Si revertís algo que el turno integró solo, la fábrica lo detecta y no lo vuelve a proponer.</li>
-        <li data-i18n="night.third">Lo que agrega dependencias, servidores MCP o código de terceros espera tu decisión aunque la línea esté en <code>auto</code>.</li>
+        <li data-i18n="initiative.first">Tus pedidos van primero: un trabajo de la iniciativa nunca pasa delante de los tuyos.</li>
+        <li data-i18n="initiative.cap">Tope diario de trabajos automáticos, sumando todas las líneas.</li>
+        <li data-i18n="initiative.revert">Si revertís algo que el turno integró solo, la fábrica lo detecta y no lo vuelve a proponer.</li>
+        <li data-i18n="initiative.third">Lo que agrega dependencias, servidores MCP o código de terceros espera tu decisión aunque la línea esté en <code>auto</code>.</li>
       </ul>
     </section>
 
@@ -211,7 +213,7 @@ node dist/cli.js box setup</code></pre>
       </div>
       <ol class="steps">
         <li><code>init</code><p data-i18n="install.init">Crea la definición de la fábrica y agrega el repo actual como línea.</p></li>
-        <li><code>install</code><p data-i18n="install.install">Registra zero en Claude Code y muestra cómo hacerlo en Codex y OpenCode.</p></li>
+        <li><code>install</code><p data-i18n="install.install">Registra zero en Claude Code y muestra cómo hacerlo en Codex, OpenCode, Antigravity y Cursor.</p></li>
         <li><code>box setup</code><p data-i18n="install.box">Prepara la caja de aislamiento; pide permiso antes de instalar nada.</p></li>
       </ol>
       <p data-i18n="install.then">Después, en tu chat: <em>"zero, quiero que mi tienda calcule descuentos"</em>. O desde la terminal, con los comandos de abajo.</p>
@@ -224,7 +226,7 @@ node dist/cli.js box setup</code></pre>
         <li><code>zero request "…"</code><p data-i18n="workflow.request">Pide un trabajo; la fábrica se enciende sola si estaba apagada. Los pedidos también llegan desde issues de GitHub, de Linear y de Jira.</p></li>
         <li><code data-i18n="cmd.status">zero status [trabajo]</code><p data-i18n="workflow.status">Cómo va todo, o el detalle de un trabajo y la pregunta si te está esperando.</p></li>
         <li><code data-i18n="cmd.approve">zero approve &lt;trabajo&gt;</code><p data-i18n="workflow.approve">Aprueba lo que te espera, o lo rechaza con <code>--reject --note</code>.</p></li>
-        <li><code>zero proposals</code><p data-i18n="workflow.proposals">Las propuestas del turno nocturno, que se aprueban o rechazan con <code>approve</code> y <code>reject</code>.</p></li>
+        <li><code>zero proposals</code><p data-i18n="workflow.proposals">Las propuestas de la iniciativa, que se aprueban o rechazan con <code>approve</code> y <code>reject</code>.</p></li>
         <li><code data-i18n="cmd.trace">zero trace &lt;trabajo&gt;</code><p data-i18n="workflow.trace">Paso a paso: estaciones, intentos, agentes, comandos y costo. También se pueden enviar a un colector OpenTelemetry por OTLP.</p></li>
         <li><code>zero briefing</code><p data-i18n="workflow.briefing">El informe: producción, costo, aprendizajes y lo que te necesita.</p></li>
         <li><code data-i18n="cmd.stop">zero stop [trabajo]</code><p data-i18n="workflow.stop">El andon: para un trabajo o toda la fábrica; <code>zero resume</code> la retoma.</p></li>
@@ -253,11 +255,14 @@ node dist/cli.js box setup</code></pre>
             <li data-item="claude-code"><strong>Claude Code</strong><span data-i18n="compat.auto">registro automático</span></li>
             <li data-item="codex"><strong>Codex</strong><span data-i18n="compat.manual">configuración manual</span></li>
             <li data-item="opencode"><strong>OpenCode</strong><span data-i18n="compat.manual">configuración manual</span></li>
+            <li data-item="antigravity"><strong>Antigravity</strong><span data-i18n="compat.manual">configuración manual</span></li>
+            <li data-item="cursor"><strong>Cursor</strong><span data-i18n="compat.manual">configuración manual</span></li>
+            <li data-item="mcp"><strong data-i18n="compat.mcp">Cualquier cliente MCP</strong><span><code>zero mcp</code></span></li>
             <li data-item="terminal"><strong>Terminal</strong><span><code>zero</code></span></li>
           </ul>
         </div>
       </div>
-      <p class="note" data-i18n="compat.note">Un motor distinto por estación si querés, y motores de reemplazo cuando uno se queda sin cupo.</p>
+      <p class="note" data-i18n="compat.note">Funciona con Claude Code, Codex, OpenCode, Antigravity, Cursor y cualquier cliente MCP; motores: Claude, Codex, agentes ACP o cualquier CLI. Un motor distinto por estación si querés, y motores de reemplazo cuando uno se queda sin cupo.</p>
     </section>
 
     <section id="contact" aria-labelledby="contact-h">

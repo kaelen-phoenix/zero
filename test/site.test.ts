@@ -154,7 +154,7 @@ describe("sitio del proyecto: archivos", () => {
 describe("sitio del proyecto: contenido", () => {
   it("presenta las secciones en orden, con marcadores numerados", () => {
     const ids = [...html.matchAll(/<section id="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids).toEqual(["hero", "synopsis", "line", "autonomy", "night-shift", "guarantees", "ci", "install", "workflow", "compatibility", "contact", "links"]);
+    expect(ids).toEqual(["hero", "synopsis", "line", "autonomy", "initiative", "guarantees", "ci", "install", "workflow", "compatibility", "contact", "links"]);
     ids.slice(1).forEach((id, i) => {
       const marker = /<span class="marker" data-marker[^>]*>(\d+)<\/span>/.exec(section(id!));
       expect(marker?.[1], id).toBe(String(i + 1).padStart(2, "0"));
@@ -216,14 +216,14 @@ describe("sitio del proyecto: contenido", () => {
     }
   });
 
-  it("nombra las estaciones, los niveles, las autonomías y el turno nocturno", () => {
+  it("nombra las estaciones, los niveles, las autonomías y la iniciativa", () => {
     for (const fact of ["spec", "build", "verify", "review", "security", "integrate", "L0", "L1", "L2", "L3", "propose", "auto", "scout", "research"]) {
       expect(html, fact).toContain(fact);
     }
     for (const station of ["spec", "build", "verify", "review", "security", "integrate"]) expect(section("line")).toContain(`<code>${station}</code>`);
     for (const level of ["L0", "L1", "L2", "L3"]) expect(section("autonomy")).toContain(`<code>${level}</code>`);
     for (const autonomy of ["propose", "build", "auto"]) expect(section("autonomy")).toContain(`<dt><code>${autonomy}</code></dt>`);
-    for (const station of ["scout", "research"]) expect(section("night-shift")).toContain(`<dt><code>${station}</code></dt>`);
+    for (const station of ["scout", "research"]) expect(section("initiative")).toContain(`<dt><code>${station}</code></dt>`);
     const guarantees = section("guarantees");
     for (const g of ["Rutas protegidas", "Verificación", "Secretos fuera de los archivos", "Caja de aislamiento"]) expect(guarantees).toContain(g);
   });
@@ -618,9 +618,9 @@ describe("sitio del proyecto: compatibilidad, encabezado y pie", () => {
   it("lista los motores y clientes de hoy, y nada más", () => {
     const compat = section("compatibility");
     const items = [...compat.matchAll(/data-item="([^"]+)"/g)].map((m) => m[1]);
-    expect(items).toEqual(["claude", "codex", "antigravity", "opencode", "acp", "custom-cli", "claude-code", "codex", "opencode", "terminal"]);
-    for (const name of ["Claude", "Codex", "Antigravity", "CLI propio", "Claude Code", "OpenCode", "Terminal"]) expect(compat).toContain(name);
-    for (const other of ["Gemini", "Cursor", "Copilot", "Windsurf", "Aider", "ChatGPT"]) expect(compat).not.toContain(other);
+    expect(items).toEqual(["claude", "codex", "antigravity", "opencode", "acp", "custom-cli", "claude-code", "codex", "opencode", "antigravity", "cursor", "mcp", "terminal"]);
+    for (const name of ["Claude", "Codex", "Antigravity", "CLI propio", "Claude Code", "OpenCode", "Cursor", "Terminal"]) expect(compat).toContain(name);
+    for (const other of ["Gemini", "Copilot", "Windsurf", "Aider", "ChatGPT"]) expect(compat).not.toContain(other);
   });
 
   it("el encabezado enlaza Docs y GitHub", () => {
@@ -833,7 +833,7 @@ describe("sitio del proyecto: idiomas", () => {
     rest = rest
       .replace(/<([a-z][a-z0-9]*)\b[^>]*\bdata-i18n="[^"]+"[^>]*>[\s\S]*?<\/\1>/g, "").replace(/<code>[\s\S]*?<\/code>/g, "").replace(/<text x="\d+" y="186">\w+<\/text>/g, "");
     const words = squash(rest.replace(/<[^>]+>/g, " ")).split(" ").filter(Boolean);
-    const names = ["zero", "Docs", "GitHub", "ES", "EN", "zero in the loop", "SH", "Claude", "Agent SDK", "Codex", "CLI", "Antigravity", "ACP", "Claude Code", "OpenCode", "Terminal", "v", "0.1.0", "Apache-2.0", "WhatsApp", "Instagram", "macOS · Linux", "Windows · PowerShell"];
+    const names = ["zero", "Docs", "GitHub", "ES", "EN", "zero in the loop", "SH", "Claude", "Agent SDK", "Codex", "CLI", "Antigravity", "ACP", "Claude Code", "OpenCode", "Cursor", "Terminal", "v", "0.1.0", "Apache-2.0", "WhatsApp", "Instagram", "macOS · Linux", "Windows · PowerShell"];
     const allowed = new Set(names.flatMap((n) => n.split(" ")));
     expect(words.filter((w) => !allowed.has(w) && !/^\d\d$/.test(w))).toEqual([]);
   });

@@ -308,7 +308,7 @@ describe("the daemon", () => {
   const both = { once: true, panel: false, scout: true, research: true } as const;
   const notes = { output: { notes: [note("Servidor MCP X")] } };
 
-  it("keeps scout and research together under usdPerNight", async () => {
+  it("keeps scout and research together under usdPerInitiative", async () => {
     const { ctx } = factory();
     const agents = fakeAgents({
       scout: (req) => ({ output: { proposals: [] }, costUsd: req.maxBudgetUsd ?? 0 }),

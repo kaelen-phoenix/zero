@@ -10,7 +10,7 @@ import { inertMedia } from "./inert-media.js";
 import { issueKey, PROPOSAL_LABEL } from "./keys.js";
 
 /**
- * Night-shift proposals as GitHub issues: every proposal of a line whose
+ * Initiative proposals as GitHub issues: every proposal of a line whose
  * remote is on GitHub gets an issue labeled `zero:propuesta` (never the line's
  * work label, so it does not become a job on its own), and the owner's
  * decision in the factory is mirrored on it once. On proposals held at
@@ -22,7 +22,7 @@ import { issueKey, PROPOSAL_LABEL } from "./keys.js";
 export { PROPOSAL_LABEL };
 /** Marks a proposal approved from its issue, so the comment says so even when it is retried. */
 const fromGitHubKey = (id: string) => `proposal.github.${id}`;
-const PROPOSAL_LABEL_DESCRIPTION = "Propuesta del turno nocturno de zero";
+const PROPOSAL_LABEL_DESCRIPTION = "Propuesta de la iniciativa de zero";
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -48,15 +48,15 @@ export function breakMentions(text: string): string {
 /** How the issue is decided: from GitHub on `propose`, a record otherwise. */
 function howToDecide(proposal: Proposal, label: string, autonomy: Autonomy): string {
   if (autonomy !== "propose") {
-    return `Este issue es un registro: en esta línea el turno nocturno avanza solo (autonomía \`${autonomy}\`), así que ni la etiqueta ni cerrarlo deciden nada. Se cierra con la entrega. Quien está a cargo puede rechazarla desde la fábrica: \`zero proposals reject ${proposal.id}\`.`;
+    return `Este issue es un registro: en esta línea la iniciativa avanza solo (autonomía \`${autonomy}\`), así que ni la etiqueta ni cerrarlo deciden nada. Se cierra con la entrega. Quien está a cargo puede rechazarla desde la fábrica: \`zero proposals reject ${proposal.id}\`.`;
   }
   return `Para decidirla desde GitHub (solo personas con permiso de escritura): ponele la etiqueta \`${label}\` para aprobarla, o cerrá el issue sin esa etiqueta para rechazarla. También desde la fábrica: \`zero proposals approve ${proposal.id}\` o \`zero proposals reject ${proposal.id} --note "<motivo>"\`, o desde el panel o el chat.`;
 }
 
-export function proposalIssueBody(proposal: Proposal, line: Pick<LineConfig, "repo" | "issues" | "nightShift">, config: Pick<FactoryConfig, "nightShift" | "research">): string {
+export function proposalIssueBody(proposal: Proposal, line: Pick<LineConfig, "repo" | "issues" | "initiative">, config: Pick<FactoryConfig, "initiative" | "research">): string {
   const files = proposal.paths.length ? proposal.paths.map((p) => `- \`${p}\``).join("\n") : "(sin detalle)";
   const body = [
-    `Propuesta del turno nocturno de zero para la línea ${proposal.line}.`,
+    `Propuesta de la iniciativa de zero para la línea ${proposal.line}.`,
     `## Por qué\n${proposal.why}`,
     `## Qué cambiaría\n${proposal.change}`,
     `## Archivos que tocaría\n${files}`,
@@ -74,20 +74,20 @@ async function publish(ctx: FactoryContext, line: LineConfig, proposal: Proposal
   return { ...proposal, issueNumber: issue.number, issueUrl: issue.url };
 }
 
-/** Who approved: the owner, or the night shift on its own under the proposal's autonomy, never presented as the owner. */
+/** Who approved: the owner, or the initiative on its own under the proposal's autonomy, never presented as the owner. */
 function approvalText(ctx: FactoryContext, line: LineConfig, proposal: Proposal): string {
   const job = `\`${proposal.jobId ?? "?"}\``;
   if (ctx.store.getKv(fromGitHubKey(proposal.id))) return `Propuesta aprobada desde GitHub con la etiqueta de trabajo: la fábrica la tomó como trabajo ${job}.`;
-  if (proposal.decidedBy !== "night-shift") return `La persona responsable aprobó esta propuesta: la fábrica la tomó como trabajo ${job}.`;
+  if (proposal.decidedBy !== "initiative") return `La persona responsable aprobó esta propuesta: la fábrica la tomó como trabajo ${job}.`;
   const source = proposal.jobId ? ctx.store.getJob(proposal.jobId)?.source : undefined;
-  const autonomy = source?.kind === "night-shift" ? source.autonomy : undefined;
+  const autonomy = source?.kind === "initiative" ? source.autonomy : undefined;
   const after = autonomy === "auto" ? "se integra sola si pasa todas las estaciones" : "no se integra hasta que la persona responsable la apruebe";
   const ofLine = lineAutonomy(ctx.config, line);
   // The proposal's autonomy may be stricter than the line's (research.autonomy): say where the limit comes from.
   const limit = autonomy && autonomy !== ofLine
     ? ` La línea tiene autonomía \`${ofLine}\`${proposal.researchNote ? ", pero la propuesta nace de una nota de investigación y `research.autonomy` la limita" : ""}.`
     : "";
-  return `El turno nocturno tomó esta propuesta por su cuenta como trabajo ${job} (autonomía de la propuesta: \`${autonomy ?? "?"}\`): ${after}.${limit}`;
+  return `La iniciativa tomó esta propuesta por su cuenta como trabajo ${job} (autonomía de la propuesta: \`${autonomy ?? "?"}\`): ${after}.${limit}`;
 }
 
 /** Labels the issue with the line's work label, recording the job first so the intake never opens a second one for it. */
@@ -178,7 +178,7 @@ async function syncLine(ctx: FactoryContext, line: LineConfig, proposals: Propos
   }
 }
 
-/** Rejected, or reverted after the night shift integrated it: its issue has nothing new to hear. */
+/** Rejected, or reverted after the initiative integrated it: its issue has nothing new to hear. */
 const closedOut = (p: Proposal) => p.status === "rejected" || p.status === "reverted";
 
 /** Whether a proposal still has something to do on GitHub. */

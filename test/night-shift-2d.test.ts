@@ -29,7 +29,7 @@ const scouting = (proposals: unknown[]) => fakeAgents({ scout: () => ({ output: 
 
 function factory(over: Record<string, unknown> = {}, line: Record<string, unknown> = {}) {
   let clock = at(3);
-  const ctx = testFactory({ level: "L2", isolation: "worktree", nightShift: { autonomy: "propose" }, lines: [{ name: "tienda", repo: gitRepo(), ...line }], ...over }, () => clock);
+  const ctx = testFactory({ level: "L2", isolation: "worktree", initiative: { autonomy: "propose" }, lines: [{ name: "tienda", repo: gitRepo(), ...line }], ...over }, () => clock);
   return { ctx, set: (d: Date) => (clock = d) };
 }
 
@@ -237,7 +237,7 @@ describe("merge commit of pull requests", () => {
 });
 
 /**
- * What a pull-request line looks like after GitHub merged the night shift's
+ * What a pull-request line looks like after GitHub merged the initiative's
  * pull request #7 and the owner pulled main: a merge (or squash) commit on
  * main, and the job delivered as a pull request with no commit recorded.
  */
@@ -255,8 +255,8 @@ function autonomousPullRequest(ctx: FactoryContext, title: string, opts: { squas
   } else gitIn(line.repo, "merge", "--no-ff", "-q", "-m", `Merge pull request #7 from o/${branch}`, branch);
   const commit = gitIn(line.repo, "rev-parse", "main");
   const proposal = ctx.store.createProposal({ ...idea(title), line: line.name });
-  const { job } = requestWork(ctx, { text: title, line: line.name, source: { kind: "night-shift", proposal: proposal.id, autonomy: "auto" } });
-  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+  const { job } = requestWork(ctx, { text: title, line: line.name, source: { kind: "initiative", proposal: proposal.id, autonomy: "auto" } });
+  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
   ctx.store.finishJob(job.id, "delivered", { approvals: opts.approvals ?? {}, delivery: { mode: "pull-request", branch, url: `https://github.com/o/r/pull/${opts.number ?? 7}` } });
   return { proposal, jobId: job.id, commit };
 }
@@ -339,8 +339,8 @@ describe("revert detection on pull-request lines", () => {
     gitIn(line.repo, "merge", "--no-ff", "-q", "-m", "zero: local", "zero/local");
     const commit = gitIn(line.repo, "rev-parse", "main");
     const local = ctx.store.createProposal({ ...idea("Local"), line: line.name });
-    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "night-shift", proposal: local.id, autonomy: "auto" } });
-    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "initiative", proposal: local.id, autonomy: "auto" } });
+    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     ctx.store.finishJob(job.id, "delivered", { approvals: {}, delivery: { mode: "merge", branch: "zero/local", commit } });
     gitIn(line.repo, "revert", "-m", "1", "--no-edit", commit);
 
@@ -566,8 +566,8 @@ describe("waiting after a pull request closed without merging", () => {
     gitIn(line.repo, "merge", "--no-ff", "-q", "-m", "zero: local", "zero/local");
     const commit = gitIn(line.repo, "rev-parse", "main");
     const local = ctx.store.createProposal({ ...idea("Local"), line: line.name });
-    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "night-shift", proposal: local.id, autonomy: "auto" } });
-    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+    const { job } = requestWork(ctx, { text: "local", line: line.name, source: { kind: "initiative", proposal: local.id, autonomy: "auto" } });
+    ctx.store.updateProposal(local.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
     ctx.store.finishJob(job.id, "delivered", { approvals: {}, delivery: { mode: "merge", branch: "zero/local", commit } });
     gitIn(line.repo, "revert", "-m", "1", "--no-edit", commit);
 

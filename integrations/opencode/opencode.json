@@ -1,0 +1,5 @@
+{
+  "mcp": {
+    "zero": { "type": "local", "command": ["zero", "mcp"], "enabled": true }
+  }
+}

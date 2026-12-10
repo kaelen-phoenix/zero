@@ -287,7 +287,7 @@ function deliveredJobs(ctx: FactoryContext, since: Date): DeliveredJob[] {
   const repos = ctx.config.lines.map((l) => l.repo);
   const fromBusiness = (job: Job) => {
     const source = job.source;
-    if (source?.kind === "night-shift") return ctx.store.getProposal(source.proposal)?.business ?? false;
+    if (source?.kind === "initiative") return ctx.store.getProposal(source.proposal)?.business ?? false;
     if (source?.kind === "research") return ctx.store.getResearchNote(source.note)?.business ?? false;
     return false;
   };
@@ -342,8 +342,8 @@ function stationAgent(ctx: FactoryContext, runAgent: AgentRunner, station: Packa
     if (!choice.available) return refused("no hay ningún motor disponible");
     let maxBudgetUsd: number | undefined;
     if (choice.billing !== "subscription") {
-      const left = ctx.config.limits.usdPerNight - scoutSpent(ctx.store, periodStart(ctx.config.nightShift, now), now, ctx.config);
-      if (left <= 0) return refused("ya se gastó el tope de limits.usdPerNight");
+      const left = ctx.config.limits.usdPerInitiative - scoutSpent(ctx.store, periodStart(ctx.config.initiative, now), now, ctx.config);
+      if (left <= 0) return refused("ya se gastó el tope de limits.usdPerInitiative");
       maxBudgetUsd = Math.round(left * 1e6) / 1e6;
     }
     // No repository and nothing left from another call: what the agent knows is what the station wrote in the prompt.
@@ -999,7 +999,7 @@ export function whenBusyStations(ctx: FactoryContext): boolean {
  * The regular turn of the stations that declare `whenBusy`, whatever the line is doing: with jobs
  * queued or running, or a self-update waiting to switch. It takes no job slot and waits neither for
  * the box nor for a line's repository; the andon, the budget, a missing secret and a turn under way
- * still hold a station back, and its `ctx.runAgent` keeps the night's cap. A station with an
+ * still hold a station back, and its `ctx.runAgent` keeps the initiative's cap. A station with an
  * on-demand run pending is left to `onDemandPass`. Shares `stationLastKey` and `busyStations` with
  * `packagesPass`, so a station runs at most once per `everyMinutes` across both.
  */

@@ -35,7 +35,7 @@ const USAGE = `zero: tu fábrica de software, en tu máquina
 
 Primeros pasos:
   zero init                      Crea la fábrica (y agrega el repo actual como línea)
-  zero install                   Registra zero en tus clientes de chat (Claude Code, …)
+  zero install                   Registra zero en tus clientes de chat (Claude Code, Codex, OpenCode, Antigravity, Cursor…)
   zero setup                     Asistente: con qué motores trabajar (suscripción, API key o ambas), límites, caja, panel y GitHub.
                                  Se puede volver a correr; con Docker: docker compose run --rm zero setup
   zero --version                 Versión instalada (y su commit)
@@ -62,11 +62,11 @@ Uso diario (también desde el chat):
                                  esos, en ese orden): los funde de a uno, aunque la línea no tenga autoMerge, actualizando
                                  y resolviendo el siguiente recién después, y nunca funde uno en rojo
   zero destrabar [línea]         Corre ahora el destrabador en la línea (o en todas), aunque haya trabajos en cola o
-                                 corriendo y fuera del turno nocturno, con sus mismos límites; responde cuando la
+                                 corriendo y fuera de la iniciativa, con sus mismos límites; responde cuando la
                                  corrida empezó (o, pasados 2 minutos, que sigue pendiente)
   zero investigar "<tema>" [--line <nombre>] [--esperar]
                                  Investiga ahora ese tema en la web para la línea, aunque haya trabajos en cola o corriendo
-                                 y fuera del turno nocturno, hasta research.usdPerRun; responde cuando la corrida empezó
+                                 y fuera de la iniciativa, hasta research.usdPerRun; responde cuando la corrida empezó
                                  (o, pasados 2 minutos, que sigue pendiente); con --esperar, se queda hasta que termina y
                                  muestra sus notas
   zero rendimiento <línea>       Audita ahora el rendimiento del código de la línea con la lista de controles de zero y
@@ -81,8 +81,8 @@ Uso diario (también desde el chat):
                                  corre el verify de la línea y deja un informe con lo que faltaba en las especificaciones;
                                  al terminar borra la copia y deja solo el informe, salvo con --conservar
   zero trace <trabajo>           Traza paso a paso de un trabajo
-  zero proposals                 Propuestas del turno nocturno que esperan tu decisión
-  zero proposals approve|reject <id>   Aprueba (crea el trabajo, o integra el que el turno ya construyó) o rechaza una propuesta   [--note "<motivo>"]
+  zero proposals                 Propuestas de la iniciativa que esperan tu decisión
+  zero proposals approve|reject <id>   Aprueba (crea el trabajo, o integra el que la iniciativa ya construyó) o rechaza una propuesta   [--note "<motivo>"]
   zero research                  Notas de investigación de la web   [--line <nombre>] [--days N]
   zero research request <id>     Pide un trabajo en la línea de la nota, a partir de lo que encontró
 

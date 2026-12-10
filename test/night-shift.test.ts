@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { approveProposal, briefing, listProposals, rejectProposal, requestWork, type FactoryContext } from "../src/app.js";
 import type { Autonomy } from "../src/config.js";
 import { ownerFirst, runDaemon } from "../src/daemon.js";
-import { decideNightShift, stricter, touchesManifest } from "../src/line/policy.js";
+import { decideInitiative, stricter, touchesManifest } from "../src/line/policy.js";
 import { runJob, type RunnerDeps } from "../src/line/runner.js";
 import { proposalAutonomy, scoutLine, scoutPass } from "../src/line/scout.js";
 import type { Job, Proposal } from "../src/state/store.js";
@@ -23,13 +23,13 @@ function factory(over: Record<string, unknown> = {}, start = at(3)) {
   return { ctx, set: (d: Date) => (clock = d) };
 }
 
-const nightJobs = (ctx: FactoryContext) => ctx.store.listJobs().filter((j) => j.source?.kind === "night-shift");
+const nightJobs = (ctx: FactoryContext) => ctx.store.listJobs().filter((j) => j.source?.kind === "initiative");
 
-/** What scout does on a `build`/`auto` line: a proposal approved by the night shift, with its job. */
+/** What scout does on a `build`/`auto` line: a proposal approved by the initiative, with its job. */
 function autonomousJob(ctx: FactoryContext, autonomy: "build" | "auto", over: Partial<Pick<Proposal, "researchNote" | "thirdParty">> = {}, line = "demo"): { proposal: Proposal; job: Job } {
   const proposal = ctx.store.createProposal({ ...idea("Agregar /health"), line, ...over });
-  const { job } = requestWork(ctx, { text: "Agregar /health", line, source: { kind: "night-shift", proposal: proposal.id, autonomy } });
-  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "night-shift" });
+  const { job } = requestWork(ctx, { text: "Agregar /health", line, source: { kind: "initiative", proposal: proposal.id, autonomy } });
+  ctx.store.updateProposal(proposal.id, { status: "approved", jobId: job.id, decidedBy: "initiative" });
   return { proposal: ctx.store.getProposal(proposal.id)!, job };
 }
 
@@ -37,8 +37,8 @@ describe("autonomy policy", () => {
   it("takes the stricter autonomy and recognizes manifests", () => {
     expect(stricter("auto", "propose")).toBe("propose");
     expect(stricter("build", "auto")).toBe("build");
-    expect(decideNightShift("build")).toBe("ask");
-    expect(decideNightShift("auto")).toBe("continue");
+    expect(decideInitiative("build")).toBe("ask");
+    expect(decideInitiative("auto")).toBe("continue");
     for (const p of ["package.json", "web/package-lock.json", "requirements-dev.txt", "pyproject.toml", "go.mod", "Cargo.toml", "Gemfile", ".mcp.json", "./yarn.lock"]) expect(touchesManifest([p])).toBe(true);
     expect(touchesManifest(["src/package.ts", "docs/requirements.md", "skills/mine/SKILL.md"])).toBe(false);
   });
@@ -54,17 +54,17 @@ describe("proposals by autonomy", () => {
     expect(nightJobs(ctx)).toHaveLength(0);
   });
 
-  it("build: approved by the night shift into a queued job", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "build" } });
+  it("build: approved by the initiative into a queued job", async () => {
+    const { ctx } = factory({ initiative: { autonomy: "build" } });
     await scoutPass(ctx, scouting([idea("Cubrir egress")]).runner, at(3));
     const [p] = ctx.store.listProposals();
-    expect(p).toMatchObject({ status: "approved", decidedBy: "night-shift", jobId: expect.any(String) });
-    expect(ctx.store.getJob(p!.jobId!)).toMatchObject({ status: "queued", line: "tienda", source: { kind: "night-shift", proposal: p!.id, autonomy: "build" } });
+    expect(p).toMatchObject({ status: "approved", decidedBy: "initiative", jobId: expect.any(String) });
+    expect(ctx.store.getJob(p!.jobId!)).toMatchObject({ status: "queued", line: "tienda", source: { kind: "initiative", proposal: p!.id, autonomy: "build" } });
     expect(ctx.store.getJob(p!.jobId!)!.request).toContain("Cubrir egress");
   });
 
   it("the line's autonomy overrides the global one", async () => {
-    const { ctx } = factory({ nightShift: { autonomy: "propose" }, lines: [{ name: "tienda", repo: gitRepo(), nightShift: { autonomy: "auto" } }] });
+    const { ctx } = factory({ initiative: { autonomy: "propose" }, lines: [{ name: "tienda", repo: gitRepo(), initiative: { autonomy: "auto" } }] });
     await scoutPass(ctx, scouting([idea("Cubrir egress")]).runner, at(3));
     expect(nightJobs(ctx)).toEqual([expect.objectContaining({ source: expect.objectContaining({ autonomy: "auto" }) })]);
   });
@@ -74,13 +74,13 @@ describe("proposals by autonomy", () => {
     const p = ctx.store.createProposal({ ...idea("Algo"), line: "tienda" });
     const { job } = approveProposal(ctx, p.id);
     expect(ctx.store.getProposal(p.id)).toMatchObject({ status: "approved", decidedBy: "owner" });
-    expect(job.source).toEqual({ kind: "night-shift", proposal: p.id });
+    expect(job.source).toEqual({ kind: "initiative", proposal: p.id });
   });
 });
 
 describe("daily cap", () => {
   const twoLines = (cap: number) =>
-    factory({ nightShift: { autonomy: "build", maxAutoJobsPerDay: cap }, lines: [{ name: "tienda", repo: gitRepo() }, { name: "blog", repo: gitRepo() }] });
+    factory({ initiative: { autonomy: "build", maxAutoJobsPerDay: cap }, lines: [{ name: "tienda", repo: gitRepo() }, { name: "blog", repo: gitRepo() }] });
 
   it("counts across lines; past it, proposals wait for the owner", async () => {
     const { ctx } = twoLines(1);
@@ -97,7 +97,7 @@ describe("daily cap", () => {
   });
 
   it("starts again the next day", async () => {
-    const { ctx, set } = factory({ nightShift: { autonomy: "build", maxAutoJobsPerDay: 1 } });
+    const { ctx, set } = factory({ initiative: { autonomy: "build", maxAutoJobsPerDay: 1 } });
     await scoutPass(ctx, scouting([idea("Primera"), idea("Segunda")]).runner, at(3));
     expect(nightJobs(ctx)).toHaveLength(1);
     for (const j of nightJobs(ctx)) ctx.store.finishJob(j.id, "delivered");
@@ -105,7 +105,7 @@ describe("daily cap", () => {
     // The proposal left pending by yesterday's cap is promoted first, and fills today's.
     await scoutPass(ctx, scouting([idea("Tercera")]).runner, at(3, 0, 30));
     expect(nightJobs(ctx)).toHaveLength(2);
-    expect(ctx.store.listProposals().find((p) => p.title === "Segunda")).toMatchObject({ status: "approved", decidedBy: "night-shift" });
+    expect(ctx.store.listProposals().find((p) => p.title === "Segunda")).toMatchObject({ status: "approved", decidedBy: "initiative" });
     for (const j of nightJobs(ctx)) if (j.status === "queued") ctx.store.finishJob(j.id, "delivered");
     ctx.store.deleteKv("scout:tienda");
     await scoutPass(ctx, scouting([idea("Tercera")]).runner, at(3, 0, 30));
@@ -116,7 +116,7 @@ describe("daily cap", () => {
 
 describe("research-born proposals", () => {
   function withNote(autonomy: Autonomy, research?: Record<string, unknown>) {
-    const f = factory({ nightShift: { autonomy }, ...(research && { research }) });
+    const f = factory({ initiative: { autonomy }, ...(research && { research }) });
     const note = f.ctx.store.createResearchNote({ line: "tienda", topic: "Skill de tests", findings: "x", sources: ["https://example.com"], serves: "build", maturity: "estable" });
     return { ...f, note };
   }
@@ -163,7 +163,7 @@ describe("research-born proposals", () => {
     const open = withNote("auto", { autonomy: "auto" });
     await scoutPass(open.ctx, scouting([idea("Agregar un MCP", { researchNote: open.note.id, thirdParty: true })]).runner, at(3));
     expect(nightJobs(open.ctx)).toHaveLength(1);
-    const off = factory({ nightShift: { autonomy: "auto" }, research: "off" });
+    const off = factory({ initiative: { autonomy: "auto" }, research: "off" });
     const note = off.ctx.store.createResearchNote({ line: "tienda", topic: "t", findings: "x", sources: ["https://example.com"], serves: "s", maturity: "m" });
     await scoutPass(off.ctx, scouting([idea("Agregar un MCP", { researchNote: note.id, thirdParty: true })]).runner, at(3));
     expect(nightJobs(off.ctx)).toHaveLength(0);
@@ -171,12 +171,12 @@ describe("research-born proposals", () => {
 });
 
 describe("proposalAutonomy", () => {
-  const config = (research: Autonomy | "off") => ({ nightShift: { autonomy: "propose" }, research: research === "off" ? "off" : { autonomy: research } }) as Parameters<typeof proposalAutonomy>[0];
-  const line = (autonomy: Autonomy) => ({ nightShift: { autonomy } }) as Parameters<typeof proposalAutonomy>[1];
+  const config = (research: Autonomy | "off") => ({ initiative: { autonomy: "propose" }, research: research === "off" ? "off" : { autonomy: research } }) as Parameters<typeof proposalAutonomy>[0];
+  const line = (autonomy: Autonomy) => ({ initiative: { autonomy } }) as Parameters<typeof proposalAutonomy>[1];
   const proposal = (over: Partial<Proposal> = {}): Proposal => ({ researchNote: "n1", thirdParty: false, paths: ["scripts/fetch.sh"], business: false, commercial: false, ...over }) as Proposal;
 
   it("caps a research-born proposal even if it is not third party and touches no manifest", () => {
-    const { ctx } = factory({ nightShift: { autonomy: "auto" } });
+    const { ctx } = factory({ initiative: { autonomy: "auto" } });
     expect(proposalAutonomy(ctx.config, ctx.config.lines[0]!, proposal())).toBe("propose");
     expect(proposalAutonomy(config("propose"), line("auto"), proposal())).toBe("propose");
   });
@@ -190,7 +190,7 @@ describe("proposalAutonomy", () => {
   });
 
   it("holds at propose with research off", () => {
-    const { ctx } = factory({ nightShift: { autonomy: "auto" }, research: "off" });
+    const { ctx } = factory({ initiative: { autonomy: "auto" }, research: "off" });
     expect(proposalAutonomy(ctx.config, ctx.config.lines[0]!, proposal())).toBe("propose");
     expect(proposalAutonomy(config("off"), line("auto"), proposal())).toBe("propose");
   });
@@ -209,7 +209,7 @@ describe("proposalAutonomy", () => {
   });
 });
 
-describe("integrating night-shift jobs", () => {
+describe("integrating initiative jobs", () => {
   function line(opts: { level?: string; onTimeout?: string; autonomy?: Autonomy; research?: Record<string, unknown> } = {}) {
     const repo = gitRepo();
     let clock = Date.parse("2026-10-26T10:00:00Z");
@@ -218,7 +218,7 @@ describe("integrating night-shift jobs", () => {
         level: opts.level ?? "L3",
         isolation: opts.level === "L2" ? "worktree" : "container",
         approvals: { timeoutHours: 1, onTimeout: opts.onTimeout ?? "reject" },
-        lines: [{ name: "demo", repo, verify: [passes], ...(opts.autonomy && { nightShift: { autonomy: opts.autonomy } }) }],
+        lines: [{ name: "demo", repo, verify: [passes], ...(opts.autonomy && { initiative: { autonomy: opts.autonomy } }) }],
         ...(opts.research && { research: opts.research }),
       },
       () => new Date(clock),
@@ -305,7 +305,7 @@ describe("integrating night-shift jobs", () => {
     expect(posts).toContainEqual(expect.objectContaining({ kind: "lesson", body: expect.stringContaining("no lo quiero") }));
   });
 
-  it("refuses to approve again while the night shift is still building", () => {
+  it("refuses to approve again while the initiative is still building", () => {
     const { ctx } = line();
     const { proposal } = autonomousJob(ctx, "build");
     expect(() => approveProposal(ctx, proposal.id)).toThrow(/se está construyendo/);
@@ -351,14 +351,14 @@ describe("integrating night-shift jobs", () => {
 });
 
 describe("scheduling", () => {
-  it("orders owner jobs before the night shift's own", () => {
-    const night = { id: "n", source: { kind: "night-shift", proposal: "p", autonomy: "auto" } } as Job;
-    const approved = { id: "a", source: { kind: "night-shift", proposal: "q" } } as Job;
+  it("orders owner jobs before the initiative's own", () => {
+    const night = { id: "n", source: { kind: "initiative", proposal: "p", autonomy: "auto" } } as Job;
+    const approved = { id: "a", source: { kind: "initiative", proposal: "q" } } as Job;
     const owner = { id: "o" } as Job;
     expect(ownerFirst([night, approved, owner]).map((j) => j.id)).toEqual(["a", "o", "n"]);
   });
 
-  it("starts the owner's job first and the night shift's only when nothing else is left", async () => {
+  it("starts the owner's job first and the initiative's only when nothing else is left", async () => {
     const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo(), verify: [passes] }, { name: "blog", repo: gitRepo(), verify: [passes] }] });
     const { job: night } = autonomousJob(ctx, "auto", {}, "demo");
     const { job: owner } = requestWork(ctx, { text: "pedido del dueño", line: "blog" });
@@ -371,7 +371,7 @@ describe("scheduling", () => {
     expect(Date.parse(nightStart)).toBeGreaterThanOrEqual(Date.parse(ownerDone.finishedAt!));
   });
 
-  it("starts the night shift's job when it is alone", async () => {
+  it("starts the initiative's job when it is alone", async () => {
     const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo(), verify: [passes] }] });
     const { job } = autonomousJob(ctx, "auto");
     await runDaemon(ctx, { once: true, pollMs: 10, agentRunner: () => fakeAgents({ build: (req) => void writeTree(req.cwd, { "src/a.ts": "ok" }) }).runner });
@@ -382,10 +382,10 @@ describe("scheduling", () => {
 describe("README", () => {
   const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 
-  it.each(["README.md", "README.es.md"])("%s documents the night shift and fallback", (file) => {
+  it.each(["README.md", "README.es.md"])("%s documents the initiative and fallback", (file) => {
     const readme = read(file);
-    for (const s of ["maxAutoJobsPerDay", "autonomy", "zero proposals", "fallback", "nightShift", "research:"]) expect(readme).toContain(s);
-    expect(readme).not.toContain("Turno nocturno (en camino)");
+    for (const s of ["maxAutoJobsPerDay", "autonomy", "zero proposals", "fallback", "initiative", "research:"]) expect(readme).toContain(s);
+    expect(readme).not.toContain("Iniciativa (en camino)");
   });
 
   it.each(["README.md", "README.es.md"])("%s documents proposal and research issues", (file) => {
@@ -432,7 +432,7 @@ describe("briefing", () => {
     ctx.store.updateJob(auto.job.id, { title: "Integrada" });
     ctx.store.finishJob(auto.job.id, "delivered", { delivery: { mode: "merge", branch: `zero/${auto.job.id}`, commit: "abc" } });
     const body = (await briefing(ctx)).body;
-    const section = body.slice(body.indexOf("## Turno nocturno"), body.indexOf("Período:"));
+    const section = body.slice(body.indexOf("## Iniciativa"), body.indexOf("Período:"));
     const proposed = section.indexOf("### Propuesto");
     const builtAt = section.indexOf("### Construido solo");
     const integrated = section.indexOf("### Integrado solo");

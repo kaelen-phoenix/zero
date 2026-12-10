@@ -133,13 +133,13 @@ describe("busyPass", () => {
       instructions: true,
       module: `import { writeFileSync } from "node:fs";\nexport async function pass(ctx) { writeFileSync(${JSON.stringify(out)}, JSON.stringify(await ctx.runAgent({ prompt: "p" }))); }`,
     });
-    const ctx = await factory(dir, { limits: { usdPerNight: 0.3 } });
+    const ctx = await factory(dir, { limits: { usdPerInitiative: 0.3 } });
     ctx.tracer.start(AGENT_SPAN, { attrs: { "gen_ai.agent.name": "scout" } }).end("ok", { "zero.cost.usd": 0.3 });
     requestWork(ctx, { text: "algo", line: "web" });
     const agents = fakeAgents({});
     await busyPass(ctx, agents.runner, new Date());
     expect(agents.calls).toEqual([]);
-    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({ ok: false, text: expect.stringContaining("limits.usdPerNight") });
+    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({ ok: false, text: expect.stringContaining("limits.usdPerInitiative") });
   });
 
   it("runs no second turn while one is under way", async () => {
