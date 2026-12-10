@@ -23,6 +23,19 @@ jobs:
       - run: npm run build
       - run: npx openspec validate --all
 
+  # server.json against the official MCP registry's schema and rules; publishes nothing.
+  mcp-registry:
+    runs-on: ubuntu-latest
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.23
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          sudo mv mcp-publisher /usr/local/bin/
+      - run: mcp-publisher validate
+
   # The isolation box for real, with each runtime: builds the image, delivers a job inside it,
   # and checks that the box reaches the internet only through the egress gate.
   box:

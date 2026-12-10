@@ -1,22 +1,48 @@
 {
-  "name": "@kaelen/zero",
+  "name": "zero-in-the-loop",
   "version": "0.1.0",
   "description": "An open source software factory that runs on your machine: it turns requests into delivered changes, and you decide where to step back in.",
   "license": "Apache-2.0",
-  "private": true,
   "type": "module",
   "bin": {
     "zero": "dist/cli.js"
   },
+  "files": [
+    "dist",
+    "agents",
+    "skills",
+    "box",
+    "TRADEMARK.md"
+  ],
   "engines": {
     "node": ">=22"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kaelen-phoenix/zero.git"
+  },
+  "homepage": "https://zerointheloop.com",
+  "bugs": {
+    "url": "https://github.com/kaelen-phoenix/zero/issues"
+  },
+  "keywords": [
+    "software-factory",
+    "agents",
+    "mcp",
+    "mcp-server",
+    "automation",
+    "code-review",
+    "github",
+    "cli"
+  ],
+  "mcpName": "io.github.kaelen-phoenix/zero",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dev": "tsx src/cli.ts",
-    "zero": "node dist/cli.js"
+    "zero": "node dist/cli.js",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.310",
