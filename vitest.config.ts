@@ -1,7 +1,7 @@
 import { availableParallelism, freemem, totalmem } from "node:os";
 import { defineConfig } from "vitest/config";
 import { withoutProxyWarning } from "./src/box/run.js";
-import { testWorkers } from "./test/workers.js";
+import { readCgroupCpuQuota, testWorkers } from "./test/workers.js";
 
 export default defineConfig({
   test: {
@@ -15,7 +15,14 @@ export default defineConfig({
       cpus: availableParallelism(),
       freeMem: freemem(),
       totalMem: totalmem(),
+      cpuQuota: readCgroupCpuQuota(),
+      memLimit: positive(process.constrainedMemory?.()),
+      availableMem: positive(process.availableMemory?.()),
       override: process.env.ZERO_TEST_WORKERS,
     }),
   },
 });
+
+function positive(n: number | undefined): number | undefined {
+  return n !== undefined && Number.isFinite(n) && n > 0 ? n : undefined;
+}
