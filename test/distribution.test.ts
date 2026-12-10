@@ -17,6 +17,7 @@ interface PackageJson {
   keywords: string[];
   mcpName: string;
   scripts: Record<string, string>;
+  files: string[];
 }
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8")) as PackageJson;
@@ -47,12 +48,13 @@ describe("npm package", () => {
     expect(files).toContain("box/Dockerfile");
 
     // npm never packs package-lock.json, so the box image must build from what the tarball has.
+    // dist/ only exists after the build that prepack runs, so a folder named in "files" also counts.
     const dockerfile = readFileSync(join("box", "Dockerfile"), "utf8");
     const sources = [...dockerfile.matchAll(/^COPY (?!--from)(.+) \S+$/gm)].flatMap((m) => m[1]!.split(/\s+/));
     expect(sources.length).toBeGreaterThan(0);
     for (const source of sources) {
       const pattern = new RegExp(`^${source.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}(/|$)`);
-      expect(files.some((f) => pattern.test(f)), source).toBe(true);
+      expect(files.some((f) => pattern.test(f)) || pkg.files.includes(source), source).toBe(true);
     }
     expect(dockerfile).toMatch(/if \[ -f package-lock\.json \]; then npm ci --omit=dev; else npm install --omit=dev; fi/);
   }, 60_000);
