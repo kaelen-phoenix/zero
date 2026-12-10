@@ -54,7 +54,7 @@ describe("egress rules", () => {
     expect(why("140.82.112.3")).toMatch(/IP sin nombre/);
     expect(why("10.0.0.5")).toMatch(/red local/);
     expect(why("169.254.169.254", 80)).toMatch(/red local/);
-    expect(why("::1")).toMatch(/red local/);
+    expect(why("192.168.1.10", 8080)).toMatch(/^suspicious: .*red local/);
     expect(judgeAddresses(["::ffff:10.0.0.1"])).toMatchObject({ rule: "suspicious" });
     expect(judgeAddresses(["::ffff:a00:1"])).toMatchObject({ rule: "suspicious" });
     expect(judgeAddresses(["2606:4700::6810:84e5"])).toEqual({ allowed: true });
@@ -77,6 +77,15 @@ describe("egress rules", () => {
     expect(judgeName({ host: "github.com", port: 443 }, allowlist)).toMatchObject({ allowed: false, rule: "not-allowed" });
     // A suspicious site is still flagged as suspicious in allowlist mode.
     expect(judgeName({ host: "pastebin.com", port: 443 }, allowlist)).toMatchObject({ rule: "suspicious" });
+  });
+
+  it("refuses loopback as not-allowed, never suspicious, and keeps the owner's lists first", () => {
+    for (const [host, port] of [["127.0.0.1", 40395], ["localhost", 33737], ["::1", 43627], ["a.localhost", 80], ["::ffff:127.0.0.1", 80], ["127.1.2.3", 80]] as const) {
+      expect(judgeName({ host, port }, blocklist())).toMatchObject({ allowed: false, rule: "not-allowed" });
+    }
+    expect(judgeName({ host: "127.0.0.1", port: 1 }, blocklist({ block: ["127.0.0.1"] }))).toMatchObject({ rule: "listed" });
+    expect(judgeName({ host: "127.0.0.1", port: 1 }, blocklist({ allow: ["127.0.0.1"] }))).toEqual({ allowed: true });
+    expect(judgeAddresses(["127.0.0.1"])).toMatchObject({ rule: "suspicious" });
   });
 
   it("matches a site with its subdomains, never a look-alike", () => {
@@ -280,6 +289,17 @@ describe("the gate", () => {
     expect(event).toMatchObject({ job: "j1", station: "build", host: "127.0.0.1", port: echo, allowed: true, bytesUp: 5, bytesDown: 5 });
   });
 
+  it("refuses a local server of the job as not-allowed, and a private address as suspicious", async () => {
+    const web = await listen(createHttpServer((_, res) => res.end("ok")));
+    const g = await gate(blocklist());
+    expect(await tunnel(g.port, `127.0.0.1:${web}`, auth())).toMatchObject({ status: 403, rule: "not-allowed" });
+    expect(await tunnel(g.port, "192.168.1.10:80", auth())).toMatchObject({ status: 403, rule: "suspicious" });
+    expect(await tunnel(g.port, "evil.example:443", auth())).toMatchObject({ status: 403, rule: "suspicious" });
+    const events = await until(() => (g.events().length >= 3 ? g.events() : undefined));
+    expect(events.find((e) => e.host === "127.0.0.1")).toMatchObject({ rule: "not-allowed" });
+    expect(events.filter((e) => e.rule === "suspicious").map((e) => e.host).sort()).toEqual(["192.168.1.10", "evil.example"]);
+  });
+
   it("refuses a connection without a valid pass", async () => {
     const g = await gate(blocklist({ allow: ["127.0.0.1"] }));
     expect((await tunnel(g.port, "127.0.0.1:9", undefined)).status).toBe(407);
@@ -440,6 +460,7 @@ describe("suspicious connections and the job", () => {
     const agents = building(ctx, (job) => [
       event({ job, host: "example.com", allowed: false, rule: "listed", reason: "está en tu lista de sitios bloqueados" }),
       event({ job, host: "telemetry.example", allowed: false, rule: "not-allowed", reason: "no está en tu lista de sitios permitidos" }),
+      event({ job, host: "127.0.0.1", port: 40395, allowed: false, rule: "not-allowed", reason: "es la propia caja (loopback), que no sale por la puerta" }),
     ]);
     const { job } = requestWork(ctx, { text: "health" });
     const done = await runJob(job.id, { ...ctx, runAgent: agents.runner, box: simulatedBox(agents.runner).box, boxAvailability: { ready: true, problems: [] } });
