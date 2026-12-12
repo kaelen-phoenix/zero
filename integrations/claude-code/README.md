@@ -38,3 +38,11 @@ The folder also has a `.mcp.json` that registers the MCP server `zero mcp` with 
 ## License
 
 Apache-2.0, like the rest of zero. See `LICENSE` at the root of the repository.
+
+## Remote session (Remote Control)
+
+zero can keep a Claude Code Remote Control session on for the machine (`remoteSession` with `client: claude-code` in the factory file). The adapter is `src/engines/claude-remote.ts`; the exact command (`claude remote-control --name <name>`) lives only in `claudeRemoteArgs` there and is an assumption to confirm against the installed Claude Code version. It uses the login Claude Code already has (zero stores no token), never passes a permission mode that skips approvals, finds a session opened by hand and watches it without killing it, and can only check that the process is alive: the CLI offers no connection check.
+
+Codex, OpenCode, Antigravity and Cursor have no verified equivalent, so zero says it has no adapter for them and starts nothing.
+
+An open session gives whoever reaches it the access of the person in charge to this machine: protect the Claude account and keep the permission mode normal.

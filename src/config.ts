@@ -452,6 +452,34 @@ export const LineSchema = z.object({
 /** The package a line belongs to, if a package created it. */
 export const ownedBy = (line: { package?: string }): string | undefined => line.package;
 
+/** Permission modes that approve everything without asking; a remote session never starts with one. */
+export const SKIPPING_MODE = /bypass|dangerous|skip|yolo|auto-?approve|accept-?all|allow-?all/i;
+
+/** A chat client's session kept on by zero, so the person in charge can talk to this machine from outside. Off when absent. */
+const RemoteSessionSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    client: z.string().trim().min(1),
+    /** The folder the client works in; absent: the factory file's folder. */
+    cwd: z.string().min(1).optional(),
+    /** The name the session shows to connect to it. */
+    name: z.string().trim().min(1).optional(),
+    checkMinutes: z.number().int().min(1, "checkMinutes tiene que ser un entero de 1 o más").default(5),
+    /** The only machine it runs on, by name; absent: this one. */
+    machine: z.string().trim().min(1).optional(),
+    /** Absent: the client's normal mode. A mode that skips approvals is refused. */
+    permissionMode: z
+      .string()
+      .trim()
+      .min(1)
+      .refine((m) => !SKIPPING_MODE.test(m), "una sesión remota no puede arrancar con un modo de permisos que aprueba todo sin preguntar")
+      .optional(),
+    /** Machines that may take it over, in order, through the same lease as the stations' failover. */
+    failover: z.array(z.string().trim().min(1)).min(1, "la lista de máquinas no puede estar vacía").optional(),
+  })
+  .strict();
+export type RemoteSessionConfig = z.output<typeof RemoteSessionSchema>;
+
 export const FactorySchema = z
   .object({
     version: z.literal(1).default(1),
@@ -568,6 +596,7 @@ export const FactorySchema = z
         message: "el plazo tiene que durar al menos tres latidos",
       })
       .optional(),
+    remoteSession: RemoteSessionSchema.optional(),
     townhall: z.object({ recallLimit: z.number().int().min(0).default(30) }).prefault({}),
     /** The control panel, served by the daemon; port 0 turns it off. Inside a container, 0.0.0.0 lets compose publish it. */
     panel: z
