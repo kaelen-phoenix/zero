@@ -5,6 +5,8 @@ import { editFactory, loadFactory, parseFactory, type FactoryConfig } from "./co
 import { inContainer, type FactoryHome } from "./home.js";
 import { initFactory } from "./init.js";
 import type { SecretStore } from "./keychain.js";
+import { lidWarning } from "./remote-session/text.js";
+import { REMOTE_CLIENTS } from "./remote-session/registry.js";
 
 /** The terminal and the machine, injectable so the wizard runs in tests with no Docker, CLI or model. */
 export interface SetupDeps {
@@ -53,6 +55,19 @@ const ENGINES: Record<string, EngineSetup> = {
   codex: { label: "Codex", bin: "codex", apiKeys: ["OPENAI_API_KEY", "CODEX_API_KEY"], login: { args: ["login", "--device-auth"] }, loginInBox: false },
 };
 const ENGINE_NAMES = Object.keys(ENGINES).join(", ");
+
+/** Off unless the person says yes; only clients with an adapter are offered. */
+async function chooseRemoteSession(deps: SetupDeps): Promise<{ client: string; cwd: string } | undefined> {
+  if (!(await deps.confirm("¿Querés que zero mantenga encendida una sesión remota de tu cliente de chat para hablarle a esta máquina desde el celular u otra computadora?"))) return undefined;
+  const clients = REMOTE_CLIENTS.join(", ");
+  const answer = (await deps.ask(`¿Qué cliente? [${clients}] (${REMOTE_CLIENTS[0]}): `)).trim().toLowerCase() || REMOTE_CLIENTS[0]!;
+  if (!REMOTE_CLIENTS.includes(answer)) {
+    deps.say(`No hay adaptador para «${answer}»: solo ${clients}. No encendí la sesión remota.`);
+    return undefined;
+  }
+  const cwd = (await deps.ask(`¿En qué carpeta trabaja? (${deps.cwd}): `)).trim() || deps.cwd;
+  return { client: answer, cwd };
+}
 
 const NO_BOX_WARNING =
   "Aviso: sin caja, los agentes corren en el mismo contenedor que la llave y los secretos. Pueden leerlos, igual que las sesiones de los CLI, y lo que hagan en internet no pasa por la puerta de salida.";
@@ -271,6 +286,8 @@ export async function runSetup(home: FactoryHome, deps: SetupDeps): Promise<Setu
   // In a container compose's restart policy brings the factory back, so there is nothing to register.
   const autostart = inContainer(env) ? undefined : await deps.confirm("¿Querés que la fábrica se encienda sola al iniciar sesión (sin permisos de administrador)?");
 
+  const remote = inContainer(env) ? undefined : await chooseRemoteSession(deps);
+
   const [first, ...rest] = engines.map((e) => e.name);
   if (!exists) await initFactory(home, deps.cwd, deps.isAvailable);
   await editFactory(home.config, (doc) => {
@@ -281,7 +298,9 @@ export async function runSetup(home: FactoryHome, deps: SetupDeps): Promise<Setu
     doc.setIn(["panel", "port"], panel.port);
     doc.setIn(["panel", "host"], panel.host);
     if (autostart !== undefined) doc.set("autostart", autostart);
+    if (remote) doc.set("remoteSession", doc.createNode(remote));
   });
+  if (remote) deps.say(`Sesión remota de ${remote.client} en ${remote.cwd}: zero la enciende con la fábrica. ${lidWarning() ?? "Si la máquina se duerme, la sesión se cae."} Una sesión abierta da acceso a esta máquina a quien llegue a ella.`);
   if (autostart !== undefined) {
     try {
       deps.say(deps.syncAutostart(home, autostart).message);

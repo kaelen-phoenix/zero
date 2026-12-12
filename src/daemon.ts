@@ -11,6 +11,9 @@ import { checkInstall } from "./install-freshness.js";
 import { githubCoord } from "./coord/github.js";
 import { linesPass, type LineCloner } from "./coord/lines.js";
 import { coordPass, coordReady } from "./coord/pass.js";
+import { remoteDaemonPark, remoteDaemonPass } from "./remote-session/pass.js";
+import { REMOTE_STATE_KEY } from "./remote-session/supervisor.js";
+import type { RemoteClient } from "./remote-session/client.js";
 import { claimJob, finished, releaseJob, stillHolds, type CoordApi } from "./coord/protocol.js";
 import { canTake, readQueued } from "./coord/queue.js";
 import { pushProgress, resumeProgress } from "./coord/progress.js";
@@ -128,10 +131,13 @@ export interface DaemonOptions {
   coord?: (repository: string) => CoordApi | undefined;
   /** Clones a line another machine published; tests inject a fake. Defaults to git. */
   cloneLine?: LineCloner;
+  /** The client of the remote session; tests inject a simulated one. Without it, `once` runs do not touch the session. */
+  remoteClient?: RemoteClient;
 }
 
 const BOX_RECHECK_MS = 10 * 60_000;
 const INTAKE_MS = 60_000;
+const REMOTE_SESSION_MS = 30_000;
 const EXPORT_MS = 30_000;
 
 /** The real GitHub adapters, signed with the signature of the line they act for (the global one without a line), and counting their requests for the pass that uses them. */
@@ -460,6 +466,17 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         sharingLines = undefined;
       });
   };
+  // The remote session kept on for the owner: placement (and the lease with `failover`), then start or check it when due.
+  let remoteAt = 0;
+  let remoting: Promise<unknown> | undefined;
+  const keepRemoteSession = () => {
+    if (remoting || stopping || (opts.once && !opts.remoteClient) || Date.now() - remoteAt < (opts.once ? 0 : REMOTE_SESSION_MS)) return;
+    if (!ctx.config.remoteSession && !ctx.store.getKv(REMOTE_STATE_KEY)) return;
+    remoteAt = Date.now();
+    remoting = remoteDaemonPass(ctx, { now: now(), api: protocol(), client: opts.remoteClient, defaultCwd: ctx.home.root }).finally(() => {
+      remoting = undefined;
+    });
+  };
   // A job that ended is released with its status, and one cut short by a shutdown goes back to the shared queue; an andon or a quota stop keeps its claim.
   const releaseAtEnd = async (api: CoordApi, machine: MachineIdentity, end: Job, signal: AbortSignal) => {
     const ended = FINAL_STATUSES.includes(end.status) && end.reason !== LOST_TO_ANOTHER;
@@ -757,6 +774,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         coordinate();
         shareLines();
       }
+      keepRemoteSession();
       takeLinear();
       takeJira();
       retryCleanups();
@@ -911,6 +929,8 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     await readingAlerts;
     await coordinating;
     await sharingLines;
+    await remoting;
+    if (stopping || (stopped !== undefined && stopped !== "once")) await remoteDaemonPark(ctx, opts.remoteClient);
     await cleaning;
     await readingBilling;
     await checkingInstall;

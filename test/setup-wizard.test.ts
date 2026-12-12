@@ -314,7 +314,7 @@ describe("zero setup: isolation", () => {
   });
 
   it("outside a container it does not ask, and leaves isolation alone", async () => {
-    const w = wizard({ env: {}, file: "isolation: worktree\nlines: []\n", answers: ["api", "claude", "", "", PORT, NO_GH], secrets: [KEY], confirms: [false] });
+    const w = wizard({ env: {}, file: "isolation: worktree\nlines: []\n", answers: ["api", "claude", "", "", PORT, NO_GH], secrets: [KEY], confirms: [false, false] });
     await w.run();
     expect(w.config().isolation).toBe("worktree");
     expect(w.config().panel.host).toBe("127.0.0.1");
@@ -342,11 +342,36 @@ describe("zero setup: panel", () => {
   });
 });
 
+describe("zero setup: remote session", () => {
+  const OUTSIDE = { env: {}, secrets: [KEY] };
+
+  it("default no: remoteSession is not written", async () => {
+    const w = wizard({ ...OUTSIDE, answers: ["api", "claude", "", "", PORT, NO_GH], confirms: [false, false] });
+    await w.run();
+    expect(w.config().remoteSession).toBeUndefined();
+    expect(w.file()).not.toContain("remoteSession");
+  });
+
+  it("yes with Claude Code and a folder: writes client and cwd, and warns about the risk", async () => {
+    const w = wizard({ ...OUTSIDE, answers: ["api", "claude", "", "", PORT, NO_GH, "claude-code", "/srv/trabajo"], confirms: [false, true] });
+    await w.run();
+    expect(w.config().remoteSession).toMatchObject({ client: "claude-code", cwd: "/srv/trabajo", enabled: true, checkMinutes: 5 });
+    expect(w.text()).toMatch(/acceso a esta máquina/);
+  });
+
+  it("a client without adapter: says so and writes nothing", async () => {
+    const w = wizard({ ...OUTSIDE, answers: ["api", "claude", "", "", PORT, NO_GH, "codex"], confirms: [false, true] });
+    await w.run();
+    expect(w.text()).toMatch(/No hay adaptador para «codex»/);
+    expect(w.config().remoteSession).toBeUndefined();
+  });
+});
+
 describe("zero setup: start at login", () => {
   const OUTSIDE = { env: {}, answers: ["api", "claude", "", "", PORT, NO_GH], secrets: [KEY] };
 
   it("outside a container, yes: writes autostart true and registers the entry", async () => {
-    const w = wizard({ ...OUTSIDE, confirms: [true] });
+    const w = wizard({ ...OUTSIDE, confirms: [true, false] });
     await w.run();
     expect(w.config().autostart).toBe(true);
     expect(w.autostarts).toEqual([true]);
@@ -355,7 +380,7 @@ describe("zero setup: start at login", () => {
   });
 
   it("outside a container, no: writes autostart false and removes the entry", async () => {
-    const w = wizard({ ...OUTSIDE, confirms: [false] });
+    const w = wizard({ ...OUTSIDE, confirms: [false, false] });
     await w.run();
     expect(w.config().autostart).toBe(false);
     expect(w.file()).toContain("autostart: false");
@@ -363,7 +388,7 @@ describe("zero setup: start at login", () => {
   });
 
   it("a registration that fails: the file keeps the answer and the command for later is shown", async () => {
-    const w = wizard({ ...OUTSIDE, confirms: [true], autostartFails: true });
+    const w = wizard({ ...OUTSIDE, confirms: [true, false], autostartFails: true });
     await w.run();
     expect(w.config().autostart).toBe(true);
     expect(w.text()).toContain("systemctl no respondió");

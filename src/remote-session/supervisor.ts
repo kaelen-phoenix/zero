@@ -9,7 +9,7 @@ export const MAX_ATTEMPTS = 5;
 /** The longest wait between two start attempts. */
 export const MAX_BACKOFF_MINUTES = 60;
 
-export type RemoteStatus = "running" | "down" | "stuck" | "stopped" | "unsupported";
+export type RemoteStatus = "running" | "down" | "stuck" | "stopped" | "unsupported" | "elsewhere";
 
 /** Kept in the store: ids, times and fixed messages, never a token or what the client printed. */
 export interface RemoteSessionState {
@@ -39,6 +39,8 @@ export interface RemotePassDeps {
   now?: () => Date;
   /** Absent: the registry's. */
   client?: RemoteClient;
+  /** Where the session may run now; absent: here. */
+  place?: { here: boolean; where?: string };
 }
 
 export function readRemoteState(store: Pick<Store, "getKv">): RemoteSessionState | undefined {
@@ -90,13 +92,18 @@ export async function remoteSessionPass(deps: RemotePassDeps): Promise<RemoteSes
 
   const client = deps.client ?? remoteClient(cfg.client);
   if (!client) return save({ client: cfg.client, machine: deps.machine, status: "unsupported", restarts: 0, failures: 0, reason: unsupportedMessage(cfg.client) });
-  if (base.status === "unsupported") base.status = "down";
+  if (base.status === "unsupported" || base.status === "stopped" || base.status === "elsewhere") base.status = "down";
+  if (deps.place && !deps.place.here) {
+    // Another machine holds it (or the file names another): this one's own session goes, a manual one is only left alone.
+    if (prev?.handle && !prev.adopted) await client.stop(prev.handle).catch(() => undefined);
+    return save({ ...base, status: "elsewhere", machine: deps.place.where ?? base.machine, handle: undefined, startedAt: undefined, adopted: undefined, connect: undefined, nextAttemptAt: undefined, reason: undefined, action: undefined });
+  }
   const opts = remoteStartOptions(cfg, deps.defaultCwd, deps.machine);
   if (cfg.permissionMode && SKIPPING_MODE.test(cfg.permissionMode)) {
     return save({ ...base, status: "stuck", reason: "el modo de permisos aprobaría todo sin preguntar", action: "sacá permissionMode de remoteSession en el archivo de la fábrica" });
   }
 
-  if (base.status === "stuck" || base.status === "stopped") return base;
+  if (base.status === "stuck") return base;
 
   if (base.status === "running" && base.handle) {
     const due = !base.lastCheckAt || minutes(now.getTime() - Date.parse(base.lastCheckAt)) >= cfg.checkMinutes;
@@ -161,6 +168,15 @@ export async function stopRemoteSession(deps: Pick<RemotePassDeps, "store" | "cl
   const stopped: RemoteSessionState = { ...s, status: "stopped", handle: undefined, nextAttemptAt: undefined, reason: undefined, action: undefined };
   write(deps.store, stopped);
   return stopped;
+}
+
+/** The daemon is ending: what zero started goes down with it and starts again at the next boot; a manual session stays. */
+export async function parkRemoteSession(deps: Pick<RemotePassDeps, "store"> & { client?: RemoteClient }): Promise<void> {
+  const s = readRemoteState(deps.store);
+  if (!s || s.status !== "running") return;
+  const client = deps.client ?? remoteClient(s.client);
+  if (s.handle && !s.adopted && client) await client.stop(s.handle).catch(() => undefined);
+  write(deps.store, { ...s, status: "down", handle: undefined, startedAt: undefined, adopted: undefined, connect: undefined, nextAttemptAt: undefined });
 }
 
 /** `zero remoto on` after a stuck or stopped session: the counters start over. */

@@ -713,6 +713,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   for (const o of s.outages) out.push(outageLine(o));
   for (const b of s.billing) out.push(billingLine(b));
   for (const t of s.trains) out.push(trainLine(t));
+  for (const l of s.remote?.lines ?? []) out.push(l);
   if (s.selfUpdate) for (const l of selfUpdateLines(s.selfUpdate, now)) out.push(l.text);
   for (const m of s.merges) out.push(`Fusión automática: ${m.url} (${m.job}) · ${m.status === "blocked" ? `NO SE FUNDE: ${m.why}` : (m.why ?? "esperando")}`);
   for (const d of s.deploys) out.push(`Despliegue: ${d.url} (${d.job}) · ${deployText(d)}`);
