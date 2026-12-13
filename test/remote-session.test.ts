@@ -158,6 +158,19 @@ describe("remoteSessionPass", () => {
     expect(calls.start).toHaveLength(2);
   });
 
+  it("`remoto on` while running does not start another session, zero's own or adopted", async () => {
+    for (const existing of [undefined, { pid: 7 }]) {
+      const { client, calls } = simulated({ existing });
+      const w = world();
+      await w.pass(client);
+      const first = calls.start.length;
+      resetRemoteSession(w.store);
+      w.wait(5);
+      expect((await w.pass(client))?.status).toBe("running");
+      expect(calls.start).toHaveLength(first);
+    }
+  });
+
   it("adopts a session opened by hand without starting another", async () => {
     const { client, calls, sim } = simulated({ existing: { pid: 7 } });
     const w = world();

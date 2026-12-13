@@ -182,5 +182,6 @@ export async function parkRemoteSession(deps: Pick<RemotePassDeps, "store"> & { 
 /** `zero remoto on` after a stuck or stopped session: the counters start over. */
 export function resetRemoteSession(store: Pick<Store, "getKv" | "setKv">) {
   const s = readRemoteState(store);
-  if (s) write(store, { ...s, status: "down", failures: 0, nextAttemptAt: undefined, reason: undefined, action: undefined });
+  // A running (or down but still handled) session is left alone: resetting it would start a second one.
+  if (s && s.status !== "running" && s.status !== "down") write(store, { ...s, status: "down", failures: 0, nextAttemptAt: undefined, reason: undefined, action: undefined });
 }
