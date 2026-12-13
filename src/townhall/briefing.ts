@@ -61,7 +61,7 @@ const jobLabel = (j: Job) => `\`${j.id}\` (${j.line}) ${j.title ?? j.request.spl
  * human and what the network learned. Built from the shared metrics and the
  * townhall, without calling any model.
  */
-export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressSummary, unmerged: { url: string; why?: string }[] = [], initiative: InitiativeReport = { proposals: [], jobs: [] }, research: ResearchNote[] = [], packages: Job[] = [], alerts: BriefingAlert[] = [], onDemand: BriefingOnDemand = { pending: [], runs: [] }, outages: Outage[] = [], billing: BillingHold[] = [], jams: JamView[] = [], install?: InstallFreshness, selfUpdates: SelfUpdateEntry[] = [], selfUpdateRetry?: SelfUpdateRetry, trains: TrainView[] = []): Briefing {
+export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressSummary, unmerged: { url: string; why?: string }[] = [], initiative: InitiativeReport = { proposals: [], jobs: [] }, research: ResearchNote[] = [], packages: Job[] = [], alerts: BriefingAlert[] = [], onDemand: BriefingOnDemand = { pending: [], runs: [] }, outages: Outage[] = [], billing: BillingHold[] = [], jams: JamView[] = [], install?: InstallFreshness, selfUpdates: SelfUpdateEntry[] = [], selfUpdateRetry?: SelfUpdateRetry, trains: TrainView[] = [], remote: string[] = []): Briefing {
   const ofKind = (kind: Post["kind"]) => posts.filter((p) => p.kind === kind);
   const day = metrics.to.slice(0, 10);
   const sections: string[] = [];
@@ -115,6 +115,7 @@ export function renderBriefing(metrics: Metrics, posts: Post[], egress?: EgressS
   if (jams.length) {
     sections.push(["## Trabas", ...jams.map((j) => `- ${jamLine(j)}`)].join("\n"));
   }
+  if (remote.length) sections.push(["## Sesión remota", ...remote.map((l) => `- ${l}`)].join("\n"));
   if (trains.length) {
     sections.push(["## Trenes de integración", ...trains.map((t) => `- ${trainLine(t)}`)].join("\n"));
   }

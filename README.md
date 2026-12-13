@@ -147,6 +147,7 @@ The chat does the same with these tools:
 - `zero_monthly_report`: the monthly report
 - `zero_trace`: a job's trace
 - `zero_lines`: the production lines
+- `zero_session`: the remote chat session
 - `zero_proposals`: the initiative's proposals
 - `zero_proposal_decide`: approves or rejects a proposal (initiative)
 - `zero_research`: the research notes
@@ -171,6 +172,20 @@ zero autostart off   # removes it
 With `autostart: true` in the factory file, zero registers its own start when you log in, only for your user: a file in your Startup folder on Windows, a LaunchAgent on macOS, a systemd user service on Linux. Each one runs `zero start --detach` for this factory's folder. `zero autostart off` (or `autostart: false`) removes it. `zero setup` asks whether you want it (the default answer is no), and the chat cannot change it. Inside the Docker container there is nothing to register: compose's restart policy brings the factory back.
 
 If the factory goes down without a `zero shutdown` (the machine restarted, the process died) while jobs were in progress or queued, whatever runs next brings it back: the start at login, the MCP server when your chat opens it, or any `zero` command, which says `La fábrica se había caído con trabajo pendiente: la volví a encender.` The jobs resume from their checkpoint. A factory you turned off on purpose stays off. `zero status` tells both cases apart: `apagada a propósito desde HH:MM`, or `se cayó` with its last heartbeat and how many jobs were left in progress.
+
+### Remote chat session (`zero remoto`)
+
+```sh
+zero remoto on       # keeps a remote session of your chat client on (Claude Code with Remote Control)
+zero remoto off      # turns it off
+zero remoto status   # whether it is active, since when, its last check, the machine and how to connect
+```
+
+zero keeps a full session of your chat client (with its tools) running on this machine, so you can talk to it from your phone or another computer. It is not the `zero mcp remote` connector, which only drives the factory. It is off unless the factory file has `remoteSession`, for example `remoteSession: { client: claude-code, cwd: /path/to/folder, name: my-session, checkMinutes: 5, machine: my-machine }`; `zero setup` asks whether you want it (the default answer is no). The daemon starts it when the factory starts (also after a restart of the machine or a self-update) with the client's own login: zero stores no token. Every `checkMinutes` it checks that the process is alive and, if the client allows it, that the session is still connected; a dead session is restarted with growing waits and, after 5 failed attempts, shows up as a jam with the reason and what to do (for example, log in to Claude Code again). A session you opened by hand is never killed or duplicated: zero watches it, and `zero remoto off` only stops watching it. `zero status`, the briefing and the panel show it, and the `zero_session` chat tool reads it (turning it on or off is only for you, on the terminal).
+
+Only Claude Code has an adapter. Codex, OpenCode, Antigravity and Cursor have no verified equivalent: zero says so and starts nothing. With `machine` it runs on that machine only; with `failover: [machine, ...]` and the distributed factory on, the machines share one lease, like the stations' failover, so there is never more than one session. The client is never started with a permission mode that skips approvals (`permissionMode` defaults to the client's normal one). With the lid closed on Mac or Windows the session drops, and so does a machine that goes to sleep.
+
+An open session gives whoever reaches it your access to this machine: protect the client's account and keep the permission mode normal.
 
 ### New project (`zero repo crear`)
 

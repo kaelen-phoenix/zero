@@ -3,7 +3,7 @@ import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { answerAnywhere, decideProposal, holdRemoteAction, type RemoteAction, briefing, listProposals, listResearchNotes, requestFromResearchNote, requestInvestigation, requestStationRun, requestUnjam, requestUpdate, uploadToStation, type UploadContent, waitResearchStart, waitStationStart, waitUnjamStart, waitUpdate, egressReport, ensureDaemon as startDaemon, factoryStatus, getJob, jobElsewhere, jobText, linesWithSkills, mergePullRequest, monthlyReport, openFactory, proposalsElsewhere, requestAnywhere, resume, reviveDaemon, setEgressRule, stop, trace, type FactoryContext, type MergeApiFactory } from "../app.js";
+import { answerAnywhere, decideProposal, holdRemoteAction, type RemoteAction, briefing, listProposals, listResearchNotes, requestFromResearchNote, requestInvestigation, requestStationRun, requestUnjam, requestUpdate, uploadToStation, type UploadContent, waitResearchStart, waitStationStart, waitUnjamStart, waitUpdate, egressReport, ensureDaemon as startDaemon, factoryStatus, getJob, jobElsewhere, jobText, linesWithSkills, mergePullRequest, monthlyReport, openFactory, proposalsElsewhere, remoteSessionText, requestAnywhere, resume, reviveDaemon, setEgressRule, stop, trace, type FactoryContext, type MergeApiFactory } from "../app.js";
 import { onSubscription } from "../budget.js";
 import { formatArchive, formatDiscard, formatEgress, formatJob, formatMerge, formatProposalDecision, formatProposals, formatRequest, formatResearchNotes, formatStatus, researchNotice } from "../format.js";
 import type { FactoryHome } from "../home.js";
@@ -111,7 +111,7 @@ async function* readLazily(path: string): AsyncIterable<Uint8Array> {
 }
 
 /** What a remote token with only `zero:read` sees. */
-export const READ_TOOLS = new Set(["zero_status", "zero_proposals", "zero_research", "zero_briefing", "zero_monthly_report", "zero_trace", "zero_egress", "zero_lines"]);
+export const READ_TOOLS = new Set(["zero_status", "zero_proposals", "zero_research", "zero_briefing", "zero_monthly_report", "zero_trace", "zero_egress", "zero_lines", "zero_session"]);
 
 const heldText = (id: string, what: string) =>
   `No lo hice todavía: ${what} necesita que la persona a cargo lo confirme en el panel (Chat remoto) o con \`zero mcp confirmar ${id}\` en la terminal. Acción pendiente ${id}; vence en 15 minutos.`;
@@ -561,6 +561,12 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     "zero_lines",
     { title: "Proyectos de la fábrica", description: "The projects (lines) this factory works on, and what each agent is given in general and per line.", inputSchema: {}, annotations: { readOnlyHint: true } },
     () => withFactory(home, (ctx) => JSON.stringify(linesWithSkills(ctx.config), null, 2)),
+  );
+
+  tool(
+    "zero_session",
+    { title: "Sesión remota del cliente de chat", description: "Whether the remote chat-client session zero keeps on this machine is active, since when, its last check, the machine and how to connect. Read-only: turning it on or off is for the owner on the terminal (`zero remoto on|off`).", inputSchema: {}, annotations: { readOnlyHint: true } },
+    () => withFactory(home, (ctx) => remoteSessionText(ctx)),
   );
 
   return server;

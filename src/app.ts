@@ -69,6 +69,10 @@ import { checkedOutAt } from "./workspace.js";
 import { AGENT_SPAN, computeMetrics, startOfDay, summarizeEgress, type EgressSummary, type Metrics } from "./telemetry/metrics.js";
 import { renderTrace, spanEngineWhy, spanTime, Tracer, traceUsd } from "./telemetry/tracer.js";
 import { renderBriefing, type Briefing } from "./townhall/briefing.js";
+import type { RemoteClient } from "./remote-session/client.js";
+import { REMOTE_CLIENTS, remoteClient, unsupportedMessage } from "./remote-session/registry.js";
+import { readRemoteState, resetRemoteSession, stopRemoteSession } from "./remote-session/supervisor.js";
+import { remoteView, type RemoteView } from "./remote-session/text.js";
 import { installBehind, readInstallFreshness, type InstallFreshness } from "./install-freshness.js";
 import { githubCoord } from "./coord/github.js";
 import { forgetTakenOut, lineProblem, linesAway, linesPass, publishedElsewhere, type LineAway, type LineCloner } from "./coord/lines.js";
@@ -552,6 +556,8 @@ export interface FactoryStatus {
   jams: JamView[];
   /** The integration trains under way, one per line (see `startTrain`). */
   trains: TrainView[];
+  /** The remote chat session zero keeps on; absent while the feature is off. */
+  remote?: RemoteView;
   /** The installed copy of zero, only while it misses merged commits or a rebuild (see `checkInstall`). */
   install?: InstallFreshness;
   /** The GitHub quota, only while it is low or the factory's passes are paused. */
@@ -1007,6 +1013,11 @@ function factoryJobs(ctx: FactoryContext, now: Date): FactoryJob[] | undefined {
 }
 
 /** `factoryStatus` from the stored state alone: it does not move the gate's records into the store first. */
+/** A remote session that gave up shows as a jam, with its reason and what to do. */
+function remoteJams(remote: RemoteView | undefined, now: Date): JamView[] {
+  return remote?.stuck ? [{ line: "sesión remota", title: remote.stuck.reason, kind: "machine", action: "none", jams: 1, todo: remote.stuck.action, who: "owner", at: now.toISOString() }] : [];
+}
+
 function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const jobs = factoryJobs(ctx, now);
   const sent = coordReady(ctx) ? outbox(ctx.store) : [];
@@ -1014,6 +1025,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const { merges, outages, billing } = mergeViews(ctx);
   const installFreshness = readInstallFreshness(ctx.store);
   const byHand = packagesToApplyByHand(ctx, now);
+  const remote = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), process.platform, now);
   const failoverWarnings = ctx.config.loadedPackages?.stations.flatMap((st) => failoverView(ctx, st, readMachines(ctx.store) ?? [])?.warning ?? []) ?? [];
   return {
     level: effectiveLevel(ctx.config, box.availability),
@@ -1028,8 +1040,9 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     deploys: deployViews(ctx, now),
     outages,
     billing,
-    jams: jamViews(ctx),
+    jams: [...jamViews(ctx), ...remoteJams(remote, now)],
     trains: trainViews(ctx),
+    ...(remote && { remote }),
     ...(installBehind(installFreshness) && { install: installFreshness }),
     github: githubStatus(ctx.store, now),
     ...(ctx.config.distributed && { machines: readMachines(ctx.store) ?? [], linesAway: linesAway(ctx) }),
@@ -1171,7 +1184,7 @@ export async function briefing(ctx: FactoryContext, days = 1): Promise<Briefing>
   const express = { pending: status.research.pending, runs: status.research.runs.filter((r) => inPeriod(r.startedAt, r.endedAt)) };
   const onDemand = { pending: pendingOnDemand(ctx), runs: onDemandRuns(ctx, from, to), unjam: { pending, ...(inPeriod(last?.startedAt, last?.endedAt) && { last }) }, research: express };
   const selfUpdates = readSelfUpdate(ctx.store).history.filter((e) => e.outcome !== "updated" && e.at >= from.toISOString() && e.at <= to.toISOString());
-  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, initiative, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains);
+  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, initiative, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains, status.remote?.lines);
 }
 
 /** Research notes of the last `days` days (7 by default), newest first; of one line when given. */
@@ -2381,6 +2394,35 @@ export async function setEgressMode(ctx: FactoryContext, mode: string): Promise<
 export async function setAutostart(ctx: FactoryContext, enabled: boolean, deps?: AutostartDeps): Promise<AutostartResult> {
   ctx.config = await editConfig(ctx, (doc) => doc.set("autostart", enabled));
   return syncAutostart(ctx.home, enabled, deps);
+}
+
+const REMOTE_RISK = "Riesgo: una sesión abierta da a quien llegue a ella el acceso de quien está a cargo a esta máquina; cuidá la cuenta del cliente y dejá el modo de permisos normal.";
+
+/** The remote session's state in the person's words: what `zero remoto status` and the chat tool say. */
+export function remoteSessionText(ctx: Pick<FactoryContext, "config" | "store">, now = new Date(), platform: NodeJS.Platform = process.platform): string {
+  const view = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), platform, now);
+  if (!view) return "La sesión remota está apagada. Encendela con `zero remoto on`.";
+  return [...view.lines, REMOTE_RISK].join("\n");
+}
+
+/** `zero remoto on|off`: edits the factory file (the daemon picks it up) and answers with the state. */
+export async function setRemoteSession(ctx: FactoryContext, on: boolean, deps: { client?: RemoteClient; platform?: NodeJS.Platform } = {}): Promise<string> {
+  const now = (ctx.now ?? (() => new Date()))();
+  if (on) {
+    const id = ctx.config.remoteSession?.client ?? "claude-code";
+    if (!remoteClient(id)) return unsupportedMessage(id);
+    ctx.config = await editConfig(ctx, (doc) => {
+      if (doc.has("remoteSession")) doc.setIn(["remoteSession", "enabled"], true);
+      else doc.set("remoteSession", { client: id });
+    });
+    resetRemoteSession(ctx.store);
+    return `Sesión remota encendida: el daemon la arranca en su próxima vuelta (clientes con adaptador: ${REMOTE_CLIENTS.join(", ")}).\n${remoteSessionText(ctx, now, deps.platform)}`;
+  }
+  if (!ctx.config.remoteSession?.enabled) return remoteSessionText(ctx, now, deps.platform);
+  const state = readRemoteState(ctx.store);
+  await stopRemoteSession({ store: ctx.store, client: deps.client });
+  ctx.config = await editConfig(ctx, (doc) => doc.setIn(["remoteSession", "enabled"], false));
+  return `Sesión remota apagada${state?.adopted ? " (la que abriste a mano sigue abierta: zero solo dejó de vigilarla)" : ""}.`;
 }
 
 /** Whether the coordination repository is private; throws when it cannot be read. Tests inject a fake. */
