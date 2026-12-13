@@ -18,6 +18,6 @@
 
 ## 3. Etapa 3: Machines, failover and documentation
 
-- [ ] 3.1 Add the machine gate and, with `failover` plus `distributed`, the lease through stationLeasePass, fail closed, and stop the session when the lease is lost.
-- [ ] 3.2 Test: another machine, one holder among two, takeover, coordination unreachable.
-- [ ] 3.3 Document in docs/agents and in README.es.md and README.md (same structure and code blocks), including the risk of an open session; run typecheck and the tests.
+- [x] 3.1 Add the machine gate and, with `failover` plus `distributed`, the lease through stationLeasePass, fail closed, and stop the session when the lease is lost.
+- [x] 3.2 Test: another machine, one holder among two, takeover, coordination unreachable.
+- [x] 3.3 Document in docs/agents and in README.es.md and README.md (same structure and code blocks), including the risk of an open session; run typecheck and the tests.
