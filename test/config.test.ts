@@ -31,6 +31,15 @@ describe("factory definition", () => {
     expect(() => parseFactory('autostart: "si"\n')).toThrow(/autostart/);
   });
 
+  it("defaults keepAwake to working and keepAwakeLid to false, and rejects other values", () => {
+    const cfg = parseFactory("lines: []\n");
+    expect(cfg.keepAwake).toBe("working");
+    expect(cfg.keepAwakeLid).toBe(false);
+    expect(parseFactory("keepAwake: always\nkeepAwakeLid: true\n").keepAwake).toBe("always");
+    expect(() => parseFactory("keepAwake: sometimes\n")).toThrow(/keepAwake/);
+    expect(() => parseFactory('keepAwakeLid: "si"\n')).toThrow(/keepAwakeLid/);
+  });
+
   it("rejects an unknown level naming the field", () => {
     expect(() => parseFactory("level: L9\n")).toThrow(/level/);
   });
