@@ -510,6 +510,10 @@ export const FactorySchema = z
     codex: z.object({ sandbox: z.enum(["on", "off"]).default("on") }).strict().prefault({}),
     /** Start the factory when the owner logs in (a user-level entry, see autostart.ts). Only the owner decides it: `zero autostart`, `zero setup` or this file, never the chat. */
     autostart: z.boolean().default(false),
+    /** Keep the machine from sleeping by inactivity: `working` only while jobs or package stations run, `always` while the factory is on, `off` never (see keep-awake.ts). */
+    keepAwake: z.enum(["working", "always", "off"], { error: "keepAwake tiene que ser working, always u off" }).default("working"),
+    /** Linux only: also inhibit the lid switch (the laptop stays on with the lid closed; it can overheat). */
+    keepAwakeLid: z.boolean({ error: "keepAwakeLid tiene que ser true o false" }).default(false),
     /** Replacement engines, in order, for stations whose engine is paused by its plan. Only these are ever used. */
     fallback: z.array(FallbackSchema).default([]),
     /** Jobs running at once across all lines; each line runs one job at a time. */

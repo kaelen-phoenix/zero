@@ -213,6 +213,7 @@ describe("a guest's session is denied by default", () => {
       ["/research/deadbeef/request", confirm],
       ["/egress/rule", { site: "example.com", action: "allow" }],
       ["/egress/mode", { mode: "blocklist" }],
+      ["/keep-awake", { mode: "off" }],
       ["/agents/catalog/add", { id: "x", line: "tienda", ...confirm }],
       ["/agents/catalog/reject", { id: "x" }],
       ["/remote-chat/pending/deadbeef/confirm", confirm],

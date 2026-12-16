@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { stringify } from "yaml";
+import type { KeepAwakeMode } from "./keep-awake.js";
 import type { AutostartResult } from "./autostart.js";
 import { editFactory, loadFactory, parseFactory, type FactoryConfig } from "./config.js";
 import { inContainer, type FactoryHome } from "./home.js";
@@ -67,6 +68,16 @@ async function chooseRemoteSession(deps: SetupDeps): Promise<{ client: string; c
   }
   const cwd = (await deps.ask(`¿En qué carpeta trabaja? (${deps.cwd}): `)).trim() || deps.cwd;
   return { client: answer, cwd };
+}
+
+/** Asks how zero keeps the machine awake; empty keeps the default. */
+async function chooseKeepAwake(deps: SetupDeps): Promise<KeepAwakeMode> {
+  return askUntil(deps, "¿Cuándo mantiene zero la máquina despierta? [working = solo mientras hay trabajo, always = siempre que la fábrica esté encendida, off = nunca] (working): ", (answer) => {
+    const mode = answer.toLowerCase() || "working";
+    if (mode === "working" || mode === "always" || mode === "off") return mode;
+    deps.say("Elegí working, always u off.");
+    return undefined;
+  });
 }
 
 const NO_BOX_WARNING =
@@ -287,6 +298,8 @@ export async function runSetup(home: FactoryHome, deps: SetupDeps): Promise<Setu
   const autostart = inContainer(env) ? undefined : await deps.confirm("¿Querés que la fábrica se encienda sola al iniciar sesión (sin permisos de administrador)?");
 
   const remote = inContainer(env) ? undefined : await chooseRemoteSession(deps);
+  // In a container the host decides whether the machine sleeps.
+  const keepAwake = inContainer(env) ? undefined : await chooseKeepAwake(deps);
 
   const [first, ...rest] = engines.map((e) => e.name);
   if (!exists) await initFactory(home, deps.cwd, deps.isAvailable);
@@ -298,6 +311,7 @@ export async function runSetup(home: FactoryHome, deps: SetupDeps): Promise<Setu
     doc.setIn(["panel", "port"], panel.port);
     doc.setIn(["panel", "host"], panel.host);
     if (autostart !== undefined) doc.set("autostart", autostart);
+    if (keepAwake) doc.set("keepAwake", keepAwake);
     if (remote) doc.set("remoteSession", doc.createNode(remote));
   });
   if (remote) deps.say(`Sesión remota de ${remote.client} en ${remote.cwd}: zero la enciende con la fábrica. ${lidWarning() ?? "Si la máquina se duerme, la sesión se cae."} Una sesión abierta da acceso a esta máquina a quien llegue a ella.`);

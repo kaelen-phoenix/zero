@@ -37,6 +37,7 @@ import { lineServices, type BillingReader, type BillingService } from "./billing
 import { lineSignature, type FactoryConfig, type LineConfig } from "./config.js";
 import type { FactoryHome } from "./home.js";
 import { factoryConfig } from "./packages.js";
+import { KeepAwake, KEEP_AWAKE_KEY, type KeepAwakeDeps } from "./keep-awake.js";
 import { effectivePriority, priorityRank } from "./priority.js";
 import { beingGuarded } from "./readonly-guard.js";
 import { answerJob } from "./line/answer.js";
@@ -69,6 +70,8 @@ import { TUNNEL_TOKEN_SECRET, tunnelKeeper } from "./panel/tunnel.js";
 export interface DaemonOptions {
   /** How often the loop wakes up to beat, apply andon and start work. */
   pollMs?: number;
+  /** Holds the machine awake while there is work; tests inject a spawner. Without it, `once` runs hold nothing. */
+  keepAwake?: KeepAwakeDeps;
   /** Stop once nothing is running and nothing can start (tests, one-shot runs). */
   once?: boolean;
   /** Agent runner per config; tests inject fakes. */
@@ -285,6 +288,16 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       log.warn("box inspection failed", { error: String(err) });
     }
     boxCheckedAt = Date.now();
+  };
+  const awake = new KeepAwake(opts.keepAwake);
+  const holdAwake = () => {
+    if (opts.once && !opts.keepAwake) return;
+    try {
+      const state = awake.sync({ mode: ctx.config.keepAwake, lid: ctx.config.keepAwakeLid, jobs: running.size, stations: [scheduling, demanding, busyRunning].filter(Boolean).length });
+      store.setKv(KEEP_AWAKE_KEY, JSON.stringify(state));
+    } catch (err) {
+      log.warn("keep-awake failed", { error: String(err) });
+    }
   };
   const shutdown = () => {
     stopping = true;
@@ -761,6 +774,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         continue;
       }
 
+      holdAwake();
       if (Date.now() - boxCheckedAt > BOX_RECHECK_MS) refreshBox();
       readGate(ctx);
       tunnel.tick();
@@ -947,6 +961,8 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     await looking;
     await selfChecking;
     await idle;
+    awake.release();
+    store.deleteKv(KEEP_AWAKE_KEY);
     tunnel.stop();
     panel?.close();
     panel?.closeAllConnections();
