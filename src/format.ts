@@ -6,6 +6,7 @@ import type { GithubStatus } from "./github-quota.js";
 import type { LineAway } from "./coord/lines.js";
 import type { OutboxEntry } from "./coord/outbox.js";
 import type { MachineView } from "./coord/protocol.js";
+import { keepAwakeLines } from "./keep-awake.js";
 import { installBehind, type InstallFreshness } from "./install-freshness.js";
 import { billingText, outageText, type MergeOutcome } from "./line/automerge.js";
 import type { DiscardOutcome } from "./line/discard.js";
@@ -707,6 +708,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   if (s.research.pending) out.push(`Investigación a demanda: ${researchPendingText(s.research.pending, now)}`);
   if (s.research.runs[0]) out.push(`Última investigación a demanda: ${describeResearchRun(s.research.runs[0], now)}`);
   if (s.whenBusy.length) out.push(`Estaciones que corren aunque la fábrica esté ocupada: ${s.whenBusy.join(", ")}`);
+  for (const l of keepAwakeLines(s.keepAwake)) out.push(l);
   if (s.install) out.push(installLine(s.install, now));
   if (s.tunnel) out.push(tunnelLine(s.tunnel, now));
   if (s.cleanups.length) out.push(`Limpiezas pendientes: ${s.cleanups.length} ${s.cleanups.length === 1 ? "copia" : "copias"} de trabajo (se reintenta en segundo plano)`);

@@ -227,3 +227,52 @@ export class KeepAwake {
     this.backoff = Math.min(this.backoff * 2, this.d.maxBackoffMs);
   }
 }
+
+/** Where the daemon leaves what the hold is doing for `zero status` and the panel. */
+export const KEEP_AWAKE_KEY = "keepAwake";
+
+/** What the status shows about keeping the machine awake. */
+export interface KeepAwakeView {
+  mode: KeepAwakeMode;
+  held: boolean;
+  jobs: number;
+  /** Why nothing can be held; told once. */
+  unavailable?: string;
+  /** Whether this machine's lid closing sleeps it whatever zero does (macOS and Windows). */
+  lidSleeps: boolean;
+  distributed: boolean;
+}
+
+export function readKeepAwake(
+  store: { getKv(key: string): string | undefined },
+  o: { mode: KeepAwakeMode; distributed: boolean; platform?: NodeJS.Platform },
+): KeepAwakeView {
+  let saved: Partial<KeepAwakeState> = {};
+  try {
+    saved = JSON.parse(store.getKv(KEEP_AWAKE_KEY) ?? "{}") as Partial<KeepAwakeState>;
+  } catch {
+    // unreadable: shown as not held
+  }
+  const platform = o.platform ?? process.platform;
+  return {
+    mode: o.mode,
+    held: o.mode !== "off" && saved.held === true,
+    jobs: typeof saved.jobs === "number" ? saved.jobs : 0,
+    ...(o.mode !== "off" && typeof saved.unavailable === "string" && { unavailable: saved.unavailable }),
+    lidSleeps: platform === "darwin" || platform === "win32",
+    distributed: o.distributed,
+  };
+}
+
+/** The Spanish lines of `zero status` and the panel. */
+export function keepAwakeLines(k: KeepAwakeView): string[] {
+  if (k.mode === "off") return ["la máquina puede dormirse"];
+  const out = [k.held ? `mantiene la máquina despierta (${k.jobs} ${k.jobs === 1 ? "trabajo corriendo" : "trabajos corriendo"})` : "la máquina puede dormirse"];
+  if (k.unavailable) out.push(k.unavailable);
+  if (k.lidSleeps) {
+    out.push(
+      `cerrar la tapa de una laptop la duerme igual${k.distributed ? ": sus trabajos los retoma otra máquina de la fábrica a los 10 minutos" : ""} (mantenerla despierta con la tapa cerrada pide administrador o un monitor externo)`,
+    );
+  }
+  return out;
+}

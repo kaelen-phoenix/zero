@@ -19,6 +19,7 @@ import { ACCESSIBILITY_AGENT, AGENT_STATIONS, agentInstructionsPath, archivedMes
 import { Octokit } from "@octokit/rest";
 import { SecretStore } from "./keychain.js";
 import { factoryHome, inContainer, type FactoryHome } from "./home.js";
+import { readKeepAwake, type KeepAwakeView } from "./keep-awake.js";
 import { cleanText, declaredSecrets, fetchRef, folderLockProblem, lockKey, lockPrint, lockProblemAt, MANIFEST_NOT_A_FILE, manifestAt, manifestNotAFile, npmInstalledVersion, npmSpecProblem, PACKAGE_LOCK, readSeen, realDependencies, realGit, realNpmLatest, recordLookFailed, recordSeen, resolveAndCheckout, runNpm, updateKey, validVersion, widening, widens, type DependencyInstaller, type GitRunner, type NpmLatest } from "./package-install.js";
 import { acquirePackageUpdateLock, attemptOf, isAutomaticUpdate, packageRunUnderWay, packagesToApplyByHand, recordAttempt, UNATTENDED_SHUTDOWN_MS } from "./package-auto-update.js";
 import { pidAlive } from "./leftovers.js";
@@ -536,6 +537,8 @@ export interface FactoryStatus {
   egressMode: FactoryConfig["egress"]["mode"];
   /** Where Codex runs with `codex.sandbox: off`; absent with the option on or a custom engine named codex. */
   codexUnsandboxed?: "machine" | "box";
+  /** Whether zero holds the machine awake (see `KeepAwake`). */
+  keepAwake: KeepAwakeView;
   /** Lines taking GitHub issues, and the last problem reaching GitHub. */
   intake: { line: string; label: string; problem?: string }[];
   /** Lines taking Linear issues, and the last problem reaching Linear. */
@@ -1032,6 +1035,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     isolation: ctx.config.isolation,
     egressMode: ctx.config.egress.mode,
     ...(ctx.config.codex.sandbox === "off" && !ctx.config.engines.codex && { codexUnsandboxed: ctx.config.isolation === "container" && box.availability.ready ? ("box" as const) : ("machine" as const) }),
+    keepAwake: readKeepAwake(ctx.store, { mode: ctx.config.keepAwake, distributed: Boolean(ctx.config.distributed) }),
     intake: ctx.config.lines.flatMap((l) => (l.issues ? [{ line: l.name, label: l.issues.label, problem: ctx.store.getKv(intakeProblemKey(l.name)) }] : [])),
     linear: ctx.config.lines.flatMap((l) => (l.linear ? [{ line: l.name, team: l.linear.team, label: l.linear.label, problem: ctx.store.getKv(linearProblemKey(l.name)) }] : [])),
     jira: ctx.config.lines.flatMap((l) => (l.jira ? [{ line: l.name, site: l.jira.site, project: l.jira.project, label: l.jira.label, problem: ctx.store.getKv(jiraProblemKey(l.name)) }] : [])),
