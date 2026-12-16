@@ -1035,7 +1035,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     isolation: ctx.config.isolation,
     egressMode: ctx.config.egress.mode,
     ...(ctx.config.codex.sandbox === "off" && !ctx.config.engines.codex && { codexUnsandboxed: ctx.config.isolation === "container" && box.availability.ready ? ("box" as const) : ("machine" as const) }),
-    keepAwake: readKeepAwake(ctx.store, { mode: ctx.config.keepAwake, distributed: Boolean(ctx.config.distributed) }),
+    keepAwake: readKeepAwake(ctx.store, { mode: ctx.config.keepAwake, lid: ctx.config.keepAwakeLid, distributed: Boolean(ctx.config.distributed) }),
     intake: ctx.config.lines.flatMap((l) => (l.issues ? [{ line: l.name, label: l.issues.label, problem: ctx.store.getKv(intakeProblemKey(l.name)) }] : [])),
     linear: ctx.config.lines.flatMap((l) => (l.linear ? [{ line: l.name, team: l.linear.team, label: l.linear.label, problem: ctx.store.getKv(linearProblemKey(l.name)) }] : [])),
     jira: ctx.config.lines.flatMap((l) => (l.jira ? [{ line: l.name, site: l.jira.site, project: l.jira.project, label: l.jira.label, problem: ctx.store.getKv(jiraProblemKey(l.name)) }] : [])),
@@ -2392,6 +2392,17 @@ export async function setEgressMode(ctx: FactoryContext, mode: string): Promise<
   return mode === "allowlist"
     ? `Modo allowlist: la caja solo sale a tus sitios permitidos (${ctx.config.egress.allow.join(", ") || "ninguno todavía"}) y a los de tus motores.`
     : "Modo blocklist: la caja sale a todo salvo lo sospechoso y lo que bloquees.";
+}
+
+/** Panel edit of `keepAwake` and `keepAwakeLid`; the daemon picks it up on its next loop. */
+export async function setKeepAwake(ctx: FactoryContext, mode: string, lid?: boolean): Promise<string> {
+  if (mode !== "working" && mode !== "always" && mode !== "off") throw new Error("El modo es working (solo mientras hay trabajo), always (siempre que la fábrica esté encendida) u off.");
+  ctx.config = await editConfig(ctx, (doc) => {
+    doc.set("keepAwake", mode);
+    if (lid !== undefined) doc.set("keepAwakeLid", lid);
+  });
+  const text = { working: "solo mientras hay trabajos corriendo", always: "mientras la fábrica esté encendida", off: "nunca" }[mode];
+  return `Mantener la máquina despierta: ${text}.${ctx.config.keepAwakeLid ? " También se evita el apagado por cerrar la tapa (solo Linux); en una laptop eso da calor." : ""}`;
 }
 
 /** Writes `autostart` to the factory file and makes the login entry match it. Terminal only: no chat tool calls it. */

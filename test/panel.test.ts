@@ -250,6 +250,25 @@ describe("panel pages and actions", () => {
     expect(egress).toContain("fuera de la caja");
   });
 
+  it("shows the keep-awake line and edits keepAwake through the factory file", async () => {
+    const p = await panel();
+    expect(await (await p.get("/")).text()).toContain("la máquina puede dormirse");
+    const done = await p.post("/keep-awake", { mode: "off", lid: "1" });
+    expect(done.status).toBe(303);
+    expect(done.headers.get("location")).toMatch(/^\/\?msg=/);
+    const config = parseFactory(readFileSync(p.ctx.home.config, "utf8"));
+    expect(config.keepAwake).toBe("off");
+    expect(config.keepAwakeLid).toBe(true);
+  });
+
+  it("rejects an invalid keep-awake mode and leaves the file unchanged", async () => {
+    const p = await panel();
+    const before = readFileSync(p.ctx.home.config, "utf8");
+    const res = await p.post("/keep-awake", { mode: "x" });
+    expect(decodeURIComponent(res.headers.get("location")!)).toContain("El modo es working");
+    expect(readFileSync(p.ctx.home.config, "utf8")).toBe(before);
+  });
+
   it("renders the briefing's markdown, escaping what it contains", () => {
     const html = markdown("## Producción\n| A | B |\n|---|---|\n| 1 | <b>2</b> |\n- **Bloqueado**: `x`");
     expect(html).toContain("<h3>Producción</h3>");

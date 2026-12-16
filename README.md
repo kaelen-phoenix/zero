@@ -173,6 +173,23 @@ With `autostart: true` in the factory file, zero registers its own start when yo
 
 If the factory goes down without a `zero shutdown` (the machine restarted, the process died) while jobs were in progress or queued, whatever runs next brings it back: the start at login, the MCP server when your chat opens it, or any `zero` command, which says `La fábrica se había caído con trabajo pendiente: la volví a encender.` The jobs resume from their checkpoint. A factory you turned off on purpose stays off. `zero status` tells both cases apart: `apagada a propósito desde HH:MM`, or `se cayó` with its last heartbeat and how many jobs were left in progress.
 
+### Keep the machine awake (`keepAwake`)
+
+```yaml
+keepAwake: working   # working (default) | always | off
+keepAwakeLid: false  # Linux only: also block the lid switch (the laptop heats up)
+```
+
+If the machine sleeps from inactivity the factory stops. With `keepAwake: working` zero holds the machine awake only while a job runs or a package station is in progress; with `always`, for as long as the factory is on; with `off`, never. The screen can still turn off and lock: only the system's idle sleep is prevented. It needs no administrator rights, `sudo` or `powercfg`:
+
+- macOS: `caffeinate -i -w <pid>` (plus `-s` on AC power).
+- Windows: a PowerShell helper that calls `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` and waits for zero's process.
+- Linux: `systemd-inhibit --what=idle:sleep --who=zero --mode=block` over a process that waits for zero's process. With `keepAwakeLid: true` it also adds `handle-lid-switch` (logind allows it to the active session); it is off by default because a closed laptop in a bag heats up.
+
+The helper always waits for zero's process, so if zero dies the machine is no longer held, and the new process after a restart or self-update takes the hold again on its first loop. If the tool is missing (Linux without systemd, a server that never sleeps) zero does nothing and `zero status` says so once, with no error. `zero setup` asks the mode and the panel's summary has a form to change it. `zero status` and the panel show `mantiene la máquina despierta (N trabajos corriendo)` or `la máquina puede dormirse`.
+
+Closing a laptop's lid still sleeps it on macOS and Windows (holding it awake with the lid closed needs administrator rights or a closed-lid mode with an external monitor); in a distributed factory another machine takes over its jobs after 10 minutes. Inside the Docker container this does not apply: keeping the host awake is up to the host.
+
 ### Remote chat session (`zero remoto`)
 
 ```sh

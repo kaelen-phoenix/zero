@@ -443,6 +443,7 @@ ${s.isolation === "container" && s.box.availability.ready ? `<div class="stat"><
 </div>
 <p class="muted">${esc(budgetLine(s.budget))}</p>
 ${keepAwakeLines(s.keepAwake).map((l) => `<p class="muted">${esc(l)}</p>`).join("")}
+<form method="post" action="/keep-awake"><label for="keep-awake">Mantener la máquina despierta</label><select id="keep-awake" name="mode">${(["working", "always", "off"] as const).map((m) => `<option${m === s.keepAwake.mode ? " selected" : ""}>${m}</option>`).join("")}</select> <label><input type="checkbox" name="lid" value="1"${s.keepAwake.lid ? " checked" : ""}> evitar el apagado al cerrar la tapa (solo Linux; calienta la laptop)</label> <button>Guardar</button></form>
 ${s.install ? `<p class="muted"><span class="bad">${esc(installLine(s.install))}</span></p>` : ""}
 ${s.outages.map((o) => `<p class="muted"><span class="bad">${esc(outageLine(o))}</span></p>`).join("")}
 ${s.billing.map((b) => `<p class="muted"><span class="bad">${esc(billingLine(b))}</span></p>`).join("")}

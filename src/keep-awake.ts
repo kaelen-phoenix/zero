@@ -241,11 +241,13 @@ export interface KeepAwakeView {
   /** Whether this machine's lid closing sleeps it whatever zero does (macOS and Windows). */
   lidSleeps: boolean;
   distributed: boolean;
+  /** `keepAwakeLid`: also inhibits closing the lid (Linux). */
+  lid?: boolean;
 }
 
 export function readKeepAwake(
   store: { getKv(key: string): string | undefined },
-  o: { mode: KeepAwakeMode; distributed: boolean; platform?: NodeJS.Platform },
+  o: { mode: KeepAwakeMode; distributed: boolean; lid?: boolean; platform?: NodeJS.Platform },
 ): KeepAwakeView {
   let saved: Partial<KeepAwakeState> = {};
   try {
@@ -261,6 +263,7 @@ export function readKeepAwake(
     ...(o.mode !== "off" && typeof saved.unavailable === "string" && { unavailable: saved.unavailable }),
     lidSleeps: platform === "darwin" || platform === "win32",
     distributed: o.distributed,
+    lid: o.lid === true,
   };
 }
 

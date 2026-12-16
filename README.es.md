@@ -173,6 +173,23 @@ Con `autostart: true` en el archivo de la fábrica, zero registra su arranque al
 
 Si la fábrica se cae sin un `zero shutdown` (la máquina se reinició, el proceso murió) con trabajos en curso o en cola, la vuelve a encender lo próximo que corra: el arranque al iniciar sesión, el servidor MCP cuando tu chat lo abre o cualquier comando `zero`, que avisa `La fábrica se había caído con trabajo pendiente: la volví a encender.` Los trabajos se retoman desde su checkpoint. Una fábrica que apagaste a propósito queda apagada. `zero status` distingue los dos casos: `apagada a propósito desde HH:MM`, o `se cayó` con su último latido y cuántos trabajos quedaron en curso.
 
+### Mantener la máquina despierta (`keepAwake`)
+
+```yaml
+keepAwake: working   # working (por defecto) | always | off
+keepAwakeLid: false  # solo Linux: también bloquea el cierre de la tapa (la laptop se calienta)
+```
+
+Si la máquina se duerme por inactividad, la fábrica se detiene. Con `keepAwake: working` zero mantiene la máquina despierta solo mientras corre un trabajo o una estación de paquete; con `always`, mientras la fábrica esté encendida; con `off`, nunca. La pantalla se puede apagar y bloquear igual: solo se evita el sueño del sistema por inactividad. No pide permisos de administrador, `sudo` ni `powercfg`:
+
+- macOS: `caffeinate -i -w <pid>` (y `-s` cuando está enchufada).
+- Windows: un auxiliar de PowerShell que llama a `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` y espera al proceso de zero.
+- Linux: `systemd-inhibit --what=idle:sleep --who=zero --mode=block` sobre un proceso que espera al proceso de zero. Con `keepAwakeLid: true` suma `handle-lid-switch` (logind lo permite a la sesión activa); viene apagado porque una laptop cerrada en una mochila se calienta.
+
+El auxiliar siempre espera al proceso de zero: si zero muere, la máquina deja de estar retenida, y el proceso nuevo tras un reinicio o una autoactualización vuelve a tomarla en su primera vuelta. Si falta la herramienta (Linux sin systemd, un servidor que nunca duerme) zero no hace nada y `zero status` lo dice una vez, sin error. `zero setup` pregunta el modo y el resumen del panel tiene un formulario para cambiarlo. `zero status` y el panel muestran `mantiene la máquina despierta (N trabajos corriendo)` o `la máquina puede dormirse`.
+
+Cerrar la tapa de una laptop la duerme igual en macOS y Windows (mantenerla despierta con la tapa cerrada pide administrador o un modo tapa cerrada con monitor externo); en una fábrica distribuida otra máquina retoma sus trabajos a los 10 minutos. Dentro del contenedor Docker no aplica: mantener despierto al anfitrión es responsabilidad del anfitrión.
+
 ### Sesión remota del chat (`zero remoto`)
 
 ```sh
