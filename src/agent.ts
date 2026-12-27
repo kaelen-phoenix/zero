@@ -160,7 +160,7 @@ export function extractJson(answer: string): unknown {
 /** How a call's plan reading is kept on its agent span, where the budget reads it back (src/budget.ts). */
 export function quotaAttrs(quota: QuotaReport | undefined): Record<string, string | boolean> {
   if (!quota) return {};
-  return { "zero.billing": quota.billing, "zero.quota": JSON.stringify(quota.windows), "zero.quota.limited": Boolean(quota.limited) };
+  return { "zero.billing": quota.billing, "zero.quota": JSON.stringify(quota.windows), "zero.quota.limited": Boolean(quota.limited), ...(quota.credentialExpiresAt && { "zero.credential.expires_at": quota.credentialExpiresAt }) };
 }
 
 /** Plain JSON Schema without the `$schema` meta key, which some engines (Claude Code) reject. */

@@ -54,6 +54,8 @@ export interface BudgetState {
   shared?: true;
   /** Every engine the stations may use, their replacements included. */
   engines: EngineBudget[];
+  /** The latest expiry (ISO) each engine reported for its stored session. */
+  credentialExpiries?: { engine: string; expiresAt: string }[];
   /** Paused engines whose stations keep working with a replacement. */
   replacements: Replacement[];
   /** True when new work must wait. */
@@ -69,6 +71,8 @@ interface Reading {
   billing: QuotaReport["billing"];
   windows: QuotaWindow[];
   limited: boolean;
+  /** ISO time the engine's stored session expires; kept from an earlier call when a later one does not say. */
+  credentialExpiresAt?: string;
   at: Date;
 }
 
@@ -86,7 +90,9 @@ function readings(store: Store, now: Date): Map<string, Reading> {
       // a malformed reading only loses its windows
     }
     // Spans come in start order; a later call's reading replaces an earlier one.
-    latest.set(engine, { engine, billing, windows, limited: s.attrs["zero.quota.limited"] === true || s.attrs["zero.quota.limited"] === 1, at: new Date(s.end ?? s.start) });
+    const reported = s.attrs["zero.credential.expires_at"];
+    const credentialExpiresAt = typeof reported === "string" ? reported : billing === "subscription" ? latest.get(engine)?.credentialExpiresAt : undefined;
+    latest.set(engine, { engine, billing, windows, limited: s.attrs["zero.quota.limited"] === true || s.attrs["zero.quota.limited"] === 1, ...(credentialExpiresAt && { credentialExpiresAt }), at: new Date(s.end ?? s.start) });
   }
   return latest;
 }
@@ -356,6 +362,7 @@ export function budgetState(store: Store, config: BudgetConfig, now = new Date()
     windows,
     ...(shared && { shared: true as const }),
     engines: [...budgets.values()],
+    credentialExpiries: [...all.values()].filter((r) => r.credentialExpiresAt).map((r) => ({ engine: r.engine, expiresAt: r.credentialExpiresAt! })),
     replacements,
   };
   if (stop) return { ...base, reached: true, reason: stop.reason, ...(stop.until && { until: stop.until }) };

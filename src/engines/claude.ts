@@ -207,6 +207,22 @@ function answeringModel(usage: SDKResultMessage["modelUsage"] | undefined): stri
   return top?.model;
 }
 
+/** The expiry of the stored claude.ai session a result reports (`credential_expires_at`), as an ISO string; undefined when absent or not a date. */
+function credentialExpiry(result: SDKResultMessage): string | undefined {
+  const raw = (result as { credential_expires_at?: unknown }).credential_expires_at;
+  if (typeof raw !== "string" && typeof raw !== "number") return undefined;
+  // A number is epoch seconds or milliseconds.
+  const at = new Date(typeof raw === "number" && raw < 1e11 ? raw * 1000 : raw);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+}
+
+/** The quota with the session expiry the result reports; with no rate-limit data it is a subscription reading with no windows. */
+function withExpiry(quota: QuotaReport | undefined, result: SDKResultMessage): QuotaReport | undefined {
+  const credentialExpiresAt = credentialExpiry(result);
+  if (!credentialExpiresAt) return quota;
+  return { ...(quota ?? { billing: "subscription", windows: [] }), credentialExpiresAt };
+}
+
 /** What an SDK result message means for zero; a call stopped at `maxBudgetUsd` is marked `budgetLimited`. */
 export function claudeResult(result: SDKResultMessage, quota?: QuotaReport): EngineResult {
   const sessionId = result.session_id;
@@ -217,12 +233,13 @@ export function claudeResult(result: SDKResultMessage, quota?: QuotaReport): Eng
     const errors = "errors" in result && Array.isArray(result.errors) ? result.errors : [];
     const budgetLimited = result.subtype === "error_max_budget_usd" || errors.some((e) => String(e).includes(BUDGET_TEXT));
     const errorText = errors.map(String).join("\n");
-    quota = refusedQuota(errorText, quota);
+    quota = withExpiry(refusedQuota(errorText, quota), result);
     const signedOut = signedOutText(errorText);
     return { ok: false, text: result.subtype, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }) };
   }
   const budgetLimited = result.is_error && typeof result.result === "string" && result.result.includes(BUDGET_TEXT);
   if (result.is_error && typeof result.result === "string") quota = refusedQuota(result.result, quota);
+  quota = withExpiry(quota, result);
   const signedOut = result.is_error && typeof result.result === "string" && signedOutText(result.result);
   return { ok: !result.is_error, text: result.result, output: result.structured_output, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }) };
 }
