@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FactoryContext } from "./app.js";
 import type { FactoryConfig } from "./config.js";
-import { mergeKey, type MergeState } from "./line/automerge.js";
+import { mergeKey, readMergeState } from "./line/automerge.js";
 import { log } from "./log.js";
 import { findGit, gitEnv, lockProblemAt, npmCiArgs, runNpm, runProcess, type GitRunner } from "./package-install.js";
 import { listReleases, newestRelease, releaseTag, type Release } from "./releases.js";
@@ -319,13 +319,7 @@ function due(ctx: FactoryContext, state: SelfUpdateState, install: string, at: D
   if (!lines.size) return false;
   for (const job of ctx.store.listJobs({ status: ["delivered"], limit: -1 })) {
     if (!lines.has(job.line)) continue;
-    const raw = ctx.store.getKv(mergeKey(job.id));
-    if (!raw) continue;
-    try {
-      if ((JSON.parse(raw) as MergeState).status !== "merged") continue;
-    } catch {
-      continue;
-    }
+    if (readMergeState(ctx.store, job.id)?.status !== "merged") continue;
     const when = ctx.store.kvUpdatedAt(mergeKey(job.id));
     if (when && when > state.checkedAt) return true;
   }

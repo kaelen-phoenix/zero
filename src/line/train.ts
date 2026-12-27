@@ -1,7 +1,7 @@
 import type { FactoryContext } from "../app.js";
 import { log } from "../log.js";
 import type { Job } from "../state/store.js";
-import { mergeKey, type MergeState } from "./automerge.js";
+import { mergeKey, readMergeState, type MergeState } from "./automerge.js";
 
 /**
  * The integration train of a line: its pull requests merged one at a time, in order. Only the head is acted on
@@ -94,8 +94,7 @@ export function advanceTrains(ctx: FactoryContext): void {
     while (train.entries.length) {
       const head = train.entries[0]!;
       const job = ctx.store.getJob(head.job);
-      const raw = ctx.store.getKv(mergeKey(head.job));
-      const state = raw ? (JSON.parse(raw) as MergeState) : undefined;
+      const state = readMergeState(ctx.store, head.job);
       const gone = !job || job.status === "failed" || job.status === "stopped" || (state !== undefined && GONE.has(state.status));
       if (!gone) break;
       train.entries.shift();
@@ -110,8 +109,7 @@ export function advanceTrains(ctx: FactoryContext): void {
     }
     if (changed) ctx.store.setKv(trainKey(train.line), JSON.stringify(train));
     const head = train.entries[0]!;
-    const raw = ctx.store.getKv(mergeKey(head.job));
-    const state: MergeState = raw ? JSON.parse(raw) : { status: "waiting" };
+    const state: MergeState = readMergeState(ctx.store, head.job) ?? { status: "waiting" };
     if (state.trainHead) continue;
     const { resolutions: _r, refreshes: _f, resolving: _s, conflict: _c, backoff: _b, train: _t, ...rest } = state;
     ctx.store.setKv(mergeKey(head.job), JSON.stringify({ ...rest, trainHead: true } satisfies MergeState));

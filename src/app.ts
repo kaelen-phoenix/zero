@@ -40,7 +40,7 @@ import { lineRepository } from "./intake/github.js";
 import { allTrains, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
 import { intakeProblemKey, jiraProblemKey, linearProblemKey, securityAlertsKey, securityAlertsProblemKey } from "./intake/keys.js";
 import type { AlertEntry } from "./intake/security-alerts.js";
-import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia, type PullRequestState } from "./line/automerge.js";
+import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, readMergeState, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia, type PullRequestState } from "./line/automerge.js";
 import { githubToken } from "./line/integrate.js";
 import { signedMerges } from "./signature.js";
 import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationRouteKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
@@ -466,8 +466,7 @@ export function retryJob(ctx: FactoryContext, id: string): RetryOutcome {
     return { kind: "queued", job: ctx.store.updateJob(id, { status: "queued", attempt: 0, feedback: null, finishedAt: null, stopRequested: false }) };
   }
   if (job.status === "delivered" && job.delivery?.autoMerge && line.autoMerge) {
-    const raw = ctx.store.getKv(mergeKey(job.id));
-    const state: MergeState | undefined = raw ? JSON.parse(raw) : undefined;
+    const state = readMergeState(ctx.store, job.id);
     if (state?.status === "blocked" && (state.backoff?.mergeable === false || state.resolving || state.conflict || state.fixing || state.fixes)) {
       const { resolving: _resolving, backoff: _backoff, resolutions: _resolutions, conflict: _conflict, fixing: _fixing, fixes: _fixes, ...rest } = state;
       ctx.store.setKv(mergeKey(job.id), JSON.stringify(rest satisfies MergeState));
@@ -783,8 +782,7 @@ export function trainViews(ctx: FactoryContext): TrainView[] {
   return allTrains(ctx).flatMap((t) => {
     const head = t.entries[0];
     if (!head) return [];
-    const raw = ctx.store.getKv(mergeKey(head.job));
-    const why = raw ? (JSON.parse(raw) as MergeState).why : undefined;
+    const why = readMergeState(ctx.store, head.job)?.why;
     return [{ line: t.line, pulls: t.entries.length, head: head.url, ...(why && { why }), ...(t.block && { block: t.block }) }];
   });
 }
@@ -814,8 +812,7 @@ function mergeViews(ctx: FactoryContext) {
   const outages = new Map<string, Outage>();
   const billing = new Map([...refused].map(([repository, b]) => [repository, { repository, since: b.since, pulls: [] as string[] } satisfies BillingHold]));
   const merges = watchedJobs(ctx).map((job) => {
-    const raw = ctx.store.getKv(mergeKey(job.id));
-    const state: MergeState = raw ? JSON.parse(raw) : { status: "waiting", why: "esperando la próxima revisión" };
+    const state: MergeState = readMergeState(ctx.store, job.id) ?? { status: "waiting", why: "esperando la próxima revisión" };
     const url = job.delivery!.url!;
     const repository = pullRequestOf(url)?.repository;
     const outage = repository ? known.get(repository) : undefined;
@@ -1559,7 +1556,7 @@ export function monitorView(ctx: FactoryContext, period: MonitorPeriod, now = ne
         ...(last && { last: { id: last.id, name: jobName(last), status: last.status } }),
         openPullRequests: own.filter((j) => {
           if (j.status !== "delivered" || j.delivery?.mode !== "pull-request") return false;
-          const state = JSON.parse(ctx.store.getKv(mergeKey(j.id)) ?? "null") as MergeState | null;
+          const state = readMergeState(ctx.store, j.id) ?? null;
           return !state || !OPEN_PR_GONE.has(state.status);
         }).length,
       };
@@ -2125,8 +2122,7 @@ export async function startTrain(ctx: FactoryContext, input: { line: string; num
   const open = ctx.store.listJobs({ line: line.name, status: ["delivered"], limit: -1 }).filter((j) => {
     const pr = j.delivery?.url ? pullRequestOf(j.delivery.url) : undefined;
     if (!pr || pr.repository.toLowerCase() !== repository.toLowerCase()) return false;
-    const raw = ctx.store.getKv(mergeKey(j.id));
-    const status = raw ? (JSON.parse(raw) as MergeState).status : "waiting";
+    const status = readMergeState(ctx.store, j.id)?.status ?? "waiting";
     return status === "waiting" || status === "blocked";
   });
   const entries: Train["entries"] = [];
@@ -2302,7 +2298,7 @@ function lineRow(ctx: FactoryContext, job: Job): LineRow {
   }
 
   const previous = attempts.filter((a) => a.status === "error" && Number(a.attrs["zero.attempt"]) < job.attempt).at(-1);
-  const merge = job.delivery?.mode === "pull-request" ? (JSON.parse(ctx.store.getKv(mergeKey(job.id)) ?? "null") as MergeState | null) : undefined;
+  const merge = job.delivery?.mode === "pull-request" ? (readMergeState(ctx.store, job.id) ?? null) : undefined;
   return {
     id: job.id,
     line: job.line,
