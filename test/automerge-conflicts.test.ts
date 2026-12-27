@@ -10,6 +10,10 @@ import { cleanupKey } from "../src/line/cleanup.js";
 import { prRefreshKey } from "../src/line/finish.js";
 import { runJob, type RunnerDeps } from "../src/line/runner.js";
 import { conflictMarkers, workCopyAt } from "../src/workspace.js";
+import { memoryCoord, claimJob } from "../src/coord/protocol.js";
+import { pushProgress, pushedKey } from "../src/coord/progress.js";
+import { integrate } from "../src/line/integrate.js";
+import { machineIdentity } from "../src/machine.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, run, simulatedBox, tempDir, testFactory, writeTree } from "./helpers.js";
 
 // These suites drive many real git clones and merges, and passed the 60 s limit when the whole suite ran in parallel on Windows.
@@ -912,4 +916,77 @@ describe("failed tests in a CI log", () => {
     const text = Array.from({ length: MAX_FAILED_TESTS + 5 }, (_, i) => `--- FAIL: Test${i} (0.00s)`).join("\n");
     expect(failedTests(text)).toHaveLength(MAX_FAILED_TESTS);
   });
+});
+
+describe("updating a pull request when its branch moved", () => {
+  /** Pushes a commit of someone else onto the job's remote branch. */
+  const someoneMoves = (f: Awaited<ReturnType<typeof delivered>>) => {
+    gitIn(f.other, "fetch", "-q", "origin");
+    gitIn(f.other, "checkout", "-q", "-B", "tmp", `origin/${f.branch}`);
+    writeTree(f.other, { "theirs.txt": "x\n" });
+    gitIn(f.other, "add", "-A");
+    gitIn(f.other, "commit", "-q", "-m", "someone");
+    gitIn(f.other, "push", "-q", "origin", `tmp:${f.branch}`);
+    return f.remoteTip();
+  };
+  const update = (f: Awaited<ReturnType<typeof delivered>>, existing: { head: string; pushed?: string }) =>
+    integrate(f.ctx.config.lines[0]!, { branch: f.branch } as never, { jobId: f.job.id, title: "t", body: "b", signature: undefined as never, scratchDir: tempDir("zero-scratch-"), author: undefined as never, existing: { delivery: f.delivery!, ...existing } });
+
+  it("refuses a remote branch that is neither at the head nor at the pushed progress", async () => {
+    const f = await delivered();
+    const moved = someoneMoves(f);
+    const result = await update(f, { head: f.head, pushed: "0".repeat(40) });
+    expect(result).toEqual({ ok: false, reason: `La rama remota ${f.branch} ya no está en ${f.head.slice(0, 8)}, así que no se subió nada.` });
+    expect(f.remoteTip()).toBe(moved);
+  });
+
+  it("pushes when the remote branch is at the delivered head", async () => {
+    const f = await delivered();
+    writeTree(f.repo, { "more.txt": "m\n" });
+    gitIn(f.repo, "checkout", "-q", f.branch);
+    gitIn(f.repo, "add", "-A");
+    gitIn(f.repo, "commit", "-q", "-m", "more");
+    expect(await update(f, { head: f.head })).toMatchObject({ ok: true, delivery: f.delivery });
+    expect(f.remoteTip()).toBe(f.localTip());
+  });
+
+  it("pushes when the remote branch is at the sha this machine pushed as progress", async () => {
+    const f = await delivered();
+    gitIn(f.repo, "checkout", "-q", f.branch);
+    writeTree(f.repo, { "more.txt": "m\n" });
+    gitIn(f.repo, "add", "-A");
+    gitIn(f.repo, "commit", "-q", "-m", "more");
+    gitIn(f.repo, "push", "-q", "origin", f.branch);
+    const pushed = f.remoteTip();
+    writeTree(f.repo, { "more2.txt": "m\n" });
+    gitIn(f.repo, "add", "-A");
+    gitIn(f.repo, "commit", "-q", "-m", "more2");
+    expect(await update(f, { head: f.head, pushed })).toMatchObject({ ok: true, delivery: f.delivery });
+    expect(f.remoteTip()).toBe(f.localTip());
+  });
+
+  it("ends a refresh delivered under coordination, with the base merged on the same branch", async () => {
+    const f = await delivered();
+    f.ctx.store.setKv(pushedKey(f.job.id), f.head);
+    const api = memoryCoord();
+    const machine = machineIdentity(f.ctx.store, f.ctx.config);
+    expect((await claimJob(api, f.job.id, machine, new Date())).claimed).toBe(true);
+    const repo = f.ctx.config.lines[0]!.repo;
+    const base = f.moveBase("other.txt", "new\n");
+    f.state.pr = { ...f.state.pr, mergeable: false };
+    retriedFor(f);
+    await f.pass();
+    expect(f.ctx.store.getJob(f.job.id)).toMatchObject({ status: "queued" });
+    const done = await runJob(f.job.id, { ...f.ctx, runAgent: f.agents.runner, pullRequests: () => ({ openPullRequest: async () => URL }), pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo, now: () => new Date() }, j, copy) });
+    expect(done).toMatchObject({ status: "delivered", delivery: f.delivery });
+    expect((await f.ctx.townhall.recall({ kinds: ["blocker"] })).map((p) => p.body).join()).not.toMatch(/No se actualizó el pull request/);
+    f.contained(base, f.remoteTip());
+    f.contained(f.head, f.remoteTip());
+  });
+
+  const retriedFor = (f: Awaited<ReturnType<typeof delivered>>) => {
+    const state: MergeState = { status: "blocked", why: "en conflicto con la rama base", backoff: { sha: f.head, mergeable: false, why: "en conflicto con la rama base", delayMs: 300_000, nextChecksAt: new Date(Date.now() - 1000).toISOString() } };
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify(state));
+    retryJob(f.ctx, f.job.id);
+  };
 });
