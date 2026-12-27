@@ -1,5 +1,5 @@
 import type { EgressRule } from "../box/egress.js";
-import type { EgressRow, SpanRow, Store } from "../state/store.js";
+import type { SpanRow, Store } from "../state/store.js";
 
 /** Span names the metrics are derived from. */
 export const AGENT_SPAN = "gen_ai.invoke_agent";
@@ -64,38 +64,43 @@ export interface EgressSummary {
  * (suspicious ones on top), then the busiest allowed sites.
  */
 export function summarizeEgress(store: Store, filter: { from?: Date; to?: Date; job?: string }): EgressSummary {
-  const rows = store.listEgress(filter);
-  const sites = new Map<string, EgressSite>();
-  const seen = (list: string[], value?: string) => value && !list.includes(value) && list.push(value);
-  for (const r of rows) {
-    const key = `${r.host}:${r.port}`;
-    const s = sites.get(key) ?? { host: r.host, port: r.port, connections: 0, blocked: 0, suspicious: 0, bytesUp: 0, bytesDown: 0, jobs: [], stations: [], lastAt: r.at, isNew: false };
-    s.connections++;
-    s.bytesUp += r.bytesUp;
-    s.bytesDown += r.bytesDown;
-    if (r.at > s.lastAt) s.lastAt = r.at;
-    seen(s.jobs, r.job);
-    seen(s.stations, r.station);
-    if (!r.allowed) refused(s, r);
-    sites.set(key, s);
+  const rows = store.egressSites(filter);
+  const origins = new Map<string, { jobs: string[]; stations: string[] }>();
+  for (const o of store.egressSiteOrigins(filter)) {
+    const entry = origins.get(`${o.host}:${o.port}`) ?? { jobs: [], stations: [] };
+    if (o.job && !entry.jobs.includes(o.job)) entry.jobs.push(o.job);
+    if (o.station && !entry.stations.includes(o.station)) entry.stations.push(o.station);
+    origins.set(`${o.host}:${o.port}`, entry);
   }
+  const refusals = store.egressLastRefusals(filter);
   const firstSeen = store.egressFirstSeen([...new Set(rows.map((r) => r.host))]);
   const from = filter.from?.toISOString();
-  for (const s of sites.values()) s.isNew = from !== undefined && (firstSeen.get(s.host) ?? "") >= from;
-  const list = [...sites.values()].sort((a, b) => b.suspicious - a.suspicious || b.blocked - a.blocked || b.connections - a.connections || a.host.localeCompare(b.host));
+  const sites: EgressSite[] = rows.map((r) => {
+    const key = `${r.host}:${r.port}`;
+    const why = r.blocked ? refusals.get(key) : undefined;
+    return {
+      host: r.host,
+      port: r.port,
+      connections: r.connections,
+      blocked: r.blocked,
+      suspicious: r.suspicious,
+      bytesUp: r.bytesUp,
+      bytesDown: r.bytesDown,
+      jobs: origins.get(key)?.jobs ?? [],
+      stations: origins.get(key)?.stations ?? [],
+      lastAt: r.lastAt,
+      ...(why?.rule && { rule: why.rule }),
+      ...(why?.reason && { reason: why.reason }),
+      isNew: from !== undefined && (firstSeen.get(r.host) ?? "") >= from,
+    };
+  });
+  sites.sort((a, b) => b.suspicious - a.suspicious || b.blocked - a.blocked || b.connections - a.connections || a.host.localeCompare(b.host));
   return {
-    connections: rows.length,
-    blocked: rows.filter((r) => !r.allowed).length,
-    suspicious: rows.filter((r) => !r.allowed && r.rule === "suspicious").length,
-    sites: list,
+    connections: sites.reduce((n, s) => n + s.connections, 0),
+    blocked: sites.reduce((n, s) => n + s.blocked, 0),
+    suspicious: sites.reduce((n, s) => n + s.suspicious, 0),
+    sites,
   };
-}
-
-function refused(s: EgressSite, r: EgressRow) {
-  s.blocked++;
-  if (r.rule === "suspicious") s.suspicious++;
-  s.rule = r.rule;
-  s.reason = r.reason;
 }
 
 /**
