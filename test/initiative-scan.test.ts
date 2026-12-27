@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const OLD = /night[- ]?shift|turno (de )?noct|turno (de )?noche|nocturno/i;
@@ -8,7 +8,7 @@ const ALLOWED = new Set(["src/config.ts", "src/state/store.ts", "src/coord/proto
 
 function files(path: string): string[] {
   if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path).flatMap((name) => files(join(path, name)));
+  return readdirSync(path).flatMap((name) => files(posix.join(path, name)));
 }
 
 describe("the night shift is now the initiative", () => {
