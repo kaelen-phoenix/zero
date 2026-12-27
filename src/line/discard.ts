@@ -5,7 +5,7 @@ import { log } from "../log.js";
 import { spawnGit, tryGit } from "../shell.js";
 import type { Job, Store } from "../state/store.js";
 import { checkedOutAt } from "../workspace.js";
-import { mergeKey, pullRequestOf, type MergeApi, type MergeState, type MergeVia, type PullRequestState } from "./automerge.js";
+import { mergeKey, pullRequestOf, readMergeState, type MergeApi, type MergeState, type MergeVia, type PullRequestState } from "./automerge.js";
 import { discardedByFactory, discardedByYou, finalizeJob, prRefreshKey } from "./finish.js";
 import { scrubLocal } from "./research.js";
 
@@ -24,8 +24,7 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 /** Whether the factory's own record says a delivered pull request is no longer open, for when GitHub cannot be asked. */
 function recordedGone(ctx: FactoryContext, job: Job): boolean {
   if (job.delivery?.commit) return true;
-  const raw = ctx.store.getKv(mergeKey(job.id));
-  const status = raw ? (JSON.parse(raw) as MergeState).status : undefined;
+  const status = readMergeState(ctx.store, job.id)?.status;
   return status === "merged" || status === "closed";
 }
 

@@ -11,6 +11,7 @@ import { cleanupKey } from "./cleanup.js";
 import { prRefreshKey, type PrRefresh } from "./finish.js";
 import { scrubLocal } from "./research.js";
 import { advanceTrains, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
+import { readKvJson } from "../state/kv.js";
 
 /**
  * Merges the pull requests of lines with `autoMerge` once GitHub says they
@@ -277,6 +278,9 @@ export function stampBlocked(prev: MergeState, next: MergeState, at: string): Me
 }
 
 export const mergeKey = (jobId: string) => `automerge:${jobId}`;
+
+/** The merge state of a job, or undefined when it has none or it cannot be read. */
+export const readMergeState = (store: Pick<import("./../state/store.js").Store, "getKv">, jobId: string): MergeState | undefined => readKvJson<MergeState>(store, mergeKey(jobId));
 const FINAL = new Set<MergeState["status"]>(["merged", "closed", "expired"]);
 
 /** owner/repo and number of a GitHub pull request URL. */
@@ -300,8 +304,8 @@ export function watchedJobs(ctx: FactoryContext): Job[] {
   };
   return ctx.store.listJobs({ status: ["delivered"], limit: -1 }).filter((job) => {
     if (!job.delivery?.url || !(job.delivery.autoMerge || inTrain(job))) return false;
-    const raw = ctx.store.getKv(mergeKey(job.id));
-    return !raw || !FINAL.has((JSON.parse(raw) as MergeState).status);
+    const state = readMergeState(ctx.store, job.id);
+    return !state || !FINAL.has(state.status);
   });
 }
 
@@ -401,7 +405,7 @@ async function baseFailures(gh: MergeApi, base: string | undefined, failed: Chec
 function elsewhere(ctx: FactoryContext, job: Job, repository: string): { job: Job; state: MergeState }[] {
   return watchedJobs(ctx)
     .filter((j) => j.id !== job.id && pullRequestOf(j.delivery!.url!)?.repository === repository)
-    .map((j) => ({ job: j, state: JSON.parse(ctx.store.getKv(mergeKey(j.id)) ?? "{}") as MergeState }));
+    .map((j) => ({ job: j, state: (readMergeState(ctx.store, j.id) ?? ({} as MergeState)) }));
 }
 
 /** Whether another watched pull request of the repository has a refresh or a second run under way. */
@@ -589,8 +593,7 @@ function sameFailures(ctx: FactoryContext, job: Job, repository: string, head: s
 function markHeld(ctx: FactoryContext, jobs: string[], repository: string, outage: ChecksOutage) {
   const why = outageWhy(repository, outage);
   for (const id of jobs) {
-    const raw = ctx.store.getKv(mergeKey(id));
-    const state: MergeState = raw ? JSON.parse(raw) : { status: "waiting" };
+    const state: MergeState = readMergeState(ctx.store, id) ?? { status: "waiting" };
     if (FINAL.has(state.status)) continue;
     const blocked = state.status === "blocked" && { why, ...(state.backoff && { backoff: { ...state.backoff, why } }) };
     ctx.store.setKv(mergeKey(id), JSON.stringify({ ...state, ...blocked, outage: outage.since } satisfies MergeState));
@@ -1114,8 +1117,7 @@ function probeFailed(outage: ChecksOutage, job: Job, head: string, failed: Check
 
 /** Keeps what the pull request was already told, so a problem reaching GitHub never repeats a comment. */
 function waiting(ctx: FactoryContext, job: Job, why: string) {
-  const raw = ctx.store.getKv(mergeKey(job.id));
-  const state: MergeState = raw ? JSON.parse(raw) : { status: "waiting" };
+  const state: MergeState = readMergeState(ctx.store, job.id) ?? { status: "waiting" };
   const { blockedSince: _since, ...rest } = state;
   ctx.store.setKv(mergeKey(job.id), JSON.stringify({ ...rest, status: "waiting", why: why.slice(0, 300) } satisfies MergeState));
 }
@@ -1129,7 +1131,7 @@ export async function pollMerges(ctx: FactoryContext, api: (repository: string, 
   advanceTrains(ctx);
   for (const job of watchedJobs(ctx)) {
     const repository = pullRequestOf(job.delivery!.url!)?.repository;
-    if (repository && holds(JSON.parse(ctx.store.getKv(mergeKey(job.id)) ?? "{}") as MergeState, now)) refreshing.add(repository);
+    if (repository && holds((readMergeState(ctx.store, job.id) ?? ({} as MergeState)), now)) refreshing.add(repository);
   }
   for (const job of watchedJobs(ctx)) {
     // A paused line's pull requests stay as they are: no merge, refresh or retry until it resumes.
@@ -1195,7 +1197,7 @@ async function followBilling(ctx: FactoryContext, api: (repository: string, line
   if (!record) return;
   const watched = watchedJobs(ctx)
     .filter((j) => pullRequestOf(j.delivery!.url!)?.repository === repository)
-    .map((j) => ({ job: j, state: JSON.parse(ctx.store.getKv(mergeKey(j.id)) ?? "{}") as MergeState }));
+    .map((j) => ({ job: j, state: (readMergeState(ctx.store, j.id) ?? ({} as MergeState)) }));
   const held = watched
     .filter((w) => w.state.billing)
     .sort((a, b) => Date.parse(a.job.finishedAt ?? a.job.updatedAt) - Date.parse(b.job.finishedAt ?? b.job.updatedAt));
@@ -1265,7 +1267,7 @@ async function followOutage(ctx: FactoryContext, api: (repository: string, line?
   if (!outage) return;
   const watched = watchedJobs(ctx)
     .filter((j) => pullRequestOf(j.delivery!.url!)?.repository === repository)
-    .map((j) => ({ job: j, state: JSON.parse(ctx.store.getKv(mergeKey(j.id)) ?? "{}") as MergeState }));
+    .map((j) => ({ job: j, state: (readMergeState(ctx.store, j.id) ?? ({} as MergeState)) }));
   const held = watched.filter((w) => w.state.outage);
   if (!held.length) {
     ctx.store.deleteKv(checksOutageKey(repository));
