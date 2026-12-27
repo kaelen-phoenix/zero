@@ -118,6 +118,30 @@ describe("tracing and metrics", () => {
     expect(spentToday(store, new Date("2026-10-26T12:00:00Z"))).toBe(1.5);
   });
 
+  it("counts an approval that started before the period, ignoring one older than 30 days", () => {
+    const store = new Store(":memory:");
+    const span = (id: string, start: string, end: string) => store.insertSpan({ id, name: APPROVAL_SPAN, start, end, status: "ok", attrs: {} });
+    span("x1", "2026-10-25T22:00:00Z", "2026-10-26T01:00:00Z");
+    span("x2", "2026-09-01T00:00:00Z", "2026-10-26T02:00:00Z");
+    const m = computeMetrics(store, new Date("2026-10-26T00:00:00Z"), new Date("2026-10-27T00:00:00Z"));
+    expect(m.humanWaitMin).toBe(180);
+  });
+
+  it("uses the date indexes and reopens idempotently", () => {
+    const path = join(tempDir(), "state.db");
+    new Store(path);
+    const store = new Store(path);
+    const plan = (sql: string) => (store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("x") as { detail: string }[]).map((r) => r.detail).join("\n");
+    const jobs = plan("SELECT * FROM jobs WHERE finished_at >= ? ORDER BY finished_at");
+    expect(jobs).toContain("jobs_finished");
+    expect(jobs).not.toMatch(/SCAN jobs/);
+    const spans = plan("SELECT * FROM spans WHERE start >= ? ORDER BY start, rowid");
+    expect(spans).toContain("spans_start");
+    expect(spans).not.toMatch(/SCAN spans/);
+    const n = store.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('jobs_finished','spans_start')").get() as { n: number };
+    expect(n.n).toBe(2);
+  });
+
   it("treats a daily limit of 0 as free engines only", () => {
     expect(dailyBudgetReached(0, 0)).toBe(false);
     expect(dailyBudgetReached(0.01, 0)).toBe(true);
