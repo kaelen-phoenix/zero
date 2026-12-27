@@ -2,7 +2,7 @@ import { dropNodeWarnings } from "../nodeWarnings.js";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
-import type { AgentRequest, AgentRun, AgentRunner, AgentStation, CustomAgentRun } from "../agent.js";
+import { deniedTools, type AgentRequest, type AgentRun, type AgentRunner, type AgentStation, type CustomAgentRun } from "../agent.js";
 import type { BoxExecutor } from "../box/executor.js";
 import { jobBilledUsd, pickAgentEngine, pickEngine, type EngineChoice } from "../budget.js";
 import { agentInstructionsPath, commitAuthor, customAgentChain, effectiveLevel, findLine, lineAgents, lineAutonomy, lineSignature, stationChain, type Autonomy, type BoxAvailability, type Level, type LineAgent, type LineConfig, type Signature } from "../config.js";
@@ -938,7 +938,10 @@ async function buildLoop(
     if ((billed >= cap || cap - billed < cap * MIN_ATTEMPT_SHARE) && next.billing !== "subscription") return budgetStop(deps, job, level, spec, billed);
 
     const attemptSpan = tracer.start("zero.attempt", { jobId, parentId: tracer.jobSpanId(jobId), attrs: { "zero.attempt": attempt } });
-    const failAttempt = (feedback: string) => {
+    // The tools the build call of this attempt was refused, so a retry knows a failure may come from a denial and not the code.
+    let buildDenied: string[] = [];
+    const failAttempt = (problem: string) => {
+      const feedback = buildDenied.length ? `${problem}\n\nSe te negaron estas herramientas: ${buildDenied.join(", ")}.` : problem;
       store.updateJob(jobId, { feedback, station: "build" });
       attemptSpan.end("error", { "error.message": feedback.slice(0, 300) });
     };
@@ -992,6 +995,7 @@ async function buildLoop(
           copy.discardChanges();
         }
       });
+      buildDenied = deniedTools(run.denied);
       if (signal.aborted) {
         attemptSpan.end("error", { "error.message": "interrupted" });
         throw new Interrupted(reasonOf(signal));

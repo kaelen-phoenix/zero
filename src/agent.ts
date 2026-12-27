@@ -35,6 +35,13 @@ export interface AgentRun<T = unknown> {
   timedOut?: boolean;
   /** True when the engine refused the call because its session expired (someone has to sign in again). */
   signedOut?: boolean;
+  /** Tools the engine refused to run in this call, when it reports any. */
+  denied?: { tool: string; input: string }[];
+}
+
+/** The distinct names of denied tools, in order of first appearance. */
+export function deniedTools(denied: { tool: string }[] | undefined): string[] {
+  return [...new Set((denied ?? []).map((d) => d.tool))];
 }
 
 export interface AgentRequest<T = unknown> {
@@ -271,6 +278,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       ...(result.budgetLimited && { budgetLimited: true }),
       ...(result.timedOut && { timedOut: true }),
       ...(result.signedOut && { signedOut: true }),
+      ...(result.denied?.length && { denied: result.denied }),
     };
     if (run.ok && schema) {
       const parsed = schema.safeParse(result.output ?? extractJson(result.text));
@@ -291,6 +299,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       ...(run.budgetLimited && { "zero.budget.limited": true }),
       ...(run.timedOut && { "zero.timed_out": true }),
       ...(run.signedOut && { "zero.engine.signed_out": true }),
+      ...(run.denied && { "zero.engine.denied.count": run.denied.length, "zero.engine.denied.tools": deniedTools(run.denied).join(", ") }),
       ...(!run.ok && { "error.message": run.text.slice(0, 300) }),
     });
     if (model && result.model && result.model !== model) {

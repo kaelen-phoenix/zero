@@ -46,6 +46,8 @@ export interface EngineResult {
   timedOut?: boolean;
   /** True when the engine refused the call because its session expired or it is not signed in. */
   signedOut?: boolean;
+  /** Tools the engine refused to run in this call (permission denials), each with its input redacted and trimmed; absent when there were none. */
+  denied?: { tool: string; input: string }[];
 }
 
 /**

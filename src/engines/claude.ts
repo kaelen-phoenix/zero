@@ -1,4 +1,5 @@
 import { query, type Options, type SDKRateLimitInfo, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import { redact } from "../secrets.js";
 import type { Access, Engine, EngineRequest, EngineResult, QuotaReport, QuotaWindow } from "./types.js";
 
 /**
@@ -160,6 +161,8 @@ export const claudeEngine: Engine = {
 };
 
 const BUDGET_TEXT = "Reached maximum budget";
+/** How much of a denied tool's input is kept. */
+const DENIED_INPUT_CHARS = 200;
 const CREDIT_TEXT = "Credit balance is too low";
 /** An API key out of credit: the engine waits instead of failing the work. */
 const NO_CREDIT: QuotaReport = { billing: "api", windows: [], limited: true };
@@ -207,22 +210,33 @@ function answeringModel(usage: SDKResultMessage["modelUsage"] | undefined): stri
   return top?.model;
 }
 
+/** The tools the SDK refused to run, inputs redacted and trimmed; undefined when it reports none. */
+function deniedTools(result: SDKResultMessage): EngineResult["denied"] {
+  const denials = (result as { permission_denials?: unknown }).permission_denials;
+  if (!Array.isArray(denials) || !denials.length) return undefined;
+  return denials.map((d: { tool_name?: unknown; tool_input?: unknown }) => ({
+    tool: String(d?.tool_name ?? ""),
+    input: redact(JSON.stringify(d?.tool_input ?? {})).slice(0, DENIED_INPUT_CHARS),
+  }));
+}
+
 /** What an SDK result message means for zero; a call stopped at `maxBudgetUsd` is marked `budgetLimited`. */
 export function claudeResult(result: SDKResultMessage, quota?: QuotaReport): EngineResult {
   const sessionId = result.session_id;
   const model = answeringModel(result.modelUsage);
   const usage = result.usage as { input_tokens?: unknown; output_tokens?: unknown } | undefined;
   const tokens = typeof usage?.input_tokens === "number" && typeof usage.output_tokens === "number" ? { input: usage.input_tokens, output: usage.output_tokens } : undefined;
+  const denied = deniedTools(result);
   if (result.subtype !== "success") {
     const errors = "errors" in result && Array.isArray(result.errors) ? result.errors : [];
     const budgetLimited = result.subtype === "error_max_budget_usd" || errors.some((e) => String(e).includes(BUDGET_TEXT));
     const errorText = errors.map(String).join("\n");
     quota = refusedQuota(errorText, quota);
     const signedOut = signedOutText(errorText);
-    return { ok: false, text: result.subtype, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }) };
+    return { ok: false, text: result.subtype, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }), ...(denied && { denied }) };
   }
   const budgetLimited = result.is_error && typeof result.result === "string" && result.result.includes(BUDGET_TEXT);
   if (result.is_error && typeof result.result === "string") quota = refusedQuota(result.result, quota);
   const signedOut = result.is_error && typeof result.result === "string" && signedOutText(result.result);
-  return { ok: !result.is_error, text: result.result, output: result.structured_output, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }) };
+  return { ok: !result.is_error, text: result.result, output: result.structured_output, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }), ...(denied && { denied }) };
 }
