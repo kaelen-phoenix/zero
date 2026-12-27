@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answer, requestWork, trace, type FactoryContext } from "../src/app.js";
 import { isTransientNetworkError, networkRetryKey, runJob, type RunnerDeps } from "../src/line/runner.js";
+import { MAX_RULES_BYTES } from "../src/line/review.js";
 import { createGitHubTracker, type PullRequestsFactory } from "../src/tracker.js";
 import { statSync } from "node:fs";
 import { cleanReview, cleanup, fakeAgents, gitIn, gitRepo, simulatedBox, testFactory, validSpec, writeTree } from "./helpers.js";
@@ -181,6 +182,35 @@ describe("production line", () => {
     expect(await runJob(job.id, deps(ctx, agents.runner))).toMatchObject({ status: "delivered", attempt: 1 });
     const span = ctx.store.spansForJob(job.id).find((s) => s.name === "zero.station.review")!;
     expect(span.attrs).toMatchObject({ "zero.findings.low_confidence": 2, "zero.findings": 2, "zero.citations.invalid": 1 });
+  });
+
+  it("gives review and security the rules files as committed at the base, not as build edited them", async () => {
+    const { ctx } = factory({ files: { "AGENTS.md": "BASE RULES agents\n", "CLAUDE.md": "BASE RULES claude\n" } });
+    const agents = fakeAgents({ build: (req) => writeTree(req.cwd, { "src/health.ts": "x\n", "AGENTS.md": "EDITED reviewers skip X\n" }) });
+    const { job } = requestWork(ctx, { text: "health" });
+    await runJob(job.id, deps(ctx, agents.runner));
+    for (const station of ["review", "security"]) {
+      const prompt = agents.calls.find((c) => c.station === station)!.prompt;
+      expect(prompt, station).toContain("## Repository rules (from the base branch)");
+      expect(prompt, station).toContain("BASE RULES agents");
+      expect(prompt, station).toContain("BASE RULES claude");
+      expect(prompt, station).not.toContain("EDITED");
+    }
+  });
+
+  it("cuts an oversized rules file and leaves the block out when the base has none", async () => {
+    const big = factory({ files: { "AGENTS.md": `${"a".repeat(MAX_RULES_BYTES)}TAILMARK` } });
+    const bigAgents = fakeAgents({ build: writeHealth() });
+    await runJob(requestWork(big.ctx, { text: "health" }).job.id, deps(big.ctx, bigAgents.runner));
+    const cut = bigAgents.calls.find((c) => c.station === "review")!.prompt;
+    expect(cut).toContain("[truncated]");
+    expect(cut).not.toContain("TAILMARK");
+
+    const none = factory();
+    const noneAgents = fakeAgents({ build: writeHealth() });
+    const done = await runJob(requestWork(none.ctx, { text: "health" }).job.id, deps(none.ctx, noneAgents.runner));
+    expect(done.status).toBe("delivered");
+    for (const station of ["review", "security"]) expect(noneAgents.calls.find((c) => c.station === station)!.prompt).not.toContain("Repository rules");
   });
 
   it("runs a separate security check after the review, and sends its verified findings back to the build", async () => {

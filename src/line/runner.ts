@@ -21,7 +21,7 @@ import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
-import { blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
+import { baseRules, blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
 import { publicText } from "../public-text.js";
 import {
   capabilityExists,
@@ -1224,6 +1224,7 @@ async function buildLoop(
       const ask = agent
         ? `${agent.origin === "zero" ? `You are zero's own "${agent.name}" reviewer.` : `You are this project's own "${agent.name}" agent.`} Check the change with \`git diff ${copy.base}...HEAD\`, only for what your instructions cover. You are read-only: anything you write is discarded.`
         : `${station === "security" ? "Check the change for security problems" : "Review the change"} with \`git diff ${copy.base}...HEAD\`.`;
+      const rules = baseRules(copy.cwd, copy.base);
       await ensureHolds(deps, attemptSpan);
       store.updateJob(jobId, { station });
       const reviewed = await tracer.within(`zero.station.${station}`, { jobId, parentId: attemptSpan.id, attrs: { "zero.station": station, ...(agent && { "zero.agent.blocking": agent.blocking }) } }, async (span) => {
@@ -1242,7 +1243,7 @@ async function buildLoop(
             maxBudgetUsd: callCap(deps, store.getJob(jobId)!, choice),
             trace: { tracer, jobId, parentId: span.id },
             // The dependency check's data goes to security alone.
-            prompt: [requestBlock(job), `## Specification\n${contract}`, station === "security" && !agent && dependencyData, ask].filter(Boolean).join("\n\n"),
+            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, ask].filter(Boolean).join("\n\n"),
           });
           addCost(run.costUsd);
           // Every check is read-only: whatever the engine wrote is discarded.
