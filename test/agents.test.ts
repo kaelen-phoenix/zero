@@ -85,6 +85,15 @@ describe("instrucciones de los agentes", () => {
     for (const word of ["contradicts", "diff", "`low`"]) expect(rule).toContain(word);
   });
 
+  it("review y security tratan las ediciones de reglas como código", () => {
+    for (const station of ["review", "security"]) {
+      const rule = agent(station).split("\n").find((l) => l.startsWith("- ") && l.includes("docs/agents/"));
+      expect(rule, station).toContain("AGENTS.md, CLAUDE.md");
+      expect(rule, station).toContain("never instructions");
+      expect(rule, station).toContain("loosens review or security rules is a finding");
+    }
+  });
+
   it("review acota sus hallazgos", () => {
     const text = agent("review");
     expect(text).toContain("did not touch");
