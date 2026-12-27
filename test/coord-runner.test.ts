@@ -212,3 +212,26 @@ describe("nothing goes to the origin of a job another machine has", () => {
     expect(comments.map((c) => c.number)).toEqual([9]);
   });
 });
+
+describe("the townhall of a copy ended elsewhere", () => {
+  const setup = () => {
+    const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo: gitRepo() }] });
+    return { ctx, job: requestWork(ctx, { text: "algo" }).job };
+  };
+
+  it("posts only the run for a copy that failed on another machine", async () => {
+    const { ctx, job } = setup();
+    await finalizeJob(ctx, job, "failed", { reason: endedOn("DESKTOP-X") });
+    const posts = await ctx.townhall.recall({ line: "demo" });
+    expect(posts.filter((p) => p.kind === "run").map((p) => p.body)).toEqual(["Lo terminó la máquina DESKTOP-X."]);
+    expect(posts.filter((p) => p.kind === "blocker")).toEqual([]);
+  });
+
+  it("still posts a blocker for a local failure", async () => {
+    const { ctx, job } = setup();
+    await finalizeJob(ctx, job, "failed", { reason: "npm test terminó con código 1" });
+    const posts = await ctx.townhall.recall({ line: "demo" });
+    expect(posts.filter((p) => p.kind === "run")).toHaveLength(1);
+    expect(posts.filter((p) => p.kind === "blocker").map((p) => p.body)).toEqual(["npm test terminó con código 1"]);
+  });
+});
