@@ -2,6 +2,7 @@ import type { Adoption, DaemonInfo, DeployView, EgressReport, FactoryJob, Factor
 import type { PackageProblem } from "./config.js";
 import type { SkillProblem } from "./skills.js";
 import { pausedText, resetTime, type BudgetState } from "./budget.js";
+import { signInHint } from "./engines/sign-in.js";
 import type { GithubStatus } from "./github-quota.js";
 import type { LineAway } from "./coord/lines.js";
 import type { OutboxEntry } from "./coord/outbox.js";
@@ -47,6 +48,24 @@ export function planSummary(b: BudgetState, now = new Date()): string {
   return b.windows
     .map((w) => `${w.label} ${w.utilization === undefined ? (w.status === "exhausted" ? "agotado" : "sin dato") : `al ${Math.round(w.utilization * 100)}%`}${w.resetsAt ? ` (se renueva ${resetTime(w.resetsAt, now)})` : ""}`)
     .join(" · ");
+}
+
+/** Days before expiry from which the claude.ai session is warned about (Claude Code's own threshold). */
+const CREDENTIAL_WARN_DAYS = 10;
+
+/** Warnings for engine sessions that expire within 10 days or already did; none without data. */
+export function credentialLines(b: BudgetState, now = new Date()): string[] {
+  const out: string[] = [];
+  for (const { engine, expiresAt } of b.credentialExpiries ?? []) {
+    const at = new Date(expiresAt);
+    const left = at.getTime() - now.getTime();
+    if (Number.isNaN(left) || left >= CREDENTIAL_WARN_DAYS * 86_400_000) continue;
+    const hint = signInHint(engine);
+    const date = at.toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" });
+    out.push(left <= 0 ? `AVISO: la sesión de claude.ai del motor ${engine} ya venció (${date})` : `AVISO: la sesión de claude.ai del motor ${engine} vence el ${date}`);
+    if (hint) out[out.length - 1] += `; iniciá sesión de nuevo: ${hint}`;
+  }
+  return out;
 }
 
 /** Said of a budget that counts other machines too. */
@@ -728,6 +747,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   if (s.linesAway?.length) out.push("Líneas que no están en esta máquina:", ...s.linesAway.map((l) => `- ${lineAwayLine(l)}`));
   if (s.sent?.length) out.push("Para otras máquinas:", ...s.sent.map((e) => `- ${sentLine(e)}`));
   out.push(budgetLine(s.budget, now));
+  for (const l of credentialLines(s.budget, now)) out.push(l);
   out.push(`Hoy:${t.delivered} entregados · ${t.failed} fallidos · éxito ${t.successRate === null ? "—" : `${Math.round(t.successRate * 100)}%`} · costo${s.budget.billing === "subscription" ? " estimado" : ""} ${usd(t.costUsd)}`);
   const origin = (j: Job) => (jobOrigin(j) ? ` · ${jobOrigin(j)}` : "");
   // With other machines in the factory, every list is of all of them, and each job says where it is.
