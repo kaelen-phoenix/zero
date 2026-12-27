@@ -11,6 +11,7 @@ import { log } from "../log.js";
 import { scrubBranch } from "../attribution.js";
 import { signText, withTrailer } from "../signature.js";
 import { git, sh, spawnGit, tryGit, type ShellResult } from "../shell.js";
+import { pushedKey } from "../coord/progress.js";
 import type { Job, Store } from "../state/store.js";
 import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
@@ -311,7 +312,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
         pullRequests: deps.pullRequests,
         removeCopy: deps.removeCopy,
         onLeftover: (path, error) => recordCleanup(store, `${jobId}-merge`, { repo: line.repo, path, error, since: (deps.now ?? (() => new Date()))().toISOString() }),
-        ...(refresh && job!.delivery && { existing: { delivery: job!.delivery, head: refresh.head } }),
+        ...(refresh && job!.delivery && { existing: { delivery: job!.delivery, head: refresh.head, ...(store.getKv(pushedKey(jobId)) && { pushed: store.getKv(pushedKey(jobId)) }) } }),
       });
     });
     if (!result.ok && refresh) return await fail(result.reason);
