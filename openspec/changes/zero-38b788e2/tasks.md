@@ -1,0 +1,12 @@
+# Tasks
+
+## 1. Implementación
+
+- [ ] 1.1 Create the OpenSpec change openspec/changes/zero-38b788e2/ (proposal.md, tasks.md, specs/factory-observability/spec.md with ADDED requirements matching this spec), following the layout of openspec/changes/zero-14a86c53, and check it with `npx openspec validate --all`.
+- [ ] 1.2 src/engines/types.ts: add an optional `denied?: { tool: string; input: string }[]` to EngineResult, with a vendor-neutral doc comment (tools the engine refused to run in this call).
+- [ ] 1.3 src/engines/claude.ts: in claudeResult, read `permission_denials` defensively (`Array.isArray`) from both branches. Map each entry to { tool: tool_name, input: redact(JSON.stringify(tool_input ?? {})).slice(0, 200) }, using `redact` from ../secrets.js. Spread `denied` into the returned object only when it is non-empty.
+- [ ] 1.4 src/agent.ts: add `denied?` to AgentRun and copy result.denied into run. In span.end, add `zero.engine.denied.count` and `zero.engine.denied.tools` (distinct names, first-appearance order, ', '-joined) only when denied is non-empty. Export a small helper, for example `deniedTools(denied): string[]`, so the runner can reuse it.
+- [ ] 1.5 src/line/runner.ts: in the attempt loop, keep the build run's denied tool names in an attempt-scoped variable. Make failAttempt append `\n\nSe te negaron estas herramientas: X, Y.` to the stored feedback when that list is non-empty (also put it in attemptSpan's error.message, through the same feedback string).
+- [ ] 1.6 Tests: in test/budget-cut.test.ts (it has the `sdkResult` helper) or a new test/claude-denials.test.ts, cover claudeResult with denials, without the field, with an empty array, with a secret in the input, with a long input and with an error subtype. Cover createAgentRunner with an execute stub and a Tracer/store, checking the AGENT_SPAN attributes with and without denials. Cover runJob with fakeAgents/a fake runAgent, where the build returns denied and verify fails, and check that the second build prompt includes the denial line, plus the no-denial case.
+- [ ] 1.7 docs/agents/engines.md: describe the neutral `denied` field, how the Claude adapter fills it (redacted, trimmed to 200 characters, left out when absent), the span attributes, and the build retry feedback line. No README change is needed (internal behaviour).
+- [ ] 1.8 Run `npm run typecheck`, `npm test` and `npx openspec validate --all`.
