@@ -562,6 +562,8 @@ export interface FactoryStatus {
   remote?: RemoteView;
   /** The installed copy of zero, only while it misses merged commits or a rebuild (see `checkInstall`). */
   install?: InstallFreshness;
+  /** Whether `selfUpdate.enabled` is on in the factory file; only with `install`, so every surface gives the same advice. */
+  selfUpdateEnabled?: boolean;
   /** The GitHub quota, only while it is low or the factory's passes are paused. */
   github?: GithubStatus;
   /** Every machine of a distributed factory as the last coordination pass saw them; absent without `distributed`. */
@@ -1044,7 +1046,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     jams: [...jamViews(ctx), ...remoteJams(remote, now)],
     trains: trainViews(ctx),
     ...(remote && { remote }),
-    ...(installBehind(installFreshness) && { install: installFreshness }),
+    ...(installBehind(installFreshness) && { install: installFreshness, selfUpdateEnabled: Boolean(ctx.config.selfUpdate?.enabled) }),
     github: githubStatus(ctx.store, now),
     ...(ctx.config.distributed && { machines: readMachines(ctx.store) ?? [], linesAway: linesAway(ctx) }),
     ...(failoverWarnings.length && { failoverWarnings }),
@@ -1185,7 +1187,7 @@ export async function briefing(ctx: FactoryContext, days = 1): Promise<Briefing>
   const express = { pending: status.research.pending, runs: status.research.runs.filter((r) => inPeriod(r.startedAt, r.endedAt)) };
   const onDemand = { pending: pendingOnDemand(ctx), runs: onDemandRuns(ctx, from, to), unjam: { pending, ...(inPeriod(last?.startedAt, last?.endedAt) && { last }) }, research: express };
   const selfUpdates = readSelfUpdate(ctx.store).history.filter((e) => e.outcome !== "updated" && e.at >= from.toISOString() && e.at <= to.toISOString());
-  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, initiative, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains, status.remote?.lines);
+  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, initiative, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains, status.remote?.lines, status.selfUpdateEnabled);
 }
 
 /** Research notes of the last `days` days (7 by default), newest first; of one line when given. */
