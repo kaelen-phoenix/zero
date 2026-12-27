@@ -166,6 +166,18 @@ describe("agent runner", () => {
     expect(fine.attrs).not.toHaveProperty("zero.engine.signed_out");
   });
 
+  it("records compactions on the agent span only when the engine reports them", async () => {
+    const attrs = async (result: EngineResult) => {
+      const ctx = testFactory({ engine: "claude", lines: [] });
+      await createAgentRunner(ctx.config, { execute: async () => result })({ station: "build", prompt: "p", cwd: tempDir(), trace: { tracer: ctx.tracer, jobId: "j1" } });
+      return ctx.store.spansForJob("j1").find((s) => s.name === AGENT_SPAN)!.attrs;
+    };
+    expect(await attrs({ ok: true, text: "done", compactions: { count: 1, preTokens: 400_000, trigger: "auto" } })).toMatchObject({ "zero.compactions": 1, "zero.compaction.pre_tokens": 400_000 });
+    const none = await attrs({ ok: true, text: "done" });
+    expect(none).not.toHaveProperty("zero.compactions");
+    expect(none).not.toHaveProperty("zero.compaction.pre_tokens");
+  });
+
   it("records the tokens on the agent span only when the engine reports them", async () => {
     const span = async (result: EngineResult) => {
       const ctx = testFactory({ engine: "claude", lines: [] });
