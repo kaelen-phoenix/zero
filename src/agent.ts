@@ -288,6 +288,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       ...(result.model && { "gen_ai.response.model": result.model }),
       ...(result.tokens && { "gen_ai.usage.input_tokens": result.tokens.input, "gen_ai.usage.output_tokens": result.tokens.output }),
       ...quotaAttrs(result.quota),
+      ...(result.compactions && { "zero.compactions": result.compactions.count, "zero.compaction.pre_tokens": result.compactions.preTokens }),
       ...(run.budgetLimited && { "zero.budget.limited": true }),
       ...(run.timedOut && { "zero.timed_out": true }),
       ...(run.signedOut && { "zero.engine.signed_out": true }),

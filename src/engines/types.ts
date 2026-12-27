@@ -46,6 +46,8 @@ export interface EngineResult {
   timedOut?: boolean;
   /** True when the engine refused the call because its session expired or it is not signed in. */
   signedOut?: boolean;
+  /** When the engine summarized the conversation during the call: how many times, tokens before the last one and what triggered it. Absent when it never did. */
+  compactions?: { count: number; preTokens: number; trigger: string };
 }
 
 /**
