@@ -618,7 +618,7 @@ async function prepareWorkCopy(deps: RunnerDeps, job: Job, line: LineConfig, iso
  */
 async function egressStop(deps: RunnerDeps, jobId: string, level: Level): Promise<Job | undefined> {
   const job = deps.store.getJob(jobId)!;
-  const flagged = deps.store.listEgress({ job: jobId, afterSeq: job.approvals.egressSeq ?? 0 }).filter((e) => !e.allowed && e.rule === "suspicious");
+  const flagged = deps.store.listSuspiciousEgress(jobId, job.approvals.egressSeq ?? 0);
   if (!flagged.length) return undefined;
   const sites = new Map(flagged.map((e) => [`${e.host}:${e.port}`, e]));
   const list = [...sites].map(([site, e]) => `- ${site}${e.station ? ` (${e.station})` : ""}: ${e.reason}`).join("\n");
