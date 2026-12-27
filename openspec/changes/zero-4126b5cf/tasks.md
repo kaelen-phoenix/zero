@@ -2,12 +2,12 @@
 
 ## 1. Etapa 1: Codex sin configuración personal, con esfuerzo explícito y login reenviado
 
-- [ ] 1.1 Add an OpenSpec change under openspec/changes/<job id>/ (proposal.md, tasks.md, specs/agent-engines/spec.md) with the five requirements of this spec, and make `npx openspec validate --all` pass
-- [ ] 1.2 In src/engines/cli.ts codexInvocation, add `--ignore-user-config`, `--ignore-rules` and `-c` `model_reasoning_effort="medium"` (a named constant) for both sandbox modes; never emit `--trust`
-- [ ] 1.3 Add a pure exported `codexAuthStore(toml: string): string | undefined` that reads only a top-level `cli_auth_credentials_store` (before the first `[table]` header, double or single quotes, optional trailing comment) and accepts only file|keyring|auto
-- [ ] 1.4 Give codexInvocation an optional fourth parameter `{ authStore?: string }` that adds `-c` `cli_auth_credentials_store="<value>"`; in runCodex read `<CODEX_HOME>/config.toml` (req.env, process.env, else homedir()/.codex) with failures ignored and pass the result
-- [ ] 1.5 Extend test/engines.test.ts and test/codex-sandbox.test.ts: flags in every access and sandbox mode, no --trust, effort pair, prompt still last; codexAuthStore cases (top level, table, invalid value, comment); a fake-codex run (spawn mocked as in test/engines-signed-out.test.ts) with CODEX_HOME in a temp dir checking the forwarded flag
-- [ ] 1.6 Document the new flags, the fixed effort and the forwarded sign-in store in the Codex part of docs/agents/engines.md
+- [x] 1.1 Add an OpenSpec change under openspec/changes/<job id>/ (proposal.md, tasks.md, specs/agent-engines/spec.md) with the five requirements of this spec, and make `npx openspec validate --all` pass
+- [x] 1.2 In src/engines/cli.ts codexInvocation, add `--ignore-user-config`, `--ignore-rules` and `-c` `model_reasoning_effort="medium"` (a named constant) for both sandbox modes; never emit `--trust`
+- [x] 1.3 Add a pure exported `codexAuthStore(toml: string): string | undefined` that reads only a top-level `cli_auth_credentials_store` (before the first `[table]` header, double or single quotes, optional trailing comment) and accepts only file|keyring|auto
+- [x] 1.4 Give codexInvocation an optional fourth parameter `{ authStore?: string }` that adds `-c` `cli_auth_credentials_store="<value>"`; in runCodex read `<CODEX_HOME>/config.toml` (req.env, process.env, else homedir()/.codex) with failures ignored and pass the result
+- [x] 1.5 Extend test/engines.test.ts and test/codex-sandbox.test.ts: flags in every access and sandbox mode, no --trust, effort pair, prompt still last; codexAuthStore cases (top level, table, invalid value, comment); a fake-codex run (spawn mocked as in test/engines-signed-out.test.ts) with CODEX_HOME in a temp dir checking the forwarded flag
+- [x] 1.6 Document the new flags, the fixed effort and the forwarded sign-in store in the Codex part of docs/agents/engines.md
 
 ## 2. Etapa 2: Versión mínima 0.169 con pausa y motor de respaldo
 
