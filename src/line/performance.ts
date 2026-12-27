@@ -10,6 +10,7 @@ import type { Store } from "../state/store.js";
 import { scrubLocal } from "./research.js";
 import { normalizeTitle } from "./scout.js";
 import { ALWAYS_PROTECTED, protectedTouched } from "./verify.js";
+import { readKvJson } from "../state/kv.js";
 
 /** Proposals an audit stores, whatever the agent returns. */
 export const PROPOSALS_PER_AUDIT = 5;
@@ -66,25 +67,15 @@ export const PERFORMANCE_AUDIT_REQUEST_KEY = "performance-audit-demand";
 /** The last audit, as a `PerformanceAuditRecord`. */
 export const PERFORMANCE_AUDIT_RUN_KEY = "performance-audit-last";
 
-function readJson<T>(store: Store, key: string): T | undefined {
-  const raw = store.getKv(key);
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The audit that has not started yet, if there is one and it can be read. */
 export function readPerformanceAuditRequest(store: Store): PerformanceAuditRequest | undefined {
-  const r = readJson<Partial<PerformanceAuditRequest>>(store, PERFORMANCE_AUDIT_REQUEST_KEY);
+  const r = readKvJson<Partial<PerformanceAuditRequest>>(store, PERFORMANCE_AUDIT_REQUEST_KEY);
   return typeof r?.requestedAt === "string" && typeof r.line === "string" ? (r as PerformanceAuditRequest) : undefined;
 }
 
 /** The last audit, if one was recorded and can be read. */
 export function readPerformanceAuditRun(store: Store): PerformanceAuditRecord | undefined {
-  const r = readJson<Partial<PerformanceAuditRecord>>(store, PERFORMANCE_AUDIT_RUN_KEY);
+  const r = readKvJson<Partial<PerformanceAuditRecord>>(store, PERFORMANCE_AUDIT_RUN_KEY);
   return typeof r?.asked === "string" && typeof r.line === "string" && typeof r.proposals === "number" ? (r as PerformanceAuditRecord) : undefined;
 }
 

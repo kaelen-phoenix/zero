@@ -5,7 +5,7 @@ import type { AgentRunner } from "../agent.js";
 import { answer, requestWork, type FactoryContext } from "../app.js";
 import { pickEngine } from "../budget.js";
 import type { LineConfig } from "../config.js";
-import { mergeKey, type MergeState } from "../line/automerge.js";
+import { readMergeState, type MergeState } from "../line/automerge.js";
 import { describeDelivery, endedElsewhere, reasonForOthers } from "../line/finish.js";
 import { log } from "../log.js";
 import { publicText } from "../public-text.js";
@@ -96,8 +96,7 @@ async function handle(ctx: FactoryContext, line: LineConfig, repository: string,
   // Untrusted comments never reach an agent, not even as earlier conversation.
   const thread: IssueComment[] = [];
   for (const c of all.filter((c) => c.createdAt <= since).slice(-10)) if (isFactory(c) || (await trusted(c.author))) thread.push(c);
-  const merge = ctx.store.getKv(mergeKey(job.id));
-  const where = whereIsTheChange(line, job, merge ? (JSON.parse(merge) as MergeState) : undefined);
+  const where = whereIsTheChange(line, job, readMergeState(ctx.store, job.id));
   const cwd = join(ctx.home.jobs, "reply");
   await mkdir(cwd, { recursive: true });
   const choice = pickEngine(ctx.store, ctx.config, "reply", (ctx.now ?? (() => new Date()))());

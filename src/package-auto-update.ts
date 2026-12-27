@@ -7,6 +7,7 @@ import { pidAlive } from "./leftovers.js";
 import { readSeen } from "./package-install.js";
 import { entryName } from "./packages.js";
 import type { Store } from "./state/store.js";
+import { readKvJson } from "./state/kv.js";
 
 /** Starts `zero package update <name>` as a process of its own and gives its pid; tests inject a fake. */
 export type PackageUpdateLauncher = (ctx: FactoryContext, name: string) => Promise<number | undefined>;
@@ -32,18 +33,9 @@ const ATTEMPTS_KEPT = 50;
 
 const attemptsKey = (name: string) => `package-auto-update:attempts:${name}`;
 
-function readJson<T>(store: Pick<Store, "getKv">, key: string): T | undefined {
-  try {
-    const raw = store.getKv(key);
-    return raw ? (JSON.parse(raw) as T) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const readAttempts = (store: Pick<Store, "getKv">, name: string): PackageAttempt[] => readKvJson<PackageAttempt[]>(store, attemptsKey(name)) ?? [];
 
-const readAttempts = (store: Pick<Store, "getKv">, name: string): PackageAttempt[] => readJson<PackageAttempt[]>(store, attemptsKey(name)) ?? [];
-
-export const readPackageRun = (store: Pick<Store, "getKv">) => readJson<PackageAutoRun>(store, PACKAGE_RUN_KEY);
+export const readPackageRun = (store: Pick<Store, "getKv">) => readKvJson<PackageAutoRun>(store, PACKAGE_RUN_KEY);
 
 /** When the factory tried that release of a package on its own; undefined when it did not. */
 export const attemptOf = (store: Pick<Store, "getKv">, name: string, version: string) => readAttempts(store, name).find((a) => a.version === version);
