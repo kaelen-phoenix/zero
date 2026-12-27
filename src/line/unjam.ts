@@ -15,6 +15,7 @@ import { startOfDay } from "../telemetry/metrics.js";
 import { checksBillingKey, checksOutageKey, mergeKey, pullRequestOf, type Check, type ChecksBilling, type ChecksOutage, type MergeState } from "./automerge.js";
 import { pendingCleanups } from "./cleanup.js";
 import { deployKey, readDeploy } from "./deploy.js";
+import { endedElsewhere } from "./finish.js";
 import { discardResolved, type ResolvedClosure } from "./discard.js";
 import { scrubLocal } from "./research.js";
 import { SPEC_REFUSAL } from "./runner.js";
@@ -208,7 +209,7 @@ export function collectJams(ctx: FactoryContext, line: LineConfig, now: Date): J
       const text = deploy.status === "expired" ? `the deployment of ${j.delivery?.url ?? jobName(j)} was not confirmed before its deadline (${deploy.deadline}): missing ${missing}` : `the deployment of ${j.delivery?.url ?? jobName(j)} failed: missing ${missing}`;
       jams.push({ id: deployKey(j.id), line: line.name, kind: "deploy", job: j.id, ...(j.delivery?.url && { url: j.delivery.url }), text, detail: `merge commit ${deploy.commit ?? "unknown"}; the issue stays open` });
     }
-    if (j.status === "failed" && (j.finishedAt ?? j.updatedAt) >= since) {
+    if (j.status === "failed" && !endedElsewhere(j) && (j.finishedAt ?? j.updatedAt) >= since) {
       const detail = [`checkpoint ${j.checkpoint}, ${j.attempt} attempt${j.attempt === 1 ? "" : "s"}${j.spec ? "" : ", no spec"}`, j.feedback ? `last feedback:\n${j.feedback.slice(0, FEEDBACK_CHARS)}` : ""].filter(Boolean).join("\n");
       jams.push({ id: `job:${j.id}`, line: line.name, kind: "failed-job", job: j.id, text: `${jobName(j)} failed: ${j.reason ?? "no reason"}`, detail });
     } else if (j.status === "waiting") {

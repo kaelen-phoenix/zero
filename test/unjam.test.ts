@@ -12,6 +12,7 @@ import { readTrain } from "../src/line/train.js";
 import { scoutSpent } from "../src/line/scout.js";
 import { busyRetryKey, networkRetryKey, SPEC_REFUSAL } from "../src/line/runner.js";
 import { recordSelfUpdate } from "../src/self-update.js";
+import { endedOn } from "../src/line/finish.js";
 import { collectJams, readDiagnosis, resendAfterCapability, unjamKey, unjamLine, unjamPass, unjamResentKey, unjamRetriedKey, unjamUrgentKey, urgentUnjamPass } from "../src/line/unjam.js";
 import { cleanupKey } from "../src/line/cleanup.js";
 import { formatStatus } from "../src/format.js";
@@ -90,6 +91,15 @@ describe("collecting jams", () => {
     expect(jams.find((j) => j.kind === "failed-job")).toMatchObject({ id: `job:${failed.id}`, job: failed.id });
     expect(jams.find((j) => j.kind === "failed-job")!.text).toContain("verify falló");
     expect(jams.find((j) => j.kind === "pull-request")).toMatchObject({ id: `pr:${pr.id}`, conflict: true, url: "https://github.com/acme/tienda/pull/7" });
+  });
+
+  it("takes a local failure but not a copy ended elsewhere", () => {
+    const { ctx } = factory();
+    const elsewhere = failedJob(ctx, endedOn("M"));
+    const local = failedJob(ctx, "boom");
+    const ids = collectJams(ctx, ctx.config.lines[0]!, at(3)).filter((j) => j.kind === "failed-job").map((j) => j.id);
+    expect(ids).toEqual([`job:${local.id}`]);
+    expect(ids).not.toContain(`job:${elsewhere.id}`);
   });
 
   it("leaves out stopped jobs and old failures", () => {
