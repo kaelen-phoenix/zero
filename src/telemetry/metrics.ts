@@ -4,6 +4,8 @@ import type { SpanRow, Store } from "../state/store.js";
 /** Span names the metrics are derived from. */
 export const AGENT_SPAN = "gen_ai.invoke_agent";
 export const APPROVAL_SPAN = "zero.approval";
+/** How long before a period an approval may have started and still count when it ends inside it. */
+const APPROVAL_LOOKBACK_MS = 30 * 24 * 3_600_000;
 
 export interface EngineMetrics {
   calls: number;
@@ -131,7 +133,7 @@ export function computeMetrics(store: Store, from: Date, to: Date = new Date()):
 
   const durations = finished.filter((j) => j.status !== "stopped").map((j) => (Date.parse(j.finishedAt!) - Date.parse(j.createdAt)) / 60_000);
   const waits = store
-    .spansSince(APPROVAL_SPAN, new Date(0))
+    .spansSince(APPROVAL_SPAN, new Date(from.getTime() - APPROVAL_LOOKBACK_MS))
     .filter((s) => s.end && Date.parse(s.end) >= from.getTime() && Date.parse(s.end) <= to.getTime())
     .map((s) => (Date.parse(s.end!) - Date.parse(s.start)) / 60_000);
 

@@ -286,6 +286,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS jobs_line ON jobs(line, status);
+CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at);
 CREATE TABLE IF NOT EXISTS spans (
   id TEXT PRIMARY KEY,
   job_id TEXT,
@@ -298,6 +299,7 @@ CREATE TABLE IF NOT EXISTS spans (
 );
 CREATE INDEX IF NOT EXISTS spans_job ON spans(job_id, start);
 CREATE INDEX IF NOT EXISTS spans_name ON spans(name, start);
+CREATE INDEX IF NOT EXISTS spans_start ON spans(start);
 CREATE TABLE IF NOT EXISTS egress (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
