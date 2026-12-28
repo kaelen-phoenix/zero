@@ -22,6 +22,7 @@ import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
+import { DEFAULT_UI_GLOBS, reportInside, touchesUi, UI_UNAVAILABLE_BLOCK, uiBlock, uiRequest, UiReportSchema } from "./ui.js";
 import { baseRules, blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
 import { publicText } from "../public-text.js";
 import {
@@ -1200,6 +1201,52 @@ async function buildLoop(
       dependencyData = dependencyBlock(checked);
     }
 
+    // The ui station: opens the interface the change touched, only when the line turned it on and the diff matches.
+    let uiData: string | undefined;
+    if (line.stations?.ui) {
+      const globs = line.stations.ui.globs ?? DEFAULT_UI_GLOBS;
+      if (!touchesUi(changedCode(), globs)) {
+        tracer.start("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }).end("ok", { "zero.skipped": true });
+      } else {
+        const shots = join(deps.home.jobs, jobId, "ui");
+        await mkdir(shots, { recursive: true });
+        const report = await tracer.within("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }, async (span) => {
+          let switched = 0;
+          for (let tryNo = 1; tryNo <= 2; tryNo++) {
+            const choice = choose(deps, "review");
+            const run = await deps.runAgent({
+              station: "review",
+              line: line.name,
+              cwd: copy.cwd,
+              schema: UiReportSchema,
+              signal,
+              engine: engineOf(choice),
+              maxBudgetUsd: callCap(deps, store.getJob(jobId)!, choice),
+              trace: { tracer, jobId, parentId: span.id },
+              prompt: [requestBlock(job), `## Specification\n${contract}`, uiRequest(copy.base, shots)].join("\n\n"),
+            });
+            addCost(run.costUsd);
+            if (copy.hasChanges()) {
+              log.warn("ui modified the work copy; discarding", { job: jobId });
+              copy.discardChanges();
+            }
+            if (!signal.aborted && goesOn(deps, run, "review", switched)) {
+              switched++;
+              tryNo--;
+              continue;
+            }
+            if (engineOut(run)) attemptSpan.end("error", { "error.message": "engine quota or credit used up" });
+            quotaStop(run);
+            if (signal.aborted) return undefined;
+            if (run.ok && run.output && reportInside(run.output, shots)) return run.output;
+          }
+          return undefined;
+        });
+        if (signal.aborted) throw new Interrupted(reasonOf(signal));
+        uiData = report ? uiBlock(report) : UI_UNAVAILABLE_BLOCK;
+      }
+    }
+
     // Opengrep on what the change added, with the line's own rules: data for security, never a failure.
     let codeData: string | undefined;
     if (line.checkCode) {
@@ -1262,7 +1309,7 @@ async function buildLoop(
             maxBudgetUsd: callCap(deps, store.getJob(jobId)!, choice),
             trace: { tracer, jobId, parentId: span.id },
             // The dependency check's data goes to security alone.
-            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, station === "security" && !agent && codeData, ask].filter(Boolean).join("\n\n"),
+            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, station === "security" && !agent && codeData, station === "review" && !agent && uiData, ask].filter(Boolean).join("\n\n"),
           });
           addCost(run.costUsd);
           // Every check is read-only: whatever the engine wrote is discarded.
