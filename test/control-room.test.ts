@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANDON_KEY, CONTROL_STATIONS, controlRoomView, DAEMON_KEY, type FactoryContext } from "../src/app.js";
 import { quotaAttrs } from "../src/agent.js";
 import type { QuotaReport } from "../src/engines/index.js";
@@ -208,6 +208,43 @@ describe("control room alerts", () => {
   it("is empty with nothing wrong", () => {
     const { ctx } = factory();
     expect(controlRoomView(ctx, NOON).alerts).toEqual([]);
+  });
+});
+
+describe("control room reads only the window's jobs", () => {
+  it("jobsTouchedSince keeps recent, recently finished and open jobs", () => {
+    const { ctx, clock } = factory();
+    const old = job(ctx, clock, ago(10 * 24 * HOUR), "delivered");
+    const recent = job(ctx, clock, ago(HOUR), "queued");
+    const finished = job(ctx, clock, ago(5 * 24 * HOUR), "delivered", "tienda", 5 * 24 * HOUR - HOUR);
+    const open = job(ctx, clock, ago(5 * 24 * HOUR), "running");
+    const ids = ctx.store.jobsTouchedSince(ago(24 * HOUR)).map((j) => j.id);
+    expect(ids).toEqual([finished.id, open.id, recent.id]);
+    expect(ids).not.toContain(old.id);
+  });
+
+  it("does not list all history nor load an old job", () => {
+    const { ctx, clock } = factory();
+    const old = job(ctx, clock, ago(5 * 24 * HOUR), "delivered");
+    const recent = job(ctx, clock, ago(HOUR), "delivered");
+    const list = vi.spyOn(ctx.store, "listJobs");
+    const get = vi.spyOn(ctx.store, "getJob");
+    const v = controlRoomView(ctx, NOON);
+    expect(list.mock.calls.some(([f]) => f?.limit === -1 && !f.status)).toBe(false);
+    expect(get.mock.calls.some(([id]) => id === old.id)).toBe(false);
+    expect([...v.events, ...v.decisions].some((e) => e.job === old.id)).toBe(false);
+    expect(v.events.some((e) => e.job === recent.id)).toBe(true);
+  });
+
+  it("keeps the line of a recent span of a pre-window job", () => {
+    const { ctx, clock } = factory();
+    const j = job(ctx, clock, ago(3 * 24 * HOUR), "delivered", "blog");
+    span(ctx, { name: "zero.station.build", jobId: j.id, start: ago(2 * HOUR).toISOString() });
+    span(ctx, { name: "zero.attempt", jobId: j.id, start: ago(2 * HOUR).toISOString() });
+    const v = controlRoomView(ctx, NOON);
+    expect(v.events).toHaveLength(1);
+    expect(v.events[0]).toMatchObject({ kind: "station", job: j.id, line: "blog" });
+    expect(v.series.find((s) => s.line === "blog")!.attempts[21]).toBe(1);
   });
 });
 
