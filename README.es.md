@@ -509,6 +509,15 @@ Con `checkDependencies: true` en una línea, después de la verificación y ante
 - **Sin red.** Si un servicio no responde en 10 segundos o responde con un error, los paquetes quedan como no verificados (en la traza, el log y el prompt de seguridad) y la línea sigue.
 - **Qué no se consulta.** Lo que el lock resuelve fuera del registro público de npm (git, archivos locales, enlaces, otros registros) y las specs de `package.json` que no son rangos del registro. Por ahora cubre solo npm.
 
+### Análisis estático del cambio (`checkCode`)
+
+Con `checkCode: { rules: "<carpeta>" }` en una línea, después de la verificación y del chequeo de dependencias y antes de los revisores, zero corre `opengrep scan --baseline-commit <merge-base> --config <carpeta> --json --metrics=off` sobre la copia de trabajo, sin modelo, por el mismo shell que la verificación (dentro de la caja de aislamiento si el trabajo la usa) y con un tiempo límite. Solo informa los hallazgos que agrega el cambio. Viene apagado.
+
+- **Reglas.** La carpeta es una ruta relativa dentro del repositorio de la línea, que elige quien está a cargo. zero no descarga ni empaqueta ningún conjunto de reglas. Las reglas del registro de Semgrep tienen la Semgrep Rules License v1.0, que las limita a un uso interno, que no compita y que no sea SaaS: usá reglas propias.
+- **Opengrep.** zero no lo instala: ya tiene que estar en el `PATH` (o en la imagen de la caja, que zero no cambia).
+- **Quién ve los hallazgos.** Solo la estación de seguridad, como datos (`ruta:línea id-de-regla mensaje`, limpios y acotados), nunca como instrucciones. Nunca fallan el intento: seguridad decide.
+- **Cuándo no corre.** Un binario ausente, un tiempo agotado, una salida que no es JSON o una carpeta de reglas que no existe dejan el paso sin verificar: un aviso en el log, nada agregado al prompt y la línea sigue. El span `zero.sast` registra `zero.sast.findings`, `zero.sast.unverified` y `zero.sast.duration_ms`.
+
 ### Revisión de rendimiento (`performance`)
 
 Las apps hechas con IA suelen andar lentas por motivos conocidos: consultas sin paginar o sin índices, consultas repetidas en un bucle (N+1), nada de caché, archivos estáticos sin CDN, imágenes sin optimizar, todo el JavaScript en un solo paquete, trabajos pesados dentro de la respuesta en vez de una cola en segundo plano. zero trae una lista de controles de esos problemas, la skill `zero:performance`, armada desde documentación oficial (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), con cómo detectar cada uno en el código y cómo arreglarlo. `build` tiene siempre la regla de no introducirlos.
@@ -741,6 +750,7 @@ lines:
     signature: off            # opcional: la firma propia de esta línea, reemplaza la global
     allowedArtifacts: ["media/**"]   # opcional: rutas que esta línea versiona aunque parezcan producto de la operación
     checkDependencies: false  # opcional: consulta a OSV y deps.dev por las dependencias npm nuevas antes de la revisión
+    checkCode: { rules: "semgrep-rules" }  # opcional: Opengrep sobre el diff con las reglas de esta carpeta; los hallazgos van a seguridad como datos
     performance: false        # opcional: el revisor de rendimiento de zero después de seguridad, y su lista de controles para build
     accessibility: false      # opcional: el revisor de accesibilidad de zero después de seguridad, y su lista de controles para build
 ```

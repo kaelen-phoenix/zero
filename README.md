@@ -509,6 +509,15 @@ With `checkDependencies: true` on a line, after verify and before review zero lo
 - **Without network.** If a service does not answer within 10 seconds or answers with an error, the packages stay as not verified (in the trace, the log and the security prompt) and the line goes on.
 - **What is not asked about.** What the lock resolves outside the public npm registry (git, local files, links, other registries) and `package.json` specs that are not registry ranges. For now it covers only npm.
 
+### Static analysis of the change (`checkCode`)
+
+With `checkCode: { rules: "<folder>" }` on a line, after verify and the dependency check and before the reviewers, zero runs `opengrep scan --baseline-commit <merge-base> --config <folder> --json --metrics=off` on the work copy, with no model, through the same shell as verify (inside the isolation box when the job uses it) and with a time limit. Only the findings the change adds are reported. It is off by default.
+
+- **Rules.** The folder is a relative path inside the line's repository, chosen by the person in charge. zero does not download or bundle any rule set. Rules from the Semgrep registry carry the Semgrep Rules License v1.0, which limits them to internal, non-competing, non-SaaS use: use your own rules.
+- **Opengrep.** zero does not install it: it must already be on the `PATH` (or in the box image, which zero does not change).
+- **Who sees the findings.** Only the security station, as data (`path:line rule-id message`, cleaned and capped), never as instructions. They never fail the attempt: security decides.
+- **When it does not run.** A missing binary, a timeout, output that is not JSON or a rules folder that does not exist leave the step unverified: a warning in the log, nothing added to the prompt and the line goes on. The `zero.sast` span records `zero.sast.findings`, `zero.sast.unverified` and `zero.sast.duration_ms`.
+
 ### Performance review (`performance`)
 
 Apps built with AI tend to be slow for known reasons: queries without pagination or indexes, queries repeated in a loop (N+1), no caching, static files without a CDN, unoptimized images, all the JavaScript in a single bundle, heavy work inside the request instead of a background queue. zero ships a checklist of those problems, the `zero:performance` skill, built from official documentation (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), with how to detect each one in the code and how to fix it. `build` always has the rule not to introduce them.
@@ -742,6 +751,7 @@ lines:
     signature: off            # optional: this line's own signature, replaces the global one
     allowedArtifacts: ["media/**"]   # optional: paths this line versions though they look like operation output
     checkDependencies: false  # optional: ask OSV and deps.dev about new npm dependencies before review
+    checkCode: { rules: "semgrep-rules" }  # optional: Opengrep on the diff with this folder's rules; findings go to security as data
     performance: false        # optional: zero's performance reviewer after security, and its checklist for build
     accessibility: false      # optional: zero's accessibility reviewer after security, and its checklist for build
 ```
