@@ -36,6 +36,9 @@ const stationSchema = (defaults: { maxTurns: number; timeoutMinutes: number }) =
 const LineSkillsSchema = z.object({ skills: z.array(z.string().min(1)).default([]) }).strict();
 
 /** Research also names which of its skills are business ones; names not in `skills` are ignored, so a removed skill never breaks the file. */
+/** The ui station: opt-in per line; it runs only when the change touches files matching `globs` (absent: the default interface files). */
+const UiLineSchema = z.object({ globs: z.array(z.string().min(1)).min(1).optional() }).strict();
+
 const ResearchLineSchema = z.object({ skills: z.array(z.string().min(1)).default([]), business: z.array(z.string().min(1)).default([]) }).strict();
 
 /** `propose`: proposals wait for the owner; `build`: built but left unintegrated; `auto`: built and integrated. */
@@ -416,7 +419,7 @@ export const LineSchema = z.object({
     .optional(),
   /** Per-agent additions for this line only; unknown agents are refused. */
   stations: z
-    .object({ spec: LineSkillsSchema, build: LineSkillsSchema, review: LineSkillsSchema, security: LineSkillsSchema, reply: LineSkillsSchema, scout: LineSkillsSchema, research: ResearchLineSchema, unjam: LineSkillsSchema, recruit: LineSkillsSchema })
+    .object({ spec: LineSkillsSchema, build: LineSkillsSchema, review: LineSkillsSchema, security: LineSkillsSchema, reply: LineSkillsSchema, scout: LineSkillsSchema, research: ResearchLineSchema, unjam: LineSkillsSchema, recruit: LineSkillsSchema, ui: UiLineSchema })
     .partial()
     .strict()
     .optional(),
