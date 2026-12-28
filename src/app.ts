@@ -1025,7 +1025,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const { merges, outages, billing } = mergeViews(ctx);
   const installFreshness = readInstallFreshness(ctx.store);
   const byHand = packagesToApplyByHand(ctx, now);
-  const remote = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), process.platform, now);
+  const remote = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), process.platform, now, ctx.config.keepAwake !== "off");
   const failoverWarnings = ctx.config.loadedPackages?.stations.flatMap((st) => failoverView(ctx, st, readMachines(ctx.store) ?? [])?.warning ?? []) ?? [];
   return {
     level: effectiveLevel(ctx.config, box.availability),
@@ -2411,7 +2411,7 @@ const REMOTE_RISK = "Riesgo: una sesión abierta da a quien llegue a ella el acc
 
 /** The remote session's state in the person's words: what `zero remoto status` and the chat tool say. */
 export function remoteSessionText(ctx: Pick<FactoryContext, "config" | "store">, now = new Date(), platform: NodeJS.Platform = process.platform): string {
-  const view = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), platform, now);
+  const view = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), platform, now, ctx.config.keepAwake !== "off");
   if (!view) return "La sesión remota está apagada. Encendela con `zero remoto on`.";
   return [...view.lines, REMOTE_RISK].join("\n");
 }
