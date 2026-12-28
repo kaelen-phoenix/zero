@@ -60,8 +60,82 @@ describe("credential assignments", () => {
   });
 });
 
+describe("prefixed credential keys", () => {
+  it.each(["GITHUB_TOKEN=", "client_secret=", "MY_API_KEY: ", "accessToken=", "x-api-key: "])("hides only the value after %s", (before) => {
+    const line = (value: string) => `use ${before}${value} to connect`;
+    expect(redact(line(PLAIN_VALUE))).toBe(line(REDACTED));
+  });
+
+  it("hides two secrets on one line", () => {
+    const line = (a: string, b: string) => `A_TOKEN=${a} B_SECRET=${b}`;
+    expect(redact(line(PLAIN_VALUE, "other.value.456"))).toBe(line(REDACTED, REDACTED));
+  });
+});
+
+describe("serialised credentials", () => {
+  it.each([["compact", undefined], ["indented", 2]])("hides the quoted values of %s JSON and keeps it valid", (_, indent) => {
+    const json = (value: string) => JSON.stringify({ password: value, name: "harmless value", client_secret: value }, null, indent);
+    expect(redact(json(PLAIN_VALUE))).toBe(json(REDACTED));
+  });
+
+  it("leaves unquoted JSON values unchanged", () => {
+    const nested = '{"a":'.repeat(4) + '{"token":null}' + "}".repeat(4);
+    for (const text of ['{"token":12345678}', nested]) {
+      JSON.parse(text);
+      expect(redact(text)).toBe(text);
+    }
+  });
+
+  it("hides an assignment inside a serialised string", () => {
+    const json = (value: string) => JSON.stringify({ command: `run token="${value}" now` });
+    expect(redact(json(PLAIN_VALUE))).toBe(json(REDACTED));
+  });
+
+  it("hides a value in JSON serialised twice", () => {
+    const json = (value: string) => JSON.stringify(JSON.stringify({ password: value }));
+    expect(redact(json(PLAIN_VALUE))).toBe(json(REDACTED));
+  });
+
+  it("keeps the JSON valid when the value ends in a backslash", () => {
+    const json = (value: string) => JSON.stringify({ command: `password=${value}\\` });
+    expect(redact(json(PLAIN_VALUE))).toBe(json(REDACTED));
+  });
+});
+
+describe("redaction time", () => {
+  const LENGTH = 200_000;
+  const fill = (part: string) => part.repeat(Math.ceil(LENGTH / part.length)).slice(0, LENGTH);
+  const timed = (text: string) => {
+    const start = performance.now();
+    const out = redact(text);
+    expect(performance.now() - start).toBeLessThan(1000);
+    return out;
+  };
+
+  // Compared with a boolean, so a failure does not print 200,000 characters.
+  it.each([
+    ["a repeated letter", fill("a")],
+    ["repeated token", fill("token")],
+    ["repeated a-", fill("a-")],
+    ["token and spaces", "token" + " ".repeat(LENGTH - 5)],
+    ["token and backslashes", "token" + "\\".repeat(LENGTH - 5)],
+  ])("stays linear on %s without a separator", (_, text) => {
+    expect(timed(text) === text).toBe(true);
+  });
+
+  it("stays linear on a long assigned value", () => {
+    expect(timed("token=" + "a".repeat(LENGTH)) === "token=[REDACTED]").toBe(true);
+    timed("token=" + "\\".repeat(LENGTH) + '"');
+  });
+});
+
 describe("harmless text", () => {
   it.each([
+    ["a counter in camel case", "maxTokens: 12345678"],
+    ["a counter in snake case", "token_count: 12345678"],
+    ["a 7-character value after a prefixed key", `GITHUB_TOKEN=${"v".repeat(7)}`],
+    ["a 7-character JSON value", JSON.stringify({ password: "v".repeat(7) })],
+    ["a 7-character value between escaped quotes", `token=\\"${"v".repeat(7)}\\"`],
     ["a 7-character value", `token: ${"v".repeat(7)}`],
     ["a quoted 7-character value", `api_key="${"v".repeat(7)}"`],
     ["a sentence without secrets", "The build finished and every test passed."],
@@ -69,6 +143,15 @@ describe("harmless text", () => {
     expect(redact(text)).toBe(text);
     expect(findSecret(text)).toBeUndefined();
   });
+});
+
+it.each([
+  ["a prefixed key", `GITHUB_TOKEN=${PLAIN_VALUE}`],
+  ["a JSON key", JSON.stringify({ password: PLAIN_VALUE })],
+  ["escaped quotes", `token=\\"${PLAIN_VALUE}\\"`],
+])("findSecret does not reject an assignment with %s", (_, text) => {
+  expect(redact(text)).toContain(REDACTED);
+  expect(findSecret(text)).toBeUndefined();
 });
 
 it("this file holds no literal that looks like a credential", () => {

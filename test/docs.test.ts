@@ -246,6 +246,13 @@ describe("documentation up to date", () => {
     expect(section(es, "## Desarrollo")).toContain("docs/agents/");
   });
 
+  it("names the assignment forms the redactor recognises in the guide for agents", () => {
+    const entry = read("docs/agents/core.md").split("\n").find((l) => l.startsWith("- `src/secrets.ts`"));
+    for (const form of ["GITHUB_TOKEN=", "client_secret=", '"password": "..."', "escaped quotes", "needs a quoted value"]) {
+      expect(entry).toContain(form);
+    }
+  });
+
   it("lists nothing as upcoming that already exists", () => {
     const upcoming = [
       section(es, "## Próximas etapas"), section(es, "## Hacia dónde va"),

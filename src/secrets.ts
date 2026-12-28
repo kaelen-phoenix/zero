@@ -16,8 +16,15 @@ const PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
-/** `password: hunter2`, `api_key="..."`: only the value is a secret. */
-const ASSIGNMENT = /\b(password|passwd|secret|token|api[_-]?key)(\s*[:=]\s*["']?)([^\s"']{8,})/gi;
+const MIN_VALUE_LENGTH = 8;
+
+/**
+ * `password: hunter2`, `GITHUB_TOKEN=...`, `"password": "..."`, `token=\"...\"`: only the
+ * value is a secret. A key prefix stays outside the match, which keeps it as
+ * written and the search linear. A quoted key needs a quoted value: hiding a
+ * bare one (`{"token":12345678}`) would take the closing brace with it.
+ */
+const ASSIGNMENT = /(password|passwd|secret|token|api[_-]?key)(\\*["']\s*[:=]\s*\\*["']|\s*[:=]\s*(?:\\*["'])?)([^\s"']{8,})/gi;
 
 export const REDACTED = "[REDACTED]";
 
@@ -32,5 +39,11 @@ export function findSecret(text: string): string | undefined {
 export function redact(text: string): string {
   let out = text;
   for (const pattern of PATTERNS) out = out.replace(pattern, REDACTED);
-  return out.replace(ASSIGNMENT, (_, key, sep) => `${key}${sep}${REDACTED}`);
+  return out.replace(ASSIGNMENT, (match: string, key: string, sep: string, value: string, offset: number, whole: string) => {
+    // Backslashes right before a quote escape it: they are not part of the value.
+    const next = whole[offset + match.length];
+    let end = value.length;
+    if (next === '"' || next === "'") while (end > 0 && value[end - 1] === "\\") end--;
+    return end < MIN_VALUE_LENGTH ? match : `${key}${sep}${REDACTED}${value.slice(end)}`;
+  });
 }
