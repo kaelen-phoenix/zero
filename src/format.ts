@@ -543,6 +543,13 @@ export function installLine(r: InstallFreshness, now = new Date()): string {
   return `Instalación atrasada: ${parts.join(" y ")} (revisado ${resetTime(r.checkedAt, now)}).`;
 }
 
+/** What to do about a late installed copy: `zero actualizar` for missing commits (and turning selfUpdate on when it is off), only a rebuild when that is all that is late; empty while up to date. */
+export function installAdvice(r: InstallFreshness | undefined, selfUpdateEnabled = false): string {
+  if (!installBehind(r)) return "";
+  if ((r.behind ?? 0) > 0) return `Corré \`zero actualizar\` para pasar ahora a la versión nueva${selfUpdateEnabled ? "." : ", o prendé `selfUpdate.enabled` en el archivo de la fábrica para que se actualice sola."}`;
+  return "Compilá con `npm run build` en la carpeta de zero y apagá la fábrica (`zero shutdown`) para que arranque con la versión nueva.";
+}
+
 /** Where a station with a list runs and how ready each backup is: "corre en pc-a (época 2) · respaldos: pc-b listo, pc-c no listo (falta X)". */
 export function failoverText(f: NonNullable<PackageList["packages"][number]["stations"][number]["failover"]>): string {
   const state = (m: (typeof f.machines)[number]) => (m.state === "ready" ? "listo" : m.state === "old" ? "versión vieja (no entiende concesiones)" : m.state === "silent" ? "no listo (sin latidos)" : `no listo${m.missing.length ? ` (falta ${m.missing.join(", ")})` : ""}`);
@@ -728,7 +735,11 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   if (s.research.runs[0]) out.push(`Última investigación a demanda: ${describeResearchRun(s.research.runs[0], now)}`);
   if (s.whenBusy.length) out.push(`Estaciones que corren aunque la fábrica esté ocupada: ${s.whenBusy.join(", ")}`);
   for (const l of keepAwakeLines(s.keepAwake)) out.push(l);
-  if (s.install) out.push(installLine(s.install, now));
+  if (s.install) {
+    out.push(installLine(s.install, now));
+    const advice = installAdvice(s.install, s.selfUpdateEnabled);
+    if (advice) out.push(advice);
+  }
   if (s.tunnel) out.push(tunnelLine(s.tunnel, now));
   if (s.cleanups.length) out.push(`Limpiezas pendientes: ${s.cleanups.length} ${s.cleanups.length === 1 ? "copia" : "copias"} de trabajo (se reintenta en segundo plano)`);
   for (const o of s.outages) out.push(outageLine(o));
