@@ -129,17 +129,21 @@ describe("tracing and metrics", () => {
 
   it("uses the date indexes and reopens idempotently", () => {
     const path = join(tempDir(), "state.db");
-    new Store(path);
+    new Store(path).close();
     const store = new Store(path);
-    const plan = (sql: string) => (store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("x") as { detail: string }[]).map((r) => r.detail).join("\n");
-    const jobs = plan("SELECT * FROM jobs WHERE finished_at >= ? ORDER BY finished_at");
-    expect(jobs).toContain("jobs_finished");
-    expect(jobs).not.toMatch(/SCAN jobs/);
-    const spans = plan("SELECT * FROM spans WHERE start >= ? ORDER BY start, rowid");
-    expect(spans).toContain("spans_start");
-    expect(spans).not.toMatch(/SCAN spans/);
-    const n = store.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('jobs_finished','spans_start')").get() as { n: number };
-    expect(n.n).toBe(2);
+    try {
+      const plan = (sql: string) => (store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("x") as { detail: string }[]).map((r) => r.detail).join("\n");
+      const jobs = plan("SELECT * FROM jobs WHERE finished_at >= ? ORDER BY finished_at");
+      expect(jobs).toContain("jobs_finished");
+      expect(jobs).not.toMatch(/SCAN jobs/);
+      const spans = plan("SELECT * FROM spans WHERE start >= ? ORDER BY start, rowid");
+      expect(spans).toContain("spans_start");
+      expect(spans).not.toMatch(/SCAN spans/);
+      const n = store.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('jobs_finished','spans_start')").get() as { n: number };
+      expect(n.n).toBe(2);
+    } finally {
+      store.close();
+    }
   });
 
   it("treats a daily limit of 0 as free engines only", () => {
