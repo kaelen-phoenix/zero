@@ -1,0 +1,12 @@
+# Tasks
+
+## 1. Implementación
+
+- [ ] 1.1 Create openspec/changes/zero-7d07b61e/ with proposal.md, tasks.md and specs/production-line/spec.md (requirements in Spanish prose with MUST/SHALL, as in existing changes); run `npx openspec validate --all`.
+- [ ] 1.2 In src/config.ts add to the line schema `checkCode: z.object({ rules: z.string().min(1) }).optional()` with a refine rejecting absolute paths and `..` segments, and a doc comment; add "checkCode" to the Omit list in lineFromRepo (src/init.ts:54) if the type requires it.
+- [ ] 1.3 Create src/line/code-scan.ts: constants (SCAN_TIMEOUT_MS, MAX_FINDINGS, MAX_FIELD), `buildScanCommand(rules, mergeBase)` with shell quoting, `parseScan(output)` reading opengrep JSON `results[]` (check_id, path, start.line, extra.message, extra.severity) defensively, `runCodeScan(shell, copy, {rules})` that resolves merge-base with tryGit, checks the rules folder exists, and returns { findings, unverified } never throwing, and `codeBlock(findings)` framed as data (like dependencyBlock) with cleaned and capped fields and undefined when empty.
+- [ ] 1.4 In src/line/runner.ts extend the Shell type's station to include "scan" (check that box.shell and sh accept the label), and after the dependency step add a `zero.sast` span (attrs zero.station sast, zero.sast.findings, zero.sast.unverified, zero.sast.duration_ms) that runs the scan only if line.checkCode, discards work-copy changes after it, throws Interrupted if the signal aborted, logs a warning when unverified, and stores `codeData = codeBlock(...)`.
+- [ ] 1.5 In the reviewers prompt at runner.ts (~line 1247) add `station === "security" && !agent && codeData` next to dependencyData.
+- [ ] 1.6 Tests: test/code-scan.test.ts for command building and quoting, parsing, cleaning/capping, empty and malformed output; extend test/runner.test.ts (patterned on the checkDependencies tests ~line 802) with a fake shell for: off by default, findings reach only the security prompt, findings do not fail the attempt, missing binary (127), timeout, missing rules folder, span attributes, box path; extend config tests for checkCode parsing.
+- [ ] 1.7 Document: a bullet in docs/agents/production-line.md, a section plus the `checkCode` line in the config example in README.md and README.es.md (same structure and code blocks), noting that Opengrep must already be on PATH (or in the box), that the box image is not changed, and the Semgrep Rules License caveat for registry rules.
+- [ ] 1.8 Run npm run typecheck, npm test, npx openspec validate --all.
