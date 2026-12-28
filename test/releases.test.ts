@@ -175,6 +175,49 @@ describe("zero liberar", () => {
     expect(tags()).toEqual([`${expected} ${first}`]);
   });
 
+  it("takes the version of package.json when it is higher than the newest release", async () => {
+    const { repo, first, tag, tags } = published();
+    tag("v0.2.3", first);
+    writeTree(repo, { "package.json": '{"version":"0.3.0"}\n' });
+    gitIn(repo, "commit", "-qam", "sube");
+    gitIn(repo, "push", "-q", "origin", "main");
+    const second = gitIn(repo, "rev-parse", "HEAD");
+    const r = await release(repo, [second]);
+    expect(r.released).toBe(true);
+    expect(r.said).not.toContain("Aviso");
+    expect(tags()).toEqual([`v0.2.3 ${first}`, `v0.3.0 ${second}`]);
+  });
+
+  it.each([["0.4.2", "v1.2.1"], ["1.2.0", "v1.2.1"]])("uses the next patch when package.json says %s, and warns", async (declared, expected) => {
+    const { repo, first, tag, merged, tags } = published({ "package.json": `{"version":"${declared}"}\n` });
+    tag("v1.2.0", first);
+    const second = merged("dos");
+    const r = await release(repo, [second]);
+    expect(r.released).toBe(true);
+    expect(tags()).toContain(`${expected} ${second}`);
+    if (declared === "1.2.0") expect(r.said).toContain(`dice ${declared}`);
+    else expect(r.said).toMatch(new RegExp(`Aviso: .*${declared}.*${expected}`));
+  });
+
+  it("warns for an explicit version that differs, and still pushes it", async () => {
+    const { repo, tags, first } = published();
+    const r = await release(repo, ["2.0.0"]);
+    expect(r.said).toMatch(/Aviso: .*0\.4\.2.*v2\.0\.0/);
+    expect(tags()).toEqual([`v2.0.0 ${first}`]);
+  });
+
+  it("does not warn when the tag matches, nor without a valid package.json", async () => {
+    const same = published();
+    expect((await release(same.repo, ["0.4.2"])).said).not.toContain("Aviso");
+    const none = published({ "package.json": "{" });
+    const first = none.first;
+    none.tag("v1.0.0", first);
+    const second = none.merged("dos");
+    const r = await release(none.repo, [second]);
+    expect(none.tags()).toContain(`v1.0.1 ${second}`);
+    expect(r.said).not.toContain("Aviso");
+  });
+
   it("uses the remote and branch of selfUpdate", async () => {
     const { repo, bare, first, merged, tags } = published();
     gitIn(repo, "remote", "rename", "origin", "arriba");
