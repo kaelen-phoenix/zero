@@ -1,13 +1,18 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createAgentRunner, runHere } from "../src/agent.js";
 import { parseFactory } from "../src/config.js";
 import { resolveEngine, type Engine, type EngineRequest } from "../src/engines/index.js";
 import { beingGuarded, runGuarded } from "../src/readonly-guard.js";
 import { cleanup, gitIn, gitRepo, tempDir, writeTree } from "./helpers.js";
+
+// Snapshots are swept by name after each test: a temporary folder of this file's own keeps the calls of other files out of the sweep.
+const ownTmp = mkdtempSync(join(tmpdir(), "zero-guard-tests-"));
+for (const key of ["TMP", "TEMP", "TMPDIR"]) process.env[key] = ownTmp;
+afterAll(() => rmSync(ownTmp, { recursive: true, force: true }));
 
 // spawn runs without a shell, so a fake `.cmd` on PATH would not start on Windows: `codex` is redirected to a node process.
 const fake = vi.hoisted(() => ({ script: "", runs: [] as string[][] }));
@@ -19,6 +24,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     spawn: (bin: string, args: string[], options: object) => {
       // By its name alone: where codex is installed, zero starts it by its full path.
       if (!/(^|[\\/])codex(\.(com|exe))?$/i.test(bin)) return real.spawn(bin, args, options);
+      if (args[0] === "--version") return real.spawn(process.execPath, ["-e", `console.log("codex-cli 0.169.0")`], options);
       if (args[0] === "login") return real.spawn(process.execPath, ["-e", "process.exitCode = 1"], options);
       fake.runs.push(args);
       return real.spawn(process.execPath, ["-e", fake.script, "--", ...args], options);

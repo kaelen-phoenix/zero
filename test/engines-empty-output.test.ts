@@ -21,6 +21,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     // By their name alone: where those programs are installed, zero starts them by their full path.
     spawn: (bin: string, args: string[], options: object) => {
       const name = /(^|[\\/])(agy|codex)(\.(com|exe))?$/i.exec(bin)?.[2]?.toLowerCase();
+      if (name === "codex" && args[0] === "--version") return real.spawn(process.execPath, ["-e", `console.log("codex-cli 0.169.0")`], options);
       if (name === "codex" && args[0] === "login") {
         fake.logins++;
         return fake.loginMissing ? real.spawn("zero-no-such-program", args, options) : real.spawn(process.execPath, ["-e", fake.login, "--", ...args], options);

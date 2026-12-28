@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CustomEngine } from "../config.js";
 import { killTree } from "../leftovers.js";
 import { spawnTarget } from "../shell.js";
 import { acpEngine } from "./acp.js";
+import { CODEX_MIN_VERSION } from "./sign-in.js";
 import { toStrictSchema, withoutOptionalNulls } from "./codex-schema.js";
 import type { Engine, EngineRequest, EngineResult, QuotaReport, QuotaWindow } from "./types.js";
 
@@ -258,7 +259,34 @@ async function codexSession(req: EngineRequest, cwd: string): Promise<QuotaRepor
   }
 }
 
-export function codexInvocation(req: EngineRequest, files: { lastMessage: string; schema?: string }, sandbox: "on" | "off" = "on"): Invocation {
+/** The reasoning effort of every call: without the user's config, Codex would otherwise pick its own. */
+export const CODEX_REASONING_EFFORT = "medium";
+const CODEX_AUTH_STORES = new Set(["file", "keyring", "auto"]);
+
+/** The top-level `cli_auth_credentials_store` of a Codex config.toml, only when it is file, keyring or auto. */
+export function codexAuthStore(toml: string): string | undefined {
+  for (const line of toml.split(/\r?\n/)) {
+    if (/^\s*\[/.test(line)) return undefined;
+    const match = /^\s*cli_auth_credentials_store\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
+    if (match) {
+      const value = match[1] ?? match[2] ?? "";
+      return CODEX_AUTH_STORES.has(value) ? value : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Where the sign-in is stored, read from `<CODEX_HOME>/config.toml`; any failure means no answer. */
+async function codexAuthStoreOf(req: EngineRequest): Promise<string | undefined> {
+  const home = req.env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex");
+  try {
+    return codexAuthStore(await readFile(join(home, "config.toml"), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+export function codexInvocation(req: EngineRequest, files: { lastMessage: string; schema?: string }, sandbox: "on" | "off" = "on", { authStore }: { authStore?: string } = {}): Invocation {
   return {
     bin: "codex",
     args: [
@@ -266,9 +294,15 @@ export function codexInvocation(req: EngineRequest, files: { lastMessage: string
       "--json",
       "--skip-git-repo-check",
       "--ephemeral",
+      // Neither the user's config.toml nor any execpolicy rules change a station; `--trust` is never passed.
+      "--ignore-user-config",
+      "--ignore-rules",
       ...(sandbox === "off" ? ["--sandbox", "danger-full-access", "-c", "approval_policy=\"never\""] : ["--sandbox", req.access === "write" ? "workspace-write" : "read-only"]),
       // None of the user's MCP servers (zero's own chat server included) reaches a factory agent.
       "-c", "mcp_servers={}",
+      "-c", `model_reasoning_effort="${CODEX_REASONING_EFFORT}"`,
+      // The only setting of the user's config that is forwarded: without it a keyring sign-in looks signed out.
+      ...(authStore ? ["-c", `cli_auth_credentials_store="${authStore}"`] : []),
       "--output-last-message", files.lastMessage,
       ...(files.schema ? ["--output-schema", files.schema] : []),
       ...(req.model ? ["--model", req.model] : []),
@@ -276,6 +310,35 @@ export function codexInvocation(req: EngineRequest, files: { lastMessage: string
     ],
     stdin: fullPrompt(req),
   };
+}
+
+/** `codex --version` never holds a call for longer than this. */
+const CODEX_VERSION_TIMEOUT_MS = 10_000;
+
+/** The first X.Y.Z of `codex --version` (pre-release suffixes dropped), or undefined. */
+export function codexVersion(output: string): string | undefined {
+  return /\b(\d+)\.(\d+)\.(\d+)/.exec(output)?.slice(1, 4).map(Number).join(".");
+}
+
+/** Whether a version is CODEX_MIN_VERSION or newer, compared part by part as numbers. */
+export function codexVersionOk(version: string): boolean {
+  const have = version.split(".").map(Number);
+  const need = CODEX_MIN_VERSION.split(".").map(Number);
+  for (let i = 0; i < need.length; i++) {
+    if ((have[i] ?? 0) !== need[i]) return (have[i] ?? 0) > need[i]!;
+  }
+  return true;
+}
+
+/** Undefined when the installed codex is new enough; otherwise the refusal, with the version found. */
+async function codexOutdated(req: EngineRequest): Promise<EngineResult | undefined> {
+  // A codex that cannot start throws here the same error `codex exec` would.
+  const r = await runProcess({ bin: "codex", args: ["--version"] }, req.cwd, CODEX_VERSION_TIMEOUT_MS, req.signal, req.env);
+  if (r.cancelled) return { ok: false, text: "codex cancelled" };
+  const version = r.code === 0 ? codexVersion(r.stdout) : undefined;
+  if (version && codexVersionOk(version)) return undefined;
+  const found = version ?? "desconocida";
+  return { ok: false, text: `codex ${found} is older than ${CODEX_MIN_VERSION}, the version zero needs: update it`, outdated: found };
 }
 
 /** An answer that is not JSON stays as text, for the runner's validation to judge. */
@@ -297,11 +360,13 @@ async function runCodex(req: EngineRequest, sandbox: "on" | "off"): Promise<Engi
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   }
+  const outdated = await codexOutdated(req);
+  if (outdated) return outdated;
   const dir = await mkdtemp(join(tmpdir(), "zero-codex-"));
   try {
     const files = { lastMessage: join(dir, "last.txt"), schema: strict && join(dir, "schema.json") };
     if (files.schema) await writeFile(files.schema, JSON.stringify(strict));
-    const result = await execute("codex", codexInvocation(req, files, sandbox), req, {
+    const result = await execute("codex", codexInvocation(req, files, sandbox, { authStore: await codexAuthStoreOf(req) }), req, {
       // The answer is the last message; stdout is only the fallback when that file cannot be read.
       output: async (r) => (await readFile(files.lastMessage, "utf8").catch(() => codexAnswer(r.stdout))).trim(),
       failure: (r) => (r.stderr.trim() ? r.stderr : (codexError(r.stdout) ?? r.stdout)),

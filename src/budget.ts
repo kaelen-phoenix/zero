@@ -1,7 +1,7 @@
 import { AGENT_STATIONS, customAgentChain, stationChain, type ChainLink, type CustomAgent, type FactoryConfig, type StationName } from "./config.js";
 import { othersJobUsd, othersPlans, othersSpentSince } from "./coord/spend.js";
 import type { QuotaReport, QuotaWindow } from "./engines/index.js";
-import { signInHint } from "./engines/sign-in.js";
+import { minVersion, signInHint } from "./engines/sign-in.js";
 import type { SpanRow, Store } from "./state/store.js";
 import { AGENT_SPAN, dailyBudgetReached, spentToday, startOfDay } from "./telemetry/metrics.js";
 
@@ -26,6 +26,8 @@ export interface EngineBudget {
   until?: string;
   /** Why it is paused, for the owner. */
   reason?: string;
+  /** The version found, when it is paused for being older than zero needs. */
+  outdated?: string;
 }
 
 /** A station working with a replacement because its own engine is paused. */
@@ -97,16 +99,24 @@ function readings(store: Store, now: Date): Map<string, Reading> {
   return latest;
 }
 
-/** When each engine's latest call on this machine ended, if that call was refused because its session expired. */
-function signedOut(store: Store, now: Date): Map<string, Date> {
-  const latest = new Map<string, Date | undefined>();
+/** How an engine refused its latest call on this machine: its session expired, or it is older than zero needs (the version found). */
+interface Refusal {
+  at: Date;
+  outdated?: string;
+}
+
+/** When each engine's latest call on this machine ended, if the engine refused that call itself. */
+function refusals(store: Store, now: Date): Map<string, Refusal> {
+  const latest = new Map<string, Refusal | undefined>();
   for (const s of store.spansSince(AGENT_SPAN, new Date(now.getTime() - UNKNOWN_RESET_MS))) {
     const mark = s.attrs["zero.engine.signed_out"];
-    // Spans come in start order; a later call without the mark means the engine answers again.
-    latest.set(String(s.attrs["zero.engine"] ?? ""), mark === true || mark === 1 ? new Date(s.end ?? s.start) : undefined);
+    const outdated = s.attrs["zero.engine.outdated"];
+    const at = new Date(s.end ?? s.start);
+    // Spans come in start order; a later call without a mark means the engine answers again.
+    latest.set(String(s.attrs["zero.engine"] ?? ""), typeof outdated === "string" && outdated ? { at, outdated } : mark === true || mark === 1 ? { at } : undefined);
   }
-  const out = new Map<string, Date>();
-  for (const [engine, at] of latest) if (at) out.set(engine, at);
+  const out = new Map<string, Refusal>();
+  for (const [engine, refusal] of latest) if (refusal) out.set(engine, refusal);
   return out;
 }
 
@@ -192,14 +202,17 @@ function customAgentChains(config: BudgetConfig): ChainLink[][] {
  * ran out of credit, and once that engine's own spend today reaches the daily
  * dollar cap. With no reading here, another machine's plan may only pause it.
  */
-function engineBudget(store: Store, config: BudgetConfig, engine: string, all: Map<string, Reading>, now: Date, windows: PlanWindow[], signedOutAt: Map<string, Date>): EngineBudget {
+function engineBudget(store: Store, config: BudgetConfig, engine: string, all: Map<string, Reading>, now: Date, windows: PlanWindow[], refused: Map<string, Refusal>): EngineBudget {
   const r = all.get(engine);
-  // Its session expired: wait a little for the person in charge to sign in again, then try again.
-  const out = signedOutAt.get(engine);
+  // Its session expired or it is too old: wait a little for the person in charge to sign in again or update it, then try again.
+  const out = refused.get(engine);
   if (out) {
-    const until = new Date(out.getTime() + UNKNOWN_RESET_MS);
+    const until = new Date(out.at.getTime() + UNKNOWN_RESET_MS);
     const hint = signInHint(engine);
-    if (until > now) return { engine, billing: r?.billing ?? "unknown", paused: true, until: until.toISOString(), reason: `falta iniciar sesión en el motor ${engine}${hint ? `: ${hint}` : ""}` };
+    const reason = out.outdated
+      ? `${engine} ${out.outdated} es anterior a la versión ${minVersion(engine) ?? "mínima"} que necesita zero: actualizalo`
+      : `falta iniciar sesión en el motor ${engine}${hint ? `: ${hint}` : ""}`;
+    if (until > now) return { engine, billing: r?.billing ?? "unknown", paused: true, until: until.toISOString(), reason, ...(out.outdated && { outdated: out.outdated }) };
   }
   const other = otherPlan(store, config, engine, r, now);
   if (!r) {
@@ -254,12 +267,12 @@ function planPause(config: BudgetConfig, r: Reading, now: Date, windows: PlanWin
 /** Every engine of the stations' and custom agents' chains, by name. */
 function engineBudgets(store: Store, config: BudgetConfig, now: Date, windows: PlanWindow[] = []): Map<string, EngineBudget> {
   const all = readings(store, now);
-  const signedOutAt = signedOut(store, now);
+  const refused = refusals(store, now);
   const out = new Map<string, EngineBudget>();
   const chains = [...AGENT_STATIONS.map((station) => stationChain(config, station)), ...customAgentChains(config)];
   for (const chain of chains) {
     for (const { engine } of chain) {
-      if (!out.has(engine)) out.set(engine, engineBudget(store, config, engine, all, now, windows, signedOutAt));
+      if (!out.has(engine)) out.set(engine, engineBudget(store, config, engine, all, now, windows, refused));
     }
   }
   return out;
@@ -302,15 +315,15 @@ function pickFromChain(store: Store, config: BudgetConfig, chain: ChainLink[], n
   const missing = chain.filter((l) => !budgets.has(l.engine));
   if (missing.length) {
     const all = readings(store, now);
-    const signedOutAt = signedOut(store, now);
-    for (const { engine } of missing) if (!budgets.has(engine)) budgets.set(engine, engineBudget(store, config, engine, all, now, [], signedOutAt));
+    const refused = refusals(store, now);
+    for (const { engine } of missing) if (!budgets.has(engine)) budgets.set(engine, engineBudget(store, config, engine, all, now, [], refused));
   }
   const own = chain[0]!;
   const ownBudget = budgets.get(own.engine)!;
   const index = chain.findIndex((l) => !budgets.get(l.engine)!.paused);
   if (index <= 0) return { ...own, billing: ownBudget.billing, available: index === 0 };
   const link = chain[index]!;
-  return { ...link, billing: budgets.get(link.engine)!.billing, available: true, replaces: own.engine, reason: pausedText(ownBudget, now) };
+  return { ...link, billing: budgets.get(link.engine)!.billing, available: true, replaces: own.engine, reason: ownBudget.outdated ? ownBudget.reason : pausedText(ownBudget, now) };
 }
 
 /** Whether an engine runs on a subscription, so per-job dollar caps do not apply to it. */
