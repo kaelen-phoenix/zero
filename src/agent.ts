@@ -35,6 +35,8 @@ export interface AgentRun<T = unknown> {
   timedOut?: boolean;
   /** True when the engine refused the call because its session expired (someone has to sign in again). */
   signedOut?: boolean;
+  /** The engine version found when it is older than the one zero needs; the call never started. */
+  outdated?: string;
   /** Tools the engine refused to run in this call, when it reports any. */
   denied?: { tool: string; input: string }[];
 }
@@ -278,6 +280,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       ...(result.budgetLimited && { budgetLimited: true }),
       ...(result.timedOut && { timedOut: true }),
       ...(result.signedOut && { signedOut: true }),
+      ...(result.outdated && { outdated: result.outdated }),
       ...(result.denied?.length && { denied: result.denied }),
     };
     if (run.ok && schema) {
@@ -300,6 +303,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       ...(run.budgetLimited && { "zero.budget.limited": true }),
       ...(run.timedOut && { "zero.timed_out": true }),
       ...(run.signedOut && { "zero.engine.signed_out": true }),
+      ...(run.outdated && { "zero.engine.outdated": run.outdated }),
       ...(run.denied && { "zero.engine.denied.count": run.denied.length, "zero.engine.denied.tools": deniedTools(run.denied).join(", ") }),
       ...(!run.ok && { "error.message": run.text.slice(0, 300) }),
     });

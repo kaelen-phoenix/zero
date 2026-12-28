@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { extractJson } from "../src/agent.js";
 import { FactorySchema } from "../src/config.js";
-import { antigravityEngine, antigravityInvocation, codexAnswer, codexEvents, codexInvocation, codexLoginBilling, codexOutOfCredit, codexQuota, codexWindows, customEngine, customInvocation, finalText, fullPrompt } from "../src/engines/cli.js";
+import { antigravityEngine, antigravityInvocation, codexAnswer, codexAuthStore, codexEvents, codexInvocation, codexLoginBilling, codexOutOfCredit, codexQuota, codexWindows, customEngine, customInvocation, finalText, fullPrompt } from "../src/engines/cli.js";
 import { resolveEngine, type EngineRequest } from "../src/engines/index.js";
 
 const req = (over: Partial<EngineRequest> = {}): EngineRequest => ({
@@ -46,6 +46,57 @@ describe("codex", () => {
         expect(args.at(-1)).toBe("-");
       }
     }
+  });
+
+  const pairWith = (args: string[], value: string) => args.some((a, i) => a === "-c" && args[i + 1] === value);
+
+  it("ignores the user's config and rules and never trusts the folder, with the sandbox on or off", () => {
+    for (const access of ["read", "web", "write"] as const) {
+      const on = codexInvocation(req({ access }), { lastMessage: "/t/last" }).args;
+      const off = codexInvocation(req({ access }), { lastMessage: "/t/last" }, "off").args;
+      for (const args of [on, off]) {
+        expect(args).toEqual(expect.arrayContaining(["--ignore-user-config", "--ignore-rules"]));
+        expect(args).not.toContain("--trust");
+        expect(args.at(-1)).toBe("-");
+      }
+      expect(off).toContain("danger-full-access");
+      expect(pairWith(off, 'approval_policy="never"')).toBe(true);
+    }
+  });
+
+  it("passes the reasoning effort with and without a model", () => {
+    for (const r of [req({ model: "m" }), req()]) {
+      const { args } = codexInvocation(r, { lastMessage: "/t/last" });
+      expect(pairWith(args, 'model_reasoning_effort="medium"')).toBe(true);
+    }
+  });
+
+  it("forwards only the given sign-in store", () => {
+    const withStore = codexInvocation(req(), { lastMessage: "/t/last" }, "on", { authStore: "keyring" }).args;
+    expect(pairWith(withStore, 'cli_auth_credentials_store="keyring"')).toBe(true);
+    expect(withStore.at(-1)).toBe("-");
+    expect(codexInvocation(req(), { lastMessage: "/t/last" }).args.join(" ")).not.toContain("cli_auth_credentials_store");
+  });
+});
+
+describe("codexAuthStore", () => {
+  it.each([
+    ['cli_auth_credentials_store = "keyring"', "keyring"],
+    ["cli_auth_credentials_store='file'", "file"],
+    ['  cli_auth_credentials_store = "auto" # the system decides', "auto"],
+    ['model = "x"\ncli_auth_credentials_store = "keyring"\n[profiles.x]\nmodel = "y"', "keyring"],
+  ])("reads a top-level value: %s", (toml, value) => {
+    expect(codexAuthStore(toml)).toBe(value);
+  });
+
+  it.each([
+    ["inside a table", '[section]\ncli_auth_credentials_store = "keyring"'],
+    ["an unknown value", 'cli_auth_credentials_store = "vault"'],
+    ["no key", 'model_reasoning_effort = "low"'],
+    ["a commented key", '# cli_auth_credentials_store = "keyring"'],
+    ["an empty file", ""],
+  ])("gives nothing for %s", (_, toml) => {
+    expect(codexAuthStore(toml)).toBeUndefined();
   });
 });
 

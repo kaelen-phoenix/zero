@@ -1155,3 +1155,110 @@ describe("static analysis step (checkCode)", () => {
     expect(s.ctx.store.spansForJob(job.id).find((x) => x.name === "zero.sast")!.attrs).toMatchObject({ "zero.sast.unverified": true });
   });
 });
+
+describe("mutation step (checkMutation)", () => {
+  const MUTATION = "stryker run --mutate {mutate}";
+  const survivor = (status: string, line: number, mutatorName = "ConditionalExpression", replacement = "false") => ({ id: `${status}${line}`, mutatorName, replacement, status, location: { start: { line, column: 1 }, end: { line, column: 5 } } });
+  const report = (mutants: unknown[]) => JSON.stringify({ schemaVersion: "2", files: { "src/health.ts": { language: "typescript", source: "", mutants } } });
+  type Answer = { code?: number; timedOut?: boolean; report?: string } | (() => never);
+  /** A box whose mutation tool writes `report` and that records every command and agent call in order. */
+  function mutating(answer: Answer, checkMutation: false | Record<string, unknown> = { command: MUTATION, timeoutMinutes: 3 }, build = writeHealth("export const a = 1;\nexport const b = 2;\nexport const c = 3;\n")) {
+    const repo = gitRepo({ "README.md": "# demo\n", "extra.md": "Check extra things.\n" });
+    const ctx = testFactory({
+      level: "L3",
+      isolation: "container",
+      lines: [{ name: "demo", repo, verify: [passes], agents: [{ name: "extra", type: "review", instructions: "extra.md" }], ...(checkMutation && { checkMutation }) }],
+    });
+    const events: { kind: "shell" | "agent"; command?: string; mount?: string; station?: string; timeoutMs?: number }[] = [];
+    let cleanAtReview: boolean | undefined;
+    const agents = fakeAgents({
+      build,
+      review: (req) => {
+        cleanAtReview = gitIn(req.cwd, "status", "--porcelain").trim() === "";
+      },
+    });
+    const sim = simulatedBox(async (req) => (events.push({ kind: "agent", station: req.custom ? "custom" : req.station }), agents.runner(req)));
+    const box = {
+      ...sim.box,
+      shell: async (command: string, o: Parameters<typeof sim.box.shell>[1]) => {
+        events.push({ kind: "shell", command, mount: o.mount, station: o.station, timeoutMs: o.timeoutMs });
+        if (!command.startsWith("stryker")) return sim.box.shell(command, o);
+        if (typeof answer === "function") answer();
+        const a = answer as Exclude<Answer, () => never>;
+        if (a.report !== undefined) writeTree(o.cwd, { "reports/mutation/mutation.json": a.report });
+        return { code: a.code ?? 0, output: "", timedOut: a.timedOut ?? false };
+      },
+    };
+    return { ctx, agents, box, events, cleanAtReview: () => cleanAtReview };
+  }
+  const run = async (s: ReturnType<typeof mutating>) => {
+    const { job } = requestWork(s.ctx, { text: "agregá un endpoint de salud" });
+    const done = await runJob(job.id, deps(s.ctx, s.agents.runner, { box: s.box }));
+    return { done, job, span: s.ctx.store.spansForJob(job.id).find((x) => x.name === "zero.mutation") };
+  };
+  const prompts = (s: ReturnType<typeof mutating>, pick: (c: (typeof s.agents.calls)[number]) => boolean) => s.agents.calls.filter(pick).map((c) => String(c.prompt));
+
+  it("runs nothing without checkMutation", async () => {
+    const s = mutating({ report: report([survivor("Survived", 1)]) }, false);
+    const { done, job } = await run(s);
+    expect(done.status).toBe("delivered");
+    expect(s.events.some((e) => e.command?.startsWith("stryker"))).toBe(false);
+    expect(trace(s.ctx, job.id)).not.toContain("zero.mutation");
+    expect(s.agents.calls.every((c) => !String(c.prompt).includes("Mutation testing"))).toBe(true);
+  });
+
+  it("mutates the changed lines in the box after verify and before review, and tells only review", async () => {
+    const s = mutating({ report: report([survivor("Survived", 1), survivor("NoCoverage", 3, "StringLiteral", '""'), survivor("Killed", 2)]) });
+    const { done, span } = await run(s);
+    expect(done).toMatchObject({ status: "delivered", attempt: 1 });
+    const at = s.events.findIndex((e) => e.command?.startsWith("stryker"));
+    expect(s.events[at]).toMatchObject({ command: "stryker run --mutate 'src/health.ts:1-3'", mount: "rw", station: "mutation", timeoutMs: 180_000 });
+    expect(s.events.findIndex((e) => e.station === "verify")).toBeLessThan(at);
+    expect(s.events.findIndex((e) => e.kind === "agent" && e.station === "review")).toBeGreaterThan(at);
+    expect(s.cleanAtReview()).toBe(true);
+    const review = prompts(s, (c) => c.station === "review" && !c.custom)[0]!;
+    expect(review).toContain("src/health.ts:1 ConditionalExpression Survived false");
+    expect(review).toContain('src/health.ts:3 StringLiteral NoCoverage ""');
+    expect(review).not.toContain("src/health.ts:2");
+    for (const other of [...prompts(s, (c) => c.station === "build" || c.station === "security"), ...prompts(s, (c) => !!c.custom)]) expect(other).not.toContain("Mutation testing");
+    expect(prompts(s, (c) => !!c.custom)).toHaveLength(1);
+    expect(span!.attrs).toMatchObject({ "zero.station": "mutation", "zero.mutation.ranges": 1, "zero.mutation.survived": 2, "zero.mutation.killed": 1, "zero.mutation.unverified": false });
+  });
+
+  it("records survivors and killed on the span", async () => {
+    const s = mutating({ report: report([survivor("Survived", 1), survivor("Survived", 2), survivor("Survived", 3), survivor("Killed", 1), survivor("Timeout", 2)]) });
+    const { span } = await run(s);
+    expect(span!.attrs).toMatchObject({ "zero.station": "mutation", "zero.mutation.survived": 3, "zero.mutation.killed": 2, "zero.mutation.unverified": false, "zero.mutation.duration_ms": expect.any(Number) });
+  });
+
+  it("adds no block when every mutant was killed", async () => {
+    const s = mutating({ report: report([survivor("Killed", 1), survivor("Killed", 2)]) });
+    const { done } = await run(s);
+    expect(done).toMatchObject({ status: "delivered", attempt: 1 });
+    expect(s.agents.calls.every((c) => !String(c.prompt).includes("Mutation testing"))).toBe(true);
+  });
+
+  it.each([
+    ["no binary", { code: 127 }],
+    ["a timeout", { timedOut: true, report: report([survivor("Survived", 1)]) }],
+    ["no report", { code: 1 }],
+    ["a bad report", { report: "not json" }],
+    ["a throw", () => { throw new Error("box down"); }],
+  ] as [string, Answer][])("goes on to the reviewers with %s", async (_name, answer) => {
+    const s = mutating(answer);
+    const { done, span } = await run(s);
+    expect(done).toMatchObject({ status: "delivered", attempt: 1 });
+    expect(span!.attrs).toMatchObject({ "zero.mutation.unverified": true });
+    expect(s.agents.count.review).toBe(1);
+    expect(s.agents.calls.every((c) => !String(c.prompt).includes("Mutation testing"))).toBe(true);
+  });
+
+  it("skips the tool when the attempt changes only tests or files outside the globs", async () => {
+    const s = mutating({ report: report([survivor("Survived", 1)]) }, { command: MUTATION }, (req) => writeTree(req.cwd, { "test/health.test.ts": "it('x', () => {});\n", "docs/health.md": "ok\n" }));
+    const { done, span } = await run(s);
+    expect(done.status).toBe("delivered");
+    expect(s.events.some((e) => e.command?.startsWith("stryker"))).toBe(false);
+    expect(span!.status).toBe("ok");
+    expect(span!.attrs).toMatchObject({ "zero.skipped": true, "zero.mutation.ranges": 0 });
+  });
+});

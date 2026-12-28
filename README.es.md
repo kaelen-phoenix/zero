@@ -518,6 +518,15 @@ Con `checkCode: { rules: "<carpeta>" }` en una línea, después de la verificaci
 - **Quién ve los hallazgos.** Solo la estación de seguridad, como datos (`ruta:línea id-de-regla mensaje`, limpios y acotados), nunca como instrucciones. Nunca fallan el intento: seguridad decide.
 - **Cuándo no corre.** Un binario ausente, un tiempo agotado, una salida que no es JSON o una carpeta de reglas que no existe dejan el paso sin verificar: un aviso en el log, nada agregado al prompt y la línea sigue. El span `zero.sast` registra `zero.sast.findings`, `zero.sast.unverified` y `zero.sast.duration_ms`.
 
+### Prueba de mutación del cambio (`checkMutation`)
+
+Con `checkMutation: { command: "npx stryker run --mutate {mutate}" }` en una línea, después de la verificación y del análisis estático y antes de los revisores, zero calcula qué líneas de código agregó el intento (con el diff contra la base, sin tests ni la especificación del trabajo), reemplaza `{mutate}` por esos rangos `ruta:inicio-fin`, separados por comas, en un solo argumento entre comillas, y corre el comando por el mismo shell que la verificación (dentro de la caja de aislamiento si el trabajo la usa) con su propio tiempo límite. Después lee el informe JSON que escribe la herramienta. Viene apagado.
+
+- **La herramienta.** zero no instala Stryker ni ninguna herramienta de mutación: quien está a cargo elige el comando y fija su versión en cada repositorio. El informe tiene que seguir el esquema mutation-testing-elements que escribe el reporter `json` de Stryker; otras herramientas necesitan un conversor. Con Vitest, usá `@stryker-mutator/vitest-runner` 10.1.1 o posterior: las versiones anteriores dejan sobrevivir todos los mutantes dentro de bloques `describe`.
+- **Ajustes.** `report` (por defecto `reports/mutation/mutation.json`, relativo dentro del repositorio), `globs` (qué archivos se mutan; por defecto fuentes JavaScript y TypeScript) y `timeoutMinutes` (de 1 a 120, por defecto 10).
+- **Quién ve los mutantes.** Solo la estación de revisión general, como datos (`ruta:línea mutador estado reemplazo`, limpios y acotados), y solo los sobrevivientes cuya línea está en los rangos cambiados. Nunca hacen fallar el intento: la revisión decide si pide mejores tests.
+- **Cuándo no corre.** Si ninguna línea cambiada coincide, no corre nada. Si falta el binario, se pasa del tiempo, hay un error o el informe falta o no se puede leer, el paso queda sin verificar: un aviso en el log, nada en el prompt y la línea sigue. El span `zero.mutation` registra `zero.mutation.ranges`, `zero.mutation.survived`, `zero.mutation.killed`, `zero.mutation.unverified` y `zero.mutation.duration_ms`.
+
 ### Revisión de rendimiento (`performance`)
 
 Las apps hechas con IA suelen andar lentas por motivos conocidos: consultas sin paginar o sin índices, consultas repetidas en un bucle (N+1), nada de caché, archivos estáticos sin CDN, imágenes sin optimizar, todo el JavaScript en un solo paquete, trabajos pesados dentro de la respuesta en vez de una cola en segundo plano. zero trae una lista de controles de esos problemas, la skill `zero:performance`, armada desde documentación oficial (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), con cómo detectar cada uno en el código y cómo arreglarlo. `build` tiene siempre la regla de no introducirlos.
@@ -751,6 +760,7 @@ lines:
     allowedArtifacts: ["media/**"]   # opcional: rutas que esta línea versiona aunque parezcan producto de la operación
     checkDependencies: false  # opcional: consulta a OSV y deps.dev por las dependencias npm nuevas antes de la revisión
     checkCode: { rules: "semgrep-rules" }  # opcional: Opengrep sobre el diff con las reglas de esta carpeta; los hallazgos van a seguridad como datos
+    # checkMutation: { command: "npx stryker run --mutate {mutate}" }  # opcional: prueba de mutación de las líneas cambiadas; los sobrevivientes van a revisión como datos
     performance: false        # opcional: el revisor de rendimiento de zero después de seguridad, y su lista de controles para build
     accessibility: false      # opcional: el revisor de accesibilidad de zero después de seguridad, y su lista de controles para build
 ```

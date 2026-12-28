@@ -46,6 +46,8 @@ export interface EngineResult {
   timedOut?: boolean;
   /** True when the engine refused the call because its session expired or it is not signed in. */
   signedOut?: boolean;
+  /** The version found when the engine is older than the one zero needs (or "desconocida" when it cannot be read); the call never started. */
+  outdated?: string;
   /** Tools the engine refused to run in this call (permission denials), each with its input redacted and trimmed; absent when there were none. */
   denied?: { tool: string; input: string }[];
   /** When the engine summarized the conversation during the call: how many times, tokens before the last one and what triggered it. Absent when it never did. */

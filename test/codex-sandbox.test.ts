@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -26,6 +26,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     spawn: (bin: string, args: string[], options: object) => {
       // By its name alone: where codex is installed, zero starts it by its full path.
       if (!/(^|[\\/])codex(\.(com|exe))?$/i.test(bin)) return real.spawn(bin, args, options);
+      if (args[0] === "--version") return real.spawn(process.execPath, ["-e", `console.log("codex-cli 0.169.0")`], options);
       if (args[0] === "login") return real.spawn(process.execPath, ["-e", "process.exitCode = 1"], options);
       fake.runs.push(args);
       return real.spawn(process.execPath, ["-e", `require("node:fs").writeFileSync(process.argv[process.argv.indexOf("--output-last-message") + 1], '{"proposals":[]}')`, "--", ...args], options);
@@ -122,6 +123,60 @@ describe("how codex is started", () => {
 
   it("the option on resolves the plain engine", () => {
     expect(resolveEngine("codex", parseFactory("lines: []\n"))).toBe(codexEngine);
+  });
+});
+
+describe("the user's codex config", () => {
+  const run = async (engine: Engine, config?: string, access: Access = "write") => {
+    const home = tempDir();
+    if (config !== undefined) writeFileSync(join(home, "config.toml"), config);
+    const result = await engine.run({ ...req(access), env: { CODEX_HOME: home } });
+    return { result, args: fake.runs.at(-1)! };
+  };
+  const pairWith = (args: string[], value: string) => args.some((a, i) => a === "-c" && args[i + 1] === value);
+
+  it("is ignored, with its rules, on every access and sandbox mode, and the folder is never trusted", async () => {
+    for (const engine of [codexEngine, resolveEngine("codex", OFF)]) {
+      for (const access of ["read", "web", "write"] as const) {
+        const { result, args } = await run(engine, undefined, access);
+        expect(result.ok).toBe(true);
+        expect(args).toEqual(expect.arrayContaining(["--ignore-user-config", "--ignore-rules"]));
+        expect(args).not.toContain("--trust");
+        expect(pairWith(args, 'model_reasoning_effort="medium"')).toBe(true);
+        expect(args.at(-1)).toBe("-");
+      }
+    }
+  });
+
+  it("forwards only a top-level sign-in store", async () => {
+    const { result, args } = await run(codexEngine, 'model_reasoning_effort = "low"\ncli_auth_credentials_store = "keyring"\n\n[profiles.x]\nmodel = "perfil"\n');
+    expect(result.ok).toBe(true);
+    expect(pairWith(args, 'cli_auth_credentials_store="keyring"')).toBe(true);
+    expect(pairWith(args, 'model_reasoning_effort="medium"')).toBe(true);
+    expect(args.join(" ")).not.toMatch(/"low"|perfil|profiles/);
+  });
+
+  it("without a file the call proceeds and forwards nothing", async () => {
+    const { result, args } = await run(codexEngine);
+    expect(result.ok).toBe(true);
+    expect(args.join(" ")).not.toContain("cli_auth_credentials_store");
+  });
+
+  it.each([
+    ["inside a table", '[section]\ncli_auth_credentials_store = "keyring"\n'],
+    ["with an unknown value", 'cli_auth_credentials_store = "vault"\n'],
+  ])("forwards nothing for a store %s", async (_, config) => {
+    const { result, args } = await run(codexEngine, config);
+    expect(result.ok).toBe(true);
+    expect(args.join(" ")).not.toContain("cli_auth_credentials_store");
+  });
+
+  it("reads CODEX_HOME from the process when the request has none", async () => {
+    const home = tempDir();
+    writeFileSync(join(home, "config.toml"), 'cli_auth_credentials_store = "file"\n');
+    vi.stubEnv("CODEX_HOME", home);
+    expect((await codexEngine.run(req("read"))).ok).toBe(true);
+    expect(pairWith(fake.runs.at(-1)!, 'cli_auth_credentials_store="file"')).toBe(true);
   });
 });
 

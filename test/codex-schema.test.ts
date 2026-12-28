@@ -23,7 +23,9 @@ vi.mock("node:child_process", async (importOriginal) => {
     ...real,
     // By its name alone: where codex is installed, zero starts it by its full path.
     spawn: (bin: string, args: string[], options: object) =>
-      /(^|[\\/])codex(\.(com|exe))?$/i.test(bin) ? real.spawn(process.execPath, ["-e", fake.script, "--", ...args], options) : real.spawn(bin, args, options),
+      /(^|[\\/])codex(\.(com|exe))?$/i.test(bin)
+        ? real.spawn(process.execPath, ["-e", args[0] === "--version" ? `console.log("codex-cli 0.169.0")` : fake.script, "--", ...args], options)
+        : real.spawn(bin, args, options),
   };
 });
 

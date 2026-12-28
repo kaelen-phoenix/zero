@@ -22,6 +22,7 @@ import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
+import { DEFAULT_UI_GLOBS, reportInside, touchesUi, UI_UNAVAILABLE_BLOCK, uiBlock, uiRequest, UiReportSchema } from "./ui.js";
 import { baseRules, blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
 import { publicText } from "../public-text.js";
 import {
@@ -41,6 +42,7 @@ import {
 import { baseCommits, conflictBlocks, ConflictSchema, diff3Markers, resolveSimply, type ConflictAnswer } from "./conflicts.js";
 import { pinTrainHead } from "./train.js";
 import { codeBlock, runCodeScan } from "./code-scan.js";
+import { mutationBlock, runMutation } from "./mutation.js";
 import { checkDependencies, dependencyBlock, newNpmDependencies } from "./dependencies.js";
 import { localCommands, slowestPassMs, verifyTimeoutMs } from "./pace.js";
 import { artifactFeedback, changeArtifacts, verifyChange } from "./verify.js";
@@ -66,7 +68,7 @@ export interface RunnerDeps extends LedgerDeps {
 }
 
 /** Runs a shell command in the job's work copy, wherever the job runs. */
-type Shell = (command: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; parentId: string; station: "setup" | "verify" | "scan" }) => Promise<ShellResult>;
+type Shell = (command: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; parentId: string; station: "setup" | "verify" | "scan" | "mutation" }) => Promise<ShellResult>;
 
 /** Why a running job was interrupted. `stop` ends it; `andon` and `shutdown` put it back in the queue. */
 export type StopReason = "stop" | "andon" | "shutdown";
@@ -654,9 +656,9 @@ const remaining = (deps: RunnerDeps, job: Job) => Math.max(job.budgetUsd + (job.
 /** The dollar cap of the next call: none on a subscription, whose real limit is the plan itself. */
 const callCap = (deps: RunnerDeps, job: Job, choice: EngineChoice) => (choice.billing === "subscription" ? undefined : remaining(deps, job));
 
-/** Whether the engine refused the call itself: its plan or credit ran out, or its session expired. */
+/** Whether the engine refused the call itself: its plan or credit ran out, its session expired or it is too old. */
 function engineOut(run: AgentRun<unknown>): boolean {
-  return run.quota?.limited === true || run.signedOut === true;
+  return run.quota?.limited === true || run.signedOut === true || run.outdated !== undefined;
 }
 
 /**
@@ -1204,6 +1206,52 @@ async function buildLoop(
       dependencyData = dependencyBlock(checked);
     }
 
+    // The ui station: opens the interface the change touched, only when the line turned it on and the diff matches.
+    let uiData: string | undefined;
+    if (line.stations?.ui) {
+      const globs = line.stations.ui.globs ?? DEFAULT_UI_GLOBS;
+      if (!touchesUi(changedCode(), globs)) {
+        tracer.start("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }).end("ok", { "zero.skipped": true });
+      } else {
+        const shots = join(deps.home.jobs, jobId, "ui");
+        await mkdir(shots, { recursive: true });
+        const report = await tracer.within("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }, async (span) => {
+          let switched = 0;
+          for (let tryNo = 1; tryNo <= 2; tryNo++) {
+            const choice = choose(deps, "review");
+            const run = await deps.runAgent({
+              station: "review",
+              line: line.name,
+              cwd: copy.cwd,
+              schema: UiReportSchema,
+              signal,
+              engine: engineOf(choice),
+              maxBudgetUsd: callCap(deps, store.getJob(jobId)!, choice),
+              trace: { tracer, jobId, parentId: span.id },
+              prompt: [requestBlock(job), `## Specification\n${contract}`, uiRequest(copy.base, shots)].join("\n\n"),
+            });
+            addCost(run.costUsd);
+            if (copy.hasChanges()) {
+              log.warn("ui modified the work copy; discarding", { job: jobId });
+              copy.discardChanges();
+            }
+            if (!signal.aborted && goesOn(deps, run, "review", switched)) {
+              switched++;
+              tryNo--;
+              continue;
+            }
+            if (engineOut(run)) attemptSpan.end("error", { "error.message": "engine quota or credit used up" });
+            quotaStop(run);
+            if (signal.aborted) return undefined;
+            if (run.ok && run.output && reportInside(run.output, shots)) return run.output;
+          }
+          return undefined;
+        });
+        if (signal.aborted) throw new Interrupted(reasonOf(signal));
+        uiData = report ? uiBlock(report) : UI_UNAVAILABLE_BLOCK;
+      }
+    }
+
     // Opengrep on what the change added, with the line's own rules: data for security, never a failure.
     let codeData: string | undefined;
     if (line.checkCode) {
@@ -1219,6 +1267,30 @@ async function buildLoop(
       if (signal.aborted) throw new Interrupted(reasonOf(signal));
       if (scanned.unverified) log.warn("static analysis not verified: opengrep did not give a readable answer", { job: jobId, reason: scanned.reason });
       codeData = codeBlock(scanned);
+    }
+
+    // The line's mutation tool on the lines the attempt changed: surviving mutants are data for review, never a failure.
+    let mutationData: string | undefined;
+    if (line.checkMutation) {
+      const settings = line.checkMutation;
+      const mutated = await tracer.within("zero.mutation", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "mutation" } }, async (span) => {
+        const started = Date.now();
+        const r = await runMutation((command, o) => shell(command, copy.cwd, { ...o, signal, parentId: span.id, station: "mutation" }), copy, settings, specFiles);
+        span.set({
+          ...(!r.ranges.length && !r.unverified && { "zero.skipped": true }),
+          "zero.mutation.ranges": r.ranges.length,
+          "zero.mutation.survived": r.mutants.length,
+          "zero.mutation.killed": r.killed,
+          "zero.mutation.unverified": r.unverified,
+          "zero.mutation.duration_ms": Date.now() - started,
+        });
+        return r;
+      });
+      // Whatever the mutation tool left behind (its report, sandboxes) must never end up in a later commit.
+      copy.discardChanges();
+      if (signal.aborted) throw new Interrupted(reasonOf(signal));
+      if (mutated.unverified) log.warn("mutation testing not verified: the mutation tool did not give a readable report", { job: jobId, reason: mutated.reason });
+      mutationData = mutationBlock(mutated);
     }
 
     // Two read-only checks of the same change: the general review, then an independent security read.
@@ -1266,7 +1338,7 @@ async function buildLoop(
             maxBudgetUsd: callCap(deps, store.getJob(jobId)!, choice),
             trace: { tracer, jobId, parentId: span.id },
             // The dependency check's data goes to security alone.
-            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, station === "security" && !agent && codeData, ask].filter(Boolean).join("\n\n"),
+            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, station === "security" && !agent && codeData, station === "review" && !agent && uiData, station === "review" && !agent && mutationData, ask].filter(Boolean).join("\n\n"),
           });
           addCost(run.costUsd);
           // Every check is read-only: whatever the engine wrote is discarded.

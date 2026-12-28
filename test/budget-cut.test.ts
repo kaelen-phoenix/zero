@@ -394,6 +394,26 @@ describe("an engine whose session expired", () => {
   });
 });
 
+describe("an engine older than zero needs", () => {
+  it("goes on with a replacement in the same build attempt", async () => {
+    const { ctx } = factory({ engine: "codex", fallback: ["claude"] });
+    const agents = fakeAgents({ build: (req, n) => (n === 1 ? { ok: false, text: "codex 0.168.0 is older than 0.169.0", outdated: "0.168.0" } : (write(req), {})) });
+    const { job } = requestWork(ctx, { text: "health" });
+    expect((await runJob(job.id, deps(ctx, agents.runner))).status).toBe("delivered");
+    const runs = agents.calls.filter((c) => c.station === "build");
+    expect(runs).toHaveLength(2);
+    expect(runs[1]!.engine).toMatchObject({ name: "claude", replaces: "codex" });
+    expect(ctx.store.spansForJob(job.id).filter((s) => s.name === "zero.attempt")).toHaveLength(1);
+  });
+
+  it("passes the mark on to the run and its span", async () => {
+    const ctx = testFactory({ engine: "codex", lines: [] });
+    const run = await createAgentRunner(ctx.config, { execute: async () => ({ ok: false, text: "old", outdated: "0.168.0" }) })({ station: "build", prompt: "p", cwd: tempDir(), trace: { tracer: ctx.tracer, jobId: "j1" } });
+    expect(run.outdated).toBe("0.168.0");
+    expect(ctx.store.spansForJob("j1").find((s) => s.name === AGENT_SPAN)!.attrs).toMatchObject({ "zero.engine.outdated": "0.168.0" });
+  });
+});
+
 describe("minimum budget to start an attempt", () => {
   it("does not start an attempt with less than the minimum left", async () => {
     const { ctx } = factory();

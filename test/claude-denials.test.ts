@@ -63,6 +63,12 @@ describe("denials on the agent span", () => {
     expect(out.attrs).not.toHaveProperty("zero.engine.denied.tools");
     expect(out.run).not.toHaveProperty("denied");
   });
+
+  it("keeps the outdated mark next to the denials", async () => {
+    const out = await run({ ok: false, text: "old", outdated: "0.1.0", denied: [{ tool: "Bash", input: "a" }] });
+    expect(out.run).toMatchObject({ outdated: "0.1.0", denied: [{ tool: "Bash", input: "a" }] });
+    expect(out.attrs).toMatchObject({ "zero.engine.outdated": "0.1.0", "zero.engine.denied.count": 1 });
+  });
 });
 
 describe("denials in the build retry feedback", () => {

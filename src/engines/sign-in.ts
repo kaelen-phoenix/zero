@@ -11,3 +11,13 @@ const HINTS: Record<string, string> = {
 export function signInHint(engine: string): string | undefined {
   return Object.hasOwn(HINTS, engine) ? HINTS[engine] : undefined;
 }
+
+/** The oldest Codex CLI zero runs: from 0.169.0 on, `codex exec` loads no `.codex/` of an untrusted project. */
+export const CODEX_MIN_VERSION = "0.169.0";
+
+const MIN_VERSIONS: Record<string, string> = { codex: CODEX_MIN_VERSION };
+
+/** The oldest version of an engine zero runs; undefined for engines it does not check. */
+export function minVersion(engine: string): string | undefined {
+  return Object.hasOwn(MIN_VERSIONS, engine) ? MIN_VERSIONS[engine] : undefined;
+}
