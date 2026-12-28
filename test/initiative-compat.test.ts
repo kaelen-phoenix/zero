@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 import { requestWork } from "../src/app.js";
@@ -81,13 +81,14 @@ describe("the coordination wire", () => {
 });
 
 describe("the old name is gone from visible texts", () => {
-  it("only the migration and the wire constants keep it", async () => {
-    const { execFileSync } = await import("node:child_process");
-    const out = execFileSync(
-      "grep",
-      ["-rEil", "night[- ]?shift|turno (de )?noct|turno (de )?noche|nocturno", "src", "agents", "site", "README.md", "README.es.md", "AGENTS.md", "docs/agents"],
-      { encoding: "utf8" },
-    ).split("\n").filter(Boolean).sort();
+  it("only the migration and the wire constants keep it", () => {
+    const old = /night[- ]?shift|turno (de )?noct|turno (de )?noche|nocturno/i;
+    const walk = (path: string): string[] =>
+      statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(posix.join(path, name))) : [path];
+    const out = ["src", "agents", "site", "README.md", "README.es.md", "AGENTS.md", "docs/agents"]
+      .flatMap(walk)
+      .filter((file) => old.test(readFileSync(file, "utf8")))
+      .sort();
     expect(out).toEqual(["src/config.ts", "src/coord/protocol.ts", "src/coord/queue.ts", "src/state/store.ts"]);
   });
 });
