@@ -11,11 +11,11 @@
 
 ## 2. Etapa 2: Versión mínima 0.169 con pausa y motor de respaldo
 
-- [ ] 2.1 Add `outdated?: string` to EngineResult in src/engines/types.ts
-- [ ] 2.2 In src/engines/cli.ts add an exported pure `codexVersionOk(output)`/parser (first X.Y.Z, compared numerically with CODEX_MIN_VERSION = "0.169.0") and, in runCodex before mkdtemp, run `codex --version` through runProcess with a 10 s limit; return `{ ok: false, text: "codex <v> is older than 0.169.0 ...", outdated: <v | "desconocida"> }` without exec when it does not pass; a cancelled signal still returns `codex cancelled`
-- [ ] 2.3 Carry it in src/agent.ts to AgentRun.outdated and the span attribute `zero.engine.outdated` (and in fakeAgents of test/helpers.ts like signed_out)
-- [ ] 2.4 In src/budget.ts read the latest marks like `signedOut()` does and pause the engine in engineBudget until UNKNOWN_RESET_MS after the call, with the Spanish reason `codex <v> es anterior a la versión 0.169.0 que necesita zero: actualizalo` (engine name in place of codex)
-- [ ] 2.5 In src/line/runner.ts engineOut, also count `run.outdated` so the station is replaced in the same attempt
-- [ ] 2.6 Update every fake codex spawn mock (grep test/ for the codex bin regex: engines-signed-out, engines-empty-output, codex-schema, engines-stdin, codex-sandbox and others) to answer `--version` with `codex-cli 0.169.0`, so existing tests keep passing
-- [ ] 2.7 Add tests: old, minimum, pre-release, unreadable and unsandboxed versions with no exec call recorded; budget pause, reason and pickEngine fallback from a marked span; a later unmarked span ends the pause; runner fallback with fake agents
-- [ ] 2.8 Document the version gate, the span attribute and the pause in docs/agents/engines.md
+- [x] 2.1 Add `outdated?: string` to EngineResult in src/engines/types.ts
+- [x] 2.2 In src/engines/cli.ts add an exported pure `codexVersionOk(output)`/parser (first X.Y.Z, compared numerically with CODEX_MIN_VERSION = "0.169.0") and, in runCodex before mkdtemp, run `codex --version` through runProcess with a 10 s limit; return `{ ok: false, text: "codex <v> is older than 0.169.0 ...", outdated: <v | "desconocida"> }` without exec when it does not pass; a cancelled signal still returns `codex cancelled`
+- [x] 2.3 Carry it in src/agent.ts to AgentRun.outdated and the span attribute `zero.engine.outdated` (and in fakeAgents of test/helpers.ts like signed_out)
+- [x] 2.4 In src/budget.ts read the latest marks like `signedOut()` does and pause the engine in engineBudget until UNKNOWN_RESET_MS after the call, with the Spanish reason `codex <v> es anterior a la versión 0.169.0 que necesita zero: actualizalo` (engine name in place of codex)
+- [x] 2.5 In src/line/runner.ts engineOut, also count `run.outdated` so the station is replaced in the same attempt
+- [x] 2.6 Update every fake codex spawn mock (grep test/ for the codex bin regex: engines-signed-out, engines-empty-output, codex-schema, engines-stdin, codex-sandbox and others) to answer `--version` with `codex-cli 0.169.0`, so existing tests keep passing
+- [x] 2.7 Add tests: old, minimum, pre-release, unreadable and unsandboxed versions with no exec call recorded; budget pause, reason and pickEngine fallback from a marked span; a later unmarked span ends the pause; runner fallback with fake agents
+- [x] 2.8 Document the version gate, the span attribute and the pause in docs/agents/engines.md

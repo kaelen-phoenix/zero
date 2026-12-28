@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runHere } from "../src/agent.js";
 import { engineCredentials } from "../src/box/credentials.js";
 import { parseFactory, type CustomEngine } from "../src/config.js";
@@ -11,6 +11,11 @@ import { resolveEngine, type EngineRequest } from "../src/engines/index.js";
 import { factoryHome } from "../src/home.js";
 import { memoryKeyring, SecretStore } from "../src/keychain.js";
 import { cleanup, gitIn, gitRepo, tempDir } from "./helpers.js";
+
+// Snapshots are swept by name after each test: a temporary folder of this file's own keeps the calls of other files out of the sweep.
+const ownTmp = mkdtempSync(join(tmpdir(), "zero-guard-tests-"));
+for (const key of ["TMP", "TEMP", "TMPDIR"]) process.env[key] = ownTmp;
+afterAll(() => rmSync(ownTmp, { recursive: true, force: true }));
 
 afterEach(cleanup);
 

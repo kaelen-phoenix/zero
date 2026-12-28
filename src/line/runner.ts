@@ -652,9 +652,9 @@ const remaining = (deps: RunnerDeps, job: Job) => Math.max(job.budgetUsd + (job.
 /** The dollar cap of the next call: none on a subscription, whose real limit is the plan itself. */
 const callCap = (deps: RunnerDeps, job: Job, choice: EngineChoice) => (choice.billing === "subscription" ? undefined : remaining(deps, job));
 
-/** Whether the engine refused the call itself: its plan or credit ran out, or its session expired. */
+/** Whether the engine refused the call itself: its plan or credit ran out, its session expired or it is too old. */
 function engineOut(run: AgentRun<unknown>): boolean {
-  return run.quota?.limited === true || run.signedOut === true;
+  return run.quota?.limited === true || run.signedOut === true || run.outdated !== undefined;
 }
 
 /**

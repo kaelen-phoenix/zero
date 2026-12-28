@@ -1,9 +1,9 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { codexEngine, codexSignedOut, customEngine, unsandboxedCodexEngine } from "../src/engines/cli.js";
+import { codexEngine, codexSignedOut, codexVersion, codexVersionOk, customEngine, unsandboxedCodexEngine } from "../src/engines/cli.js";
 import type { EngineRequest } from "../src/engines/index.js";
 
 // spawn runs without a shell, so `codex` is redirected to a real node process (see engines-empty-output.test.ts).
-const fake = vi.hoisted(() => ({ script: "" }));
+const fake = vi.hoisted(() => ({ script: "", version: `console.log("codex-cli 0.169.0")`, execs: 0 }));
 
 vi.mock("node:child_process", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:child_process")>();
@@ -12,6 +12,9 @@ vi.mock("node:child_process", async (importOriginal) => {
     spawn: (bin: string, args: string[], options: object) => {
       if (!/(^|[\\/])codex(\.(com|exe))?$/i.test(bin)) return real.spawn(bin, args, options);
       // `codex login status` only exits: the session's billing does not matter here.
+      // `codex --version` answers what the test set; only `codex exec` is counted.
+      if (args[0] === "--version") return real.spawn(process.execPath, ["-e", fake.version, "--", ...args], options);
+      if (args[0] === "exec") fake.execs++;
       const script = args[0] === "login" ? "process.exitCode = 1" : fake.script;
       return real.spawn(process.execPath, ["-e", script, "--", ...args], options);
     },
@@ -39,6 +42,8 @@ const failingWith = (text: string, code = 1) => codexScript(`process.stderr.writ
 
 beforeEach(() => {
   fake.script = "";
+  fake.version = `console.log("codex-cli 0.169.0")`;
+  fake.execs = 0;
   vi.stubEnv("CODEX_API_KEY", "");
   vi.stubEnv("OPENAI_API_KEY", "");
 });
@@ -126,5 +131,54 @@ describe("codexSignedOut", () => {
     expect(codexSignedOut("", "error: something else broke")).toBe(false);
     expect(codexSignedOut("", "status 401")).toBe(false);
     expect(codexSignedOut("not logged in", "")).toBe(false);
+  });
+});
+
+describe("codex below 0.169.0 is refused before it runs", () => {
+  const answering = (text: string, code = 0) => `process.stdout.write(${JSON.stringify(text)}); process.exitCode = ${code};`;
+  const answers = codexScript('fs.writeFileSync(last, "hecho");');
+
+  it("an old version never reaches exec", async () => {
+    fake.version = answering("codex-cli 0.168.2\n");
+    fake.script = answers;
+    const result = await codexEngine.run(req());
+    expect(result).toMatchObject({ ok: false, outdated: "0.168.2" });
+    expect(result.text).toContain("0.169.0");
+    expect(fake.execs).toBe(0);
+  });
+
+  it.each(["codex-cli 0.169.0\n", "codex-cli 0.170.1-alpha.2\n"])("%s runs exec", async (version) => {
+    fake.version = answering(version);
+    fake.script = answers;
+    const result = await codexEngine.run(req());
+    expect(result).toEqual({ ok: true, text: "hecho" });
+    expect(fake.execs).toBe(1);
+  });
+
+  it.each([
+    ["a failed exit", answering("codex-cli 0.170.0", 1)],
+    ["text without a version", answering("codex-cli dev")],
+  ])("%s is an unknown version", async (_, version) => {
+    fake.version = version;
+    fake.script = answers;
+    expect(await codexEngine.run(req())).toMatchObject({ ok: false, outdated: "desconocida" });
+    expect(fake.execs).toBe(0);
+  });
+
+  it("the unsandboxed engine checks it too", async () => {
+    fake.version = answering("codex-cli 0.160.0");
+    fake.script = answers;
+    expect(await unsandboxedCodexEngine.run(req())).toMatchObject({ ok: false, outdated: "0.160.0" });
+    expect(fake.execs).toBe(0);
+  });
+
+  it("compares numerically and ignores pre-release suffixes", () => {
+    expect(codexVersion("codex-cli 0.170.1-alpha.2")).toBe("0.170.1");
+    expect(codexVersion("codex-cli")).toBeUndefined();
+    expect(codexVersionOk("0.169.0")).toBe(true);
+    expect(codexVersionOk("0.1000.0")).toBe(true);
+    expect(codexVersionOk("1.0.0")).toBe(true);
+    expect(codexVersionOk("0.99.9")).toBe(false);
+    expect(codexVersionOk("0.168.99")).toBe(false);
   });
 });

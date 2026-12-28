@@ -245,6 +245,35 @@ lines: []
   });
 });
 
+describe("an engine older than zero needs", () => {
+  const span = (tracer: Tracer, attrs: Record<string, unknown> = {}) =>
+    tracer.start(AGENT_SPAN, { attrs: { "zero.engine": "codex" } }).end("error", { "zero.cost.usd": 0, ...attrs });
+  const codexFirst = () => parseFactory(`engine: codex
+fallback: [claude]
+lines: []
+`);
+
+  it("pauses it with the version found and goes on with the next engine", () => {
+    const store = testStore();
+    span(new Tracer(store, at("2026-10-29T15:00:00Z")), { "zero.engine.outdated": "0.168.0" });
+    const b = budgetState(store, codexFirst(), new Date("2026-10-29T15:01:00Z"));
+    const codex = b.engines.find((e) => e.engine === "codex")!;
+    expect(codex).toMatchObject({ paused: true, until: "2026-10-29T15:15:00.000Z" });
+    expect(codex.reason).toBe("codex 0.168.0 es anterior a la versión 0.169.0 que necesita zero: actualizalo");
+    const choice = pickEngine(store, codexFirst(), "build", new Date("2026-10-29T15:01:00Z"));
+    expect(choice).toMatchObject({ engine: "claude", available: true, replaces: "codex" });
+    expect(choice.reason).toContain("0.168.0");
+    expect(choice.reason).toContain("0.169.0");
+  });
+
+  it("ends the pause after a later call without the mark", () => {
+    const store = testStore();
+    span(new Tracer(store, at("2026-10-29T15:00:00Z")), { "zero.engine.outdated": "0.168.0" });
+    span(new Tracer(store, at("2026-10-29T15:02:00Z")));
+    expect(budgetState(store, codexFirst(), new Date("2026-10-29T15:03:00Z")).engines.find((e) => e.engine === "codex")?.paused).toBe(false);
+  });
+});
+
 describe("production line on a subscription", () => {
   function setup() {
     const repo = gitRepo();

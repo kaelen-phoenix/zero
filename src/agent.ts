@@ -35,6 +35,8 @@ export interface AgentRun<T = unknown> {
   timedOut?: boolean;
   /** True when the engine refused the call because its session expired (someone has to sign in again). */
   signedOut?: boolean;
+  /** The engine version found when it is older than the one zero needs; the call never started. */
+  outdated?: string;
 }
 
 export interface AgentRequest<T = unknown> {
@@ -271,6 +273,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       ...(result.budgetLimited && { budgetLimited: true }),
       ...(result.timedOut && { timedOut: true }),
       ...(result.signedOut && { signedOut: true }),
+      ...(result.outdated && { outdated: result.outdated }),
     };
     if (run.ok && schema) {
       const parsed = schema.safeParse(result.output ?? extractJson(result.text));
@@ -292,6 +295,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       ...(run.budgetLimited && { "zero.budget.limited": true }),
       ...(run.timedOut && { "zero.timed_out": true }),
       ...(run.signedOut && { "zero.engine.signed_out": true }),
+      ...(run.outdated && { "zero.engine.outdated": run.outdated }),
       ...(!run.ok && { "error.message": run.text.slice(0, 300) }),
     });
     if (model && result.model && result.model !== model) {

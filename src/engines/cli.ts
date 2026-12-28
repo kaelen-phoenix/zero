@@ -6,6 +6,7 @@ import type { CustomEngine } from "../config.js";
 import { killTree } from "../leftovers.js";
 import { spawnTarget } from "../shell.js";
 import { acpEngine } from "./acp.js";
+import { CODEX_MIN_VERSION } from "./sign-in.js";
 import { toStrictSchema, withoutOptionalNulls } from "./codex-schema.js";
 import type { Engine, EngineRequest, EngineResult, QuotaReport, QuotaWindow } from "./types.js";
 
@@ -311,6 +312,35 @@ export function codexInvocation(req: EngineRequest, files: { lastMessage: string
   };
 }
 
+/** `codex --version` never holds a call for longer than this. */
+const CODEX_VERSION_TIMEOUT_MS = 10_000;
+
+/** The first X.Y.Z of `codex --version` (pre-release suffixes dropped), or undefined. */
+export function codexVersion(output: string): string | undefined {
+  return /\b(\d+)\.(\d+)\.(\d+)/.exec(output)?.slice(1, 4).map(Number).join(".");
+}
+
+/** Whether a version is CODEX_MIN_VERSION or newer, compared part by part as numbers. */
+export function codexVersionOk(version: string): boolean {
+  const have = version.split(".").map(Number);
+  const need = CODEX_MIN_VERSION.split(".").map(Number);
+  for (let i = 0; i < need.length; i++) {
+    if ((have[i] ?? 0) !== need[i]) return (have[i] ?? 0) > need[i]!;
+  }
+  return true;
+}
+
+/** Undefined when the installed codex is new enough; otherwise the refusal, with the version found. */
+async function codexOutdated(req: EngineRequest): Promise<EngineResult | undefined> {
+  // A codex that cannot start throws here the same error `codex exec` would.
+  const r = await runProcess({ bin: "codex", args: ["--version"] }, req.cwd, CODEX_VERSION_TIMEOUT_MS, req.signal, req.env);
+  if (r.cancelled) return { ok: false, text: "codex cancelled" };
+  const version = r.code === 0 ? codexVersion(r.stdout) : undefined;
+  if (version && codexVersionOk(version)) return undefined;
+  const found = version ?? "desconocida";
+  return { ok: false, text: `codex ${found} is older than ${CODEX_MIN_VERSION}, the version zero needs: update it`, outdated: found };
+}
+
 /** An answer that is not JSON stays as text, for the runner's validation to judge. */
 function withStructuredOutput(schema: Record<string, unknown>, result: EngineResult): EngineResult {
   let answer: unknown;
@@ -330,6 +360,8 @@ async function runCodex(req: EngineRequest, sandbox: "on" | "off"): Promise<Engi
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   }
+  const outdated = await codexOutdated(req);
+  if (outdated) return outdated;
   const dir = await mkdtemp(join(tmpdir(), "zero-codex-"));
   try {
     const files = { lastMessage: join(dir, "last.txt"), schema: strict && join(dir, "schema.json") };
