@@ -708,6 +708,15 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
   }
 
   /** Jobs that finished since `since`. */
+  jobsTouchedSince(since: Date): Job[] {
+    const at = since.toISOString();
+    return (
+      this.db
+        .prepare("SELECT * FROM jobs WHERE created_at >= ? OR finished_at >= ? OR status IN ('queued', 'running', 'waiting') ORDER BY created_at ASC, rowid ASC")
+        .all(at, at) as Row[]
+    ).map(toJob);
+  }
+
   finishedSince(since: Date): Job[] {
     return (this.db.prepare("SELECT * FROM jobs WHERE finished_at >= ? ORDER BY finished_at").all(since.toISOString()) as Row[]).map(toJob);
   }
