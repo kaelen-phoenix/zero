@@ -3,7 +3,8 @@ import type { RemoteSessionConfig } from "../config.js";
 import type { RemoteSessionState } from "./supervisor.js";
 
 /** The lid and sleep warnings: only where a closed lid puts the machine to sleep. */
-export function lidWarning(platform: NodeJS.Platform = process.platform): string | undefined {
+export function lidWarning(platform: NodeJS.Platform = process.platform, keepingAwake = false): string | undefined {
+  if (keepingAwake) return platform === "darwin" || platform === "win32" ? "AVISO: con la tapa cerrada en Mac o Windows la sesión remota se cae; dejala abierta." : undefined;
   return platform === "darwin" || platform === "win32" ? "AVISO: con la tapa cerrada en Mac o Windows la sesión remota se cae, y si la máquina se duerme también; dejala abierta y despierta." : undefined;
 }
 
@@ -14,10 +15,10 @@ export interface RemoteView {
 }
 
 /** The remote session as shown by `zero status`, the briefing and the panel; undefined when the feature is off. */
-export function remoteView(config: RemoteSessionConfig | undefined, state: RemoteSessionState | undefined, platform: NodeJS.Platform = process.platform, now = new Date()): RemoteView | undefined {
+export function remoteView(config: RemoteSessionConfig | undefined, state: RemoteSessionState | undefined, platform: NodeJS.Platform = process.platform, now = new Date(), keepingAwake = false): RemoteView | undefined {
   if (!config?.enabled) return undefined;
   const s = state;
-  const warn = lidWarning(platform);
+  const warn = lidWarning(platform, keepingAwake);
   const head = "Sesión remota";
   const lines: string[] = [];
   let stuck: RemoteView["stuck"];

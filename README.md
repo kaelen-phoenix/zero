@@ -180,13 +180,13 @@ keepAwake: working   # working (default) | always | off
 keepAwakeLid: false  # Linux only: also block the lid switch (the laptop heats up)
 ```
 
-If the machine sleeps from inactivity the factory stops. With `keepAwake: working` zero holds the machine awake only while a job runs or a package station is in progress; with `always`, for as long as the factory is on; with `off`, never. The screen can still turn off and lock: only the system's idle sleep is prevented. It needs no administrator rights, `sudo` or `powercfg`:
+If the machine sleeps from inactivity the factory stops. With `keepAwake: working` zero holds the machine awake only while a job runs, a package station is in progress or the remote chat session (`zero remoto`) is active on this machine; with `always`, for as long as the factory is on; with `off`, never. The screen can still turn off and lock: only the system's idle sleep is prevented. It needs no administrator rights, `sudo` or `powercfg`:
 
 - macOS: `caffeinate -i -w <pid>` (plus `-s` on AC power).
 - Windows: a PowerShell helper that calls `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` and waits for zero's process.
 - Linux: `systemd-inhibit --what=idle:sleep --who=zero --mode=block` over a process that waits for zero's process. With `keepAwakeLid: true` it also adds `handle-lid-switch` (logind allows it to the active session); it is off by default because a closed laptop in a bag heats up.
 
-The helper always waits for zero's process, so if zero dies the machine is no longer held, and the new process after a restart or self-update takes the hold again on its first loop. If the tool is missing (Linux without systemd, a server that never sleeps) zero does nothing and `zero status` says so once, with no error. `zero setup` asks the mode and the panel's summary has a form to change it. `zero status` and the panel show `mantiene la máquina despierta (N trabajos corriendo)` or `la máquina puede dormirse`.
+The helper always waits for zero's process, so if zero dies the machine is no longer held, and the new process after a restart or self-update takes the hold again on its first loop. If the tool is missing (Linux without systemd, a server that never sleeps) zero does nothing and `zero status` says so once, with no error. `zero setup` asks the mode and the panel's summary has a form to change it. `zero status` and the panel show `mantiene la máquina despierta (N trabajos corriendo)` (with `sesión remota` among the reasons when the session holds it) or `la máquina puede dormirse`.
 
 Closing a laptop's lid still sleeps it on macOS and Windows (holding it awake with the lid closed needs administrator rights or a closed-lid mode with an external monitor); in a distributed factory another machine takes over its jobs after 10 minutes. Inside the Docker container this does not apply: keeping the host awake is up to the host.
 
@@ -198,7 +198,7 @@ zero remoto off      # turns it off
 zero remoto status   # whether it is active, since when, its last check, the machine and how to connect
 ```
 
-zero keeps a full session of your chat client (with its tools) running on this machine, so you can talk to it from your phone or another computer. It is not the `zero mcp remote` connector, which only drives the factory. It is off unless the factory file has `remoteSession`, for example `remoteSession: { client: claude-code, cwd: /path/to/folder, name: my-session, checkMinutes: 5, machine: my-machine }`; `zero setup` asks whether you want it (the default answer is no). The daemon starts it when the factory starts (also after a restart of the machine or a self-update) with the client's own login: zero stores no token. Every `checkMinutes` it checks that the process is alive and, if the client allows it, that the session is still connected; a dead session is restarted with growing waits and, after 5 failed attempts, shows up as a jam with the reason and what to do (for example, log in to Claude Code again). A session you opened by hand is never killed or duplicated: zero watches it, and `zero remoto off` only stops watching it. `zero status`, the briefing and the panel show it, and the `zero_session` chat tool reads it (turning it on or off is only for you, on the terminal).
+zero keeps a full session of your chat client (with its tools) running on this machine, so you can talk to it from your phone or another computer. It is not the `zero mcp remote` connector, which only drives the factory. It is off unless the factory file has `remoteSession`, for example `remoteSession: { client: claude-code, cwd: /path/to/folder, name: my-session, checkMinutes: 5, machine: my-machine }`; `zero setup` asks whether you want it (the default answer is no). The daemon starts it when the factory starts (also after a restart of the machine or a self-update) with the client's own login: zero stores no token. Every `checkMinutes` it checks that the process is alive and, if the client allows it, that the session is still connected; a dead session is restarted with growing waits and, after 5 failed attempts, shows up as a jam with the reason and what to do (for example, log in to Claude Code again). A session you opened by hand is never killed or duplicated: zero watches it, and `zero remoto off` only stops watching it. `zero status`, the briefing and the panel show it, and the `zero_session` chat tool reads it (turning it on or off is only for you, on the terminal). While it is active, with `keepAwake` `working` or `always` it keeps the machine awake, so the warning only mentions the lid on macOS and Windows; with `keepAwake: off` it still asks you to leave the machine awake.
 
 Only Claude Code has an adapter. Codex, OpenCode, Antigravity and Cursor have no verified equivalent: zero says so and starts nothing. With `machine` it runs on that machine only; with `failover: [machine, ...]` and the distributed factory on, the machines share one lease, like the stations' failover, so there is never more than one session. The client is never started with a permission mode that skips approvals (`permissionMode` defaults to the client's normal one). With the lid closed on Mac or Windows the session drops, and so does a machine that goes to sleep.
 
@@ -509,6 +509,15 @@ With `checkDependencies: true` on a line, after verify and before review zero lo
 - **Without network.** If a service does not answer within 10 seconds or answers with an error, the packages stay as not verified (in the trace, the log and the security prompt) and the line goes on.
 - **What is not asked about.** What the lock resolves outside the public npm registry (git, local files, links, other registries) and `package.json` specs that are not registry ranges. For now it covers only npm.
 
+### Static analysis of the change (`checkCode`)
+
+With `checkCode: { rules: "<folder>" }` on a line, after verify and the dependency check and before the reviewers, zero runs `opengrep scan --baseline-commit <merge-base> --config <folder> --json --metrics=off` on the work copy, with no model, through the same shell as verify (inside the isolation box when the job uses it) and with a time limit. Only the findings the change adds are reported. It is off by default.
+
+- **Rules.** The folder is a relative path inside the line's repository, chosen by the person in charge. zero does not download or bundle any rule set. Rules from the Semgrep registry carry the Semgrep Rules License v1.0, which limits them to internal, non-competing, non-SaaS use: use your own rules.
+- **Opengrep.** zero does not install it: it must already be on the `PATH` (or in the box image, which zero does not change).
+- **Who sees the findings.** Only the security station, as data (`path:line rule-id message`, cleaned and capped), never as instructions. They never fail the attempt: security decides.
+- **When it does not run.** A missing binary, a timeout, output that is not JSON or a rules folder that does not exist leave the step unverified: a warning in the log, nothing added to the prompt and the line goes on. The `zero.sast` span records `zero.sast.findings`, `zero.sast.unverified` and `zero.sast.duration_ms`.
+
 ### Performance review (`performance`)
 
 Apps built with AI tend to be slow for known reasons: queries without pagination or indexes, queries repeated in a loop (N+1), no caching, static files without a CDN, unoptimized images, all the JavaScript in a single bundle, heavy work inside the request instead of a background queue. zero ships a checklist of those problems, the `zero:performance` skill, built from official documentation (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), with how to detect each one in the code and how to fix it. `build` always has the rule not to introduce them.
@@ -742,6 +751,7 @@ lines:
     signature: off            # optional: this line's own signature, replaces the global one
     allowedArtifacts: ["media/**"]   # optional: paths this line versions though they look like operation output
     checkDependencies: false  # optional: ask OSV and deps.dev about new npm dependencies before review
+    checkCode: { rules: "semgrep-rules" }  # optional: Opengrep on the diff with this folder's rules; findings go to security as data
     performance: false        # optional: zero's performance reviewer after security, and its checklist for build
     accessibility: false      # optional: zero's accessibility reviewer after security, and its checklist for build
 ```

@@ -4,7 +4,7 @@ import type { CatalogAddPlan, ProjectPlan, ProjectResult } from "../app.js";
 import type { CatalogEntry } from "../catalog.js";
 import type { Autonomy, StationName } from "../config.js";
 import { keepAwakeLines } from "../keep-awake.js";
-import { billingLine, failoverText, budgetLine, deployText, installLine, jamLine, lineAwayLine, machineLine, trainLine, bytes, describeFactoryJob, describeJobStatus, describeResearchRun, describeStationRun, packageByHandLine, packageInstalled, packageNews, describeUnjamRun, jobCost, jobName, jobOrigin, machineNote, onDemandState, outageLine, planSummary, recentJobs, researchPendingText, resetTime, selfUpdateLines, sentLine, STATUS_TEXT, unjamPendingText } from "../format.js";
+import { billingLine, failoverText, budgetLine, credentialLines, deployText, installAdvice, installLine, jamLine, lineAwayLine, machineLine, trainLine, bytes, describeFactoryJob, describeJobStatus, describeResearchRun, describeStationRun, packageByHandLine, packageInstalled, packageNews, describeUnjamRun, jobCost, jobName, jobOrigin, machineNote, onDemandState, outageLine, planSummary, recentJobs, researchPendingText, resetTime, selfUpdateLines, sentLine, STATUS_TEXT, unjamPendingText } from "../format.js";
 import { pullRequestOf, type MergeState } from "../line/automerge.js";
 import { discardRefusal } from "../line/discard.js";
 import { describeDelivery } from "../line/finish.js";
@@ -442,9 +442,10 @@ ${budgetStat(s)}
 ${s.isolation === "container" && s.box.availability.ready ? `<div class="stat"><b>${t.egress.blocked}</b><span class="muted">salidas bloqueadas${t.egress.suspicious ? ` (${t.egress.suspicious} sospechosas)` : ""}</span></div>` : ""}
 </div>
 <p class="muted">${esc(budgetLine(s.budget))}</p>
+${credentialLines(s.budget).map((l) => `<p class="muted"><span class="bad">${esc(l)}</span></p>`).join("")}
 ${keepAwakeLines(s.keepAwake).map((l) => `<p class="muted">${esc(l)}</p>`).join("")}
 <form method="post" action="/keep-awake"><label for="keep-awake">Mantener la máquina despierta</label><select id="keep-awake" name="mode">${(["working", "always", "off"] as const).map((m) => `<option${m === s.keepAwake.mode ? " selected" : ""}>${m}</option>`).join("")}</select> <label><input type="checkbox" name="lid" value="1"${s.keepAwake.lid ? " checked" : ""}> evitar el apagado al cerrar la tapa (solo Linux; calienta la laptop)</label> <button>Guardar</button></form>
-${s.install ? `<p class="muted"><span class="bad">${esc(installLine(s.install))}</span></p>` : ""}
+${s.install ? `<p class="muted"><span class="bad">${esc(installLine(s.install))}</span></p><p class="muted">${esc(installAdvice(s.install, s.selfUpdateEnabled))}</p>` : ""}
 ${s.outages.map((o) => `<p class="muted"><span class="bad">${esc(outageLine(o))}</span></p>`).join("")}
 ${s.billing.map((b) => `<p class="muted"><span class="bad">${esc(billingLine(b))}</span></p>`).join("")}
 ${s.machines ? `<p class="muted">Máquinas:${s.machines.length ? "" : " todavía sin latidos"}</p>${s.machines.length ? `<ul>${s.machines.map((m) => `<li class="muted">${m.alive ? esc(machineLine(m)) : `<span class="bad">${esc(machineLine(m))}</span>`}</li>`).join("")}</ul>` : ""}` : ""}${s.linesAway?.length ? `<p class="muted">Líneas que no están en esta máquina:</p><ul>${s.linesAway.map((l) => `<li class="muted">${l.state === "failed" ? `<span class="bad">${esc(lineAwayLine(l))}</span>` : esc(lineAwayLine(l))}</li>`).join("")}</ul>` : ""}

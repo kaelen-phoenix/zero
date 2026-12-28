@@ -40,7 +40,7 @@ import { lineRepository } from "./intake/github.js";
 import { allTrains, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
 import { intakeProblemKey, jiraProblemKey, linearProblemKey, securityAlertsKey, securityAlertsProblemKey } from "./intake/keys.js";
 import type { AlertEntry } from "./intake/security-alerts.js";
-import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia, type PullRequestState } from "./line/automerge.js";
+import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, readMergeState, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia, type PullRequestState } from "./line/automerge.js";
 import { githubToken } from "./line/integrate.js";
 import { signedMerges } from "./signature.js";
 import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationRouteKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
@@ -466,8 +466,7 @@ export function retryJob(ctx: FactoryContext, id: string): RetryOutcome {
     return { kind: "queued", job: ctx.store.updateJob(id, { status: "queued", attempt: 0, feedback: null, finishedAt: null, stopRequested: false }) };
   }
   if (job.status === "delivered" && job.delivery?.autoMerge && line.autoMerge) {
-    const raw = ctx.store.getKv(mergeKey(job.id));
-    const state: MergeState | undefined = raw ? JSON.parse(raw) : undefined;
+    const state = readMergeState(ctx.store, job.id);
     if (state?.status === "blocked" && (state.backoff?.mergeable === false || state.resolving || state.conflict || state.fixing || state.fixes)) {
       const { resolving: _resolving, backoff: _backoff, resolutions: _resolutions, conflict: _conflict, fixing: _fixing, fixes: _fixes, ...rest } = state;
       ctx.store.setKv(mergeKey(job.id), JSON.stringify(rest satisfies MergeState));
@@ -563,6 +562,8 @@ export interface FactoryStatus {
   remote?: RemoteView;
   /** The installed copy of zero, only while it misses merged commits or a rebuild (see `checkInstall`). */
   install?: InstallFreshness;
+  /** Whether `selfUpdate.enabled` is on in the factory file; only with `install`, so every surface gives the same advice. */
+  selfUpdateEnabled?: boolean;
   /** The GitHub quota, only while it is low or the factory's passes are paused. */
   github?: GithubStatus;
   /** Every machine of a distributed factory as the last coordination pass saw them; absent without `distributed`. */
@@ -783,8 +784,7 @@ export function trainViews(ctx: FactoryContext): TrainView[] {
   return allTrains(ctx).flatMap((t) => {
     const head = t.entries[0];
     if (!head) return [];
-    const raw = ctx.store.getKv(mergeKey(head.job));
-    const why = raw ? (JSON.parse(raw) as MergeState).why : undefined;
+    const why = readMergeState(ctx.store, head.job)?.why;
     return [{ line: t.line, pulls: t.entries.length, head: head.url, ...(why && { why }), ...(t.block && { block: t.block }) }];
   });
 }
@@ -814,8 +814,7 @@ function mergeViews(ctx: FactoryContext) {
   const outages = new Map<string, Outage>();
   const billing = new Map([...refused].map(([repository, b]) => [repository, { repository, since: b.since, pulls: [] as string[] } satisfies BillingHold]));
   const merges = watchedJobs(ctx).map((job) => {
-    const raw = ctx.store.getKv(mergeKey(job.id));
-    const state: MergeState = raw ? JSON.parse(raw) : { status: "waiting", why: "esperando la próxima revisión" };
+    const state: MergeState = readMergeState(ctx.store, job.id) ?? { status: "waiting", why: "esperando la próxima revisión" };
     const url = job.delivery!.url!;
     const repository = pullRequestOf(url)?.repository;
     const outage = repository ? known.get(repository) : undefined;
@@ -1028,7 +1027,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const { merges, outages, billing } = mergeViews(ctx);
   const installFreshness = readInstallFreshness(ctx.store);
   const byHand = packagesToApplyByHand(ctx, now);
-  const remote = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), process.platform, now);
+  const remote = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), process.platform, now, ctx.config.keepAwake !== "off");
   const failoverWarnings = ctx.config.loadedPackages?.stations.flatMap((st) => failoverView(ctx, st, readMachines(ctx.store) ?? [])?.warning ?? []) ?? [];
   return {
     level: effectiveLevel(ctx.config, box.availability),
@@ -1047,7 +1046,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     jams: [...jamViews(ctx), ...remoteJams(remote, now)],
     trains: trainViews(ctx),
     ...(remote && { remote }),
-    ...(installBehind(installFreshness) && { install: installFreshness }),
+    ...(installBehind(installFreshness) && { install: installFreshness, selfUpdateEnabled: Boolean(ctx.config.selfUpdate?.enabled) }),
     github: githubStatus(ctx.store, now),
     ...(ctx.config.distributed && { machines: readMachines(ctx.store) ?? [], linesAway: linesAway(ctx) }),
     ...(failoverWarnings.length && { failoverWarnings }),
@@ -1188,7 +1187,7 @@ export async function briefing(ctx: FactoryContext, days = 1): Promise<Briefing>
   const express = { pending: status.research.pending, runs: status.research.runs.filter((r) => inPeriod(r.startedAt, r.endedAt)) };
   const onDemand = { pending: pendingOnDemand(ctx), runs: onDemandRuns(ctx, from, to), unjam: { pending, ...(inPeriod(last?.startedAt, last?.endedAt) && { last }) }, research: express };
   const selfUpdates = readSelfUpdate(ctx.store).history.filter((e) => e.outcome !== "updated" && e.at >= from.toISOString() && e.at <= to.toISOString());
-  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, initiative, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains, status.remote?.lines);
+  return renderBriefing(computeMetrics(ctx.store, from, to), posts, summarizeEgress(ctx.store, { from, to }), unmerged, initiative, research, packages, alerts, onDemand, status.outages, status.billing, status.jams, status.install, selfUpdates, status.selfUpdate?.retry, status.trains, status.remote?.lines, status.selfUpdateEnabled);
 }
 
 /** Research notes of the last `days` days (7 by default), newest first; of one line when given. */
@@ -1559,7 +1558,7 @@ export function monitorView(ctx: FactoryContext, period: MonitorPeriod, now = ne
         ...(last && { last: { id: last.id, name: jobName(last), status: last.status } }),
         openPullRequests: own.filter((j) => {
           if (j.status !== "delivered" || j.delivery?.mode !== "pull-request") return false;
-          const state = JSON.parse(ctx.store.getKv(mergeKey(j.id)) ?? "null") as MergeState | null;
+          const state = readMergeState(ctx.store, j.id) ?? null;
           return !state || !OPEN_PR_GONE.has(state.status);
         }).length,
       };
@@ -1697,10 +1696,16 @@ export function controlRoomView(ctx: FactoryContext, now = new Date()): ControlR
   const t = now.getTime();
   const dayAgo = t - 24 * HOUR_MS;
   const within = (iso: string | undefined, from = dayAgo) => iso !== undefined && Date.parse(iso) >= from && Date.parse(iso) <= t;
-  const jobs = ctx.store.listJobs({ limit: -1 });
+  const jobs = ctx.store.jobsTouchedSince(new Date(dayAgo));
   const byId = new Map(jobs.map((j) => [j.id, j]));
   // Spans that started a day before the window still end inside it.
   const spans = ctx.store.spansSinceAny(new Date(dayAgo - 24 * HOUR_MS)).filter((sp) => Date.parse(sp.start) <= t);
+  // Spans of jobs created before the window keep their line.
+  for (const sp of spans) {
+    if (!sp.jobId || byId.has(sp.jobId) || !(within(sp.start) || within(sp.end))) continue;
+    const j = ctx.store.getJob(sp.jobId);
+    if (j) byId.set(j.id, j);
+  }
 
   const events: ControlEvent[] = [];
   for (const j of jobs) {
@@ -2125,8 +2130,7 @@ export async function startTrain(ctx: FactoryContext, input: { line: string; num
   const open = ctx.store.listJobs({ line: line.name, status: ["delivered"], limit: -1 }).filter((j) => {
     const pr = j.delivery?.url ? pullRequestOf(j.delivery.url) : undefined;
     if (!pr || pr.repository.toLowerCase() !== repository.toLowerCase()) return false;
-    const raw = ctx.store.getKv(mergeKey(j.id));
-    const status = raw ? (JSON.parse(raw) as MergeState).status : "waiting";
+    const status = readMergeState(ctx.store, j.id)?.status ?? "waiting";
     return status === "waiting" || status === "blocked";
   });
   const entries: Train["entries"] = [];
@@ -2302,7 +2306,7 @@ function lineRow(ctx: FactoryContext, job: Job): LineRow {
   }
 
   const previous = attempts.filter((a) => a.status === "error" && Number(a.attrs["zero.attempt"]) < job.attempt).at(-1);
-  const merge = job.delivery?.mode === "pull-request" ? (JSON.parse(ctx.store.getKv(mergeKey(job.id)) ?? "null") as MergeState | null) : undefined;
+  const merge = job.delivery?.mode === "pull-request" ? (readMergeState(ctx.store, job.id) ?? null) : undefined;
   return {
     id: job.id,
     line: job.line,
@@ -2415,7 +2419,7 @@ const REMOTE_RISK = "Riesgo: una sesión abierta da a quien llegue a ella el acc
 
 /** The remote session's state in the person's words: what `zero remoto status` and the chat tool say. */
 export function remoteSessionText(ctx: Pick<FactoryContext, "config" | "store">, now = new Date(), platform: NodeJS.Platform = process.platform): string {
-  const view = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), platform, now);
+  const view = remoteView(ctx.config.remoteSession, readRemoteState(ctx.store), platform, now, ctx.config.keepAwake !== "off");
   if (!view) return "La sesión remota está apagada. Encendela con `zero remoto on`.";
   return [...view.lines, REMOTE_RISK].join("\n");
 }

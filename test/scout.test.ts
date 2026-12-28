@@ -5,7 +5,8 @@ import { ANDON_KEY, approveProposal, briefing, rejectProposal, requestWork, SHUT
 import { AGENT_STATIONS, parseFactory } from "../src/config.js";
 import { runDaemon } from "../src/daemon.js";
 import type { QuotaReport } from "../src/engines/index.js";
-import { insideHours, normalizeTitle, scoutPass, scoutSpent } from "../src/line/scout.js";
+import { endedOn } from "../src/line/finish.js";
+import { insideHours, normalizeTitle, scoutDigest, scoutPass, scoutSpent } from "../src/line/scout.js";
 import { AGENT_SPAN } from "../src/telemetry/metrics.js";
 import { cleanup, fakeAgents, gitRepo, testFactory } from "./helpers.js";
 
@@ -351,5 +352,18 @@ describe("briefing", () => {
     expect(body).toContain(`\`${p.id}\` (blog) **Cubrir egress**`);
     expect(body).toContain(`\`${job.id}\` (tienda)`);
     expect(body).toContain("la verificación no pasó");
+  });
+});
+
+describe("the scout digest", () => {
+  it("lists failed jobs but not copies ended on another machine", () => {
+    const { ctx } = factory();
+    for (const [request, reason] of [["pedido ajeno", endedOn("M")], ["pedido propio", "boom"]] as const) {
+      const job = ctx.store.createJob({ line: "tienda", kind: "request", request, budgetUsd: 1 });
+      ctx.store.updateJob(job.id, { status: "failed", reason, finishedAt: at(2, 0, 28).toISOString() });
+    }
+    const block = scoutDigest(ctx.store, "tienda", at(3)).split("Failed jobs")[1]!;
+    expect(block).toContain("boom");
+    expect(block).not.toContain("Lo terminó la máquina M.");
   });
 });

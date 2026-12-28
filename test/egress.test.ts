@@ -5,7 +5,7 @@ import { createServer as createTcpServer, type AddressInfo, type Server as TcpSe
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { answer, briefing, egressReport, requestWork, setEgressMode, setEgressRule, trace } from "../src/app.js";
 import { egressPolicy, judgeAddresses, judgeName, matchesSite, type EgressEvent, type EgressPolicy } from "../src/box/egress.js";
 import { createBoxExecutor } from "../src/box/executor.js";
@@ -414,6 +414,44 @@ describe("gate records", () => {
       ["api.anthropic.com", 1, true],
     ]);
     expect(s.sites[1]).toMatchObject({ jobs: ["j1", "j2"], stations: ["build", "setup"], bytesDown: 10_000 });
+  });
+
+  it("merges job-less refusals of the same site, rule and day", () => {
+    const store = testStore();
+    const refusal = (over: Partial<EgressEvent> = {}) => suspicious({ job: undefined, host: "x.test", at: "2026-10-20T10:00:00Z", ...over });
+    const burst = Array.from({ length: 1000 }, () => refusal());
+    expect(store.insertEgress(burst)).toBe(1000);
+    expect(store.listEgress()).toHaveLength(1);
+    expect(store.listEgress()[0]).toMatchObject({ count: 1000 });
+    expect(summarizeEgress(store, {})).toMatchObject({ connections: 1000, blocked: 1000, suspicious: 1000 });
+    expect(store.insertEgress([burst[0]!])).toBe(0);
+    expect(store.listEgress()[0]!.count).toBe(1000);
+
+    store.insertEgress([refusal({ job: "j1" }), refusal({ job: "j1" }), refusal({ host: "y.test" }), refusal({ port: 8443 }), refusal({ rule: "listed" }), refusal({ at: "2026-10-21T00:00:00Z" }), refusal({ allowed: true })]);
+    expect(store.listEgress()).toHaveLength(8);
+  });
+
+  it("migrates a database without the count column", () => {
+    const store = testStore();
+    store.db.exec("ALTER TABLE egress DROP COLUMN count; ALTER TABLE egress DROP COLUMN last_at");
+    for (const e of [event(), event(), event()]) {
+      store.db.prepare("INSERT INTO egress (id, at, host, port, allowed, bytes_up, bytes_down, duration_ms) VALUES (?, ?, ?, ?, 1, 0, 0, 0)").run(e.id, e.at, e.host, e.port);
+    }
+    const path = store.db.location()!;
+    const reopened = new Store(path);
+    expect(summarizeEgress(reopened, {}).connections).toBe(3);
+    reopened.close();
+    const again = new Store(path);
+    expect(again.listEgress().map((e) => e.count)).toEqual([1, 1, 1]);
+    again.close();
+  });
+
+  it("does not read rows to summarize", () => {
+    const store = testStore();
+    store.insertEgress([event(), suspicious()]);
+    const spy = vi.spyOn(store, "listEgress");
+    summarizeEgress(store, {});
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

@@ -12,7 +12,7 @@ import { githubCoord } from "./coord/github.js";
 import { linesPass, type LineCloner } from "./coord/lines.js";
 import { coordPass, coordReady } from "./coord/pass.js";
 import { remoteDaemonPark, remoteDaemonPass } from "./remote-session/pass.js";
-import { REMOTE_STATE_KEY } from "./remote-session/supervisor.js";
+import { REMOTE_STATE_KEY, readRemoteState } from "./remote-session/supervisor.js";
 import type { RemoteClient } from "./remote-session/client.js";
 import { claimJob, finished, releaseJob, stillHolds, type CoordApi } from "./coord/protocol.js";
 import { canTake, readQueued } from "./coord/queue.js";
@@ -290,10 +290,11 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     boxCheckedAt = Date.now();
   };
   const awake = new KeepAwake(opts.keepAwake);
+  const remoteActive = () => ctx.config.remoteSession?.enabled === true && readRemoteState(store)?.status === "running";
   const holdAwake = () => {
     if (opts.once && !opts.keepAwake) return;
     try {
-      const state = awake.sync({ mode: ctx.config.keepAwake, lid: ctx.config.keepAwakeLid, jobs: running.size, stations: [scheduling, demanding, busyRunning].filter(Boolean).length });
+      const state = awake.sync({ mode: ctx.config.keepAwake, lid: ctx.config.keepAwakeLid, jobs: running.size, stations: [scheduling, demanding, busyRunning].filter(Boolean).length, remote: remoteActive() });
       store.setKv(KEEP_AWAKE_KEY, JSON.stringify(state));
     } catch (err) {
       log.warn("keep-awake failed", { error: String(err) });

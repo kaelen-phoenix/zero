@@ -184,7 +184,7 @@ export async function finalizeJob(
       },
     },
   ];
-  if (outcome === "failed") posts.push({ kind: "blocker", line: done.line, job: done.id, source: "zero", topic, body: (opts.reason ?? "").slice(0, 1000) });
+  if (outcome === "failed" && !endedElsewhere({ status: "failed", reason: opts.reason })) posts.push({ kind: "blocker", line: done.line, job: done.id, source: "zero", topic, body: (opts.reason ?? "").slice(0, 1000) });
   if (gaveUp) posts.push({ kind: "blocker", line: done.line, job: done.id, source: "zero", topic, body: `${gaveUp.checks ? "No se arreglaron los checks del pull request" : "No se actualizó el pull request con la rama base"}: ${reasonForOthers(opts.reason ?? status)}`.slice(0, 1000) });
   await deps.townhall.publish(posts);
   return done;

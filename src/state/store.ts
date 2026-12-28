@@ -218,6 +218,22 @@ export interface ResearchNote {
 /** A connection recorded by the egress gate, numbered in the order the host read it. */
 export interface EgressRow extends EgressEvent {
   seq: number;
+  /** How many identical refusals this row stands for (1 unless merged). */
+  count: number;
+  /** When the last of them happened. */
+  lastAt: string;
+}
+
+/** One site's figures from the egress table. */
+export interface EgressSiteRow {
+  host: string;
+  port: number;
+  connections: number;
+  blocked: number;
+  suspicious: number;
+  bytesUp: number;
+  bytesDown: number;
+  lastAt: string;
 }
 
 export type GuestEventKind = "invited" | "sign-in" | "view" | "download" | "run" | "upload" | "denied" | "revoked";
@@ -270,6 +286,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS jobs_line ON jobs(line, status);
+CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at);
 CREATE TABLE IF NOT EXISTS spans (
   id TEXT PRIMARY KEY,
   job_id TEXT,
@@ -282,6 +299,7 @@ CREATE TABLE IF NOT EXISTS spans (
 );
 CREATE INDEX IF NOT EXISTS spans_job ON spans(job_id, start);
 CREATE INDEX IF NOT EXISTS spans_name ON spans(name, start);
+CREATE INDEX IF NOT EXISTS spans_start ON spans(start);
 CREATE TABLE IF NOT EXISTS egress (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
@@ -296,7 +314,9 @@ CREATE TABLE IF NOT EXISTS egress (
   bytes_up INTEGER NOT NULL DEFAULT 0,
   bytes_down INTEGER NOT NULL DEFAULT 0,
   duration_ms INTEGER NOT NULL DEFAULT 0,
-  error TEXT
+  error TEXT,
+  count INTEGER NOT NULL DEFAULT 1,
+  last_at TEXT
 );
 CREATE INDEX IF NOT EXISTS egress_at ON egress(at);
 CREATE INDEX IF NOT EXISTS egress_job ON egress(job_id, seq);
@@ -497,6 +517,20 @@ function toCatalogEntry(r: Row): CatalogEntry {
   };
 }
 
+function egressWhere(filter: { from?: Date; to?: Date; job?: string; afterSeq?: number }): { where: string; values: (string | number)[] } {
+  const where: string[] = [];
+  const values: (string | number)[] = [];
+  const add = (clause: string, value: string | number) => {
+    where.push(clause);
+    values.push(value);
+  };
+  if (filter.from) add("at >= ?", filter.from.toISOString());
+  if (filter.to) add("at <= ?", filter.to.toISOString());
+  if (filter.job) add("job_id = ?", filter.job);
+  if (filter.afterSeq !== undefined) add("seq > ?", filter.afterSeq);
+  return { where: where.length ? `WHERE ${where.join(" AND ")}` : "", values };
+}
+
 function toEgress(r: Row): EgressRow {
   return {
     seq: Number(r.seq),
@@ -513,6 +547,8 @@ function toEgress(r: Row): EgressRow {
     bytesDown: Number(r.bytes_down),
     durationMs: Number(r.duration_ms),
     ...(r.error != null && { error: String(r.error) }),
+    count: Number(r.count ?? 1),
+    lastAt: String(r.last_at ?? r.at),
   };
 }
 
@@ -589,6 +625,9 @@ export class Store {
     ] as const) {
       if (!noteColumns.has(column)) this.db.exec(`ALTER TABLE research_notes ADD COLUMN ${column} ${type}`);
     }
+    const egressColumns = new Set((this.db.prepare("PRAGMA table_info(egress)").all() as Row[]).map((c) => String(c.name)));
+    if (!egressColumns.has("count")) this.db.exec("ALTER TABLE egress ADD COLUMN count INTEGER NOT NULL DEFAULT 1");
+    if (!egressColumns.has("last_at")) this.db.exec("ALTER TABLE egress ADD COLUMN last_at TEXT");
     this.renameLegacyInitiative();
   }
 
@@ -669,6 +708,15 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
   }
 
   /** Jobs that finished since `since`. */
+  jobsTouchedSince(since: Date): Job[] {
+    const at = since.toISOString();
+    return (
+      this.db
+        .prepare("SELECT * FROM jobs WHERE created_at >= ? OR finished_at >= ? OR status IN ('queued', 'running', 'waiting') ORDER BY created_at ASC, rowid ASC")
+        .all(at, at) as Row[]
+    ).map(toJob);
+  }
+
   finishedSince(since: Date): Job[] {
     return (this.db.prepare("SELECT * FROM jobs WHERE finished_at >= ? ORDER BY finished_at").all(since.toISOString()) as Row[]).map(toJob);
   }
@@ -749,28 +797,74 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
     const insert = this.db.prepare(
       "INSERT OR IGNORE INTO egress (id, at, job_id, station, host, port, allowed, rule, reason, bytes_up, bytes_down, duration_ms, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    const known = this.db.prepare("SELECT 1 FROM egress WHERE id = ?");
+    const twin = this.db.prepare("SELECT seq FROM egress WHERE job_id IS NULL AND allowed = 0 AND host = ? AND port = ? AND rule IS ? AND at >= ? AND at < ? ORDER BY seq LIMIT 1");
+    const merge = this.db.prepare(
+      "UPDATE egress SET count = count + 1, bytes_up = bytes_up + ?, bytes_down = bytes_down + ?, duration_ms = duration_ms + ?, last_at = MAX(COALESCE(last_at, at), ?) WHERE seq = ?",
+    );
     let added = 0;
     for (const e of events) {
+      if (!e.allowed && !e.job) {
+        if (known.get(e.id)) continue;
+        const day = e.at.slice(0, 10);
+        const same = twin.get(e.host, e.port, e.rule ?? null, day, `${day}\uffff`) as Row | undefined;
+        if (same) {
+          merge.run(e.bytesUp, e.bytesDown, e.durationMs, e.at, Number(same.seq));
+          added++;
+          continue;
+        }
+      }
       const r = insert.run(e.id, e.at, e.job ?? null, e.station ?? null, e.host, e.port, e.allowed ? 1 : 0, e.rule ?? null, e.reason ?? null, e.bytesUp, e.bytesDown, e.durationMs, e.error ?? null);
       added += Number(r.changes);
     }
     return added;
   }
 
+  /** The job's suspicious refusals after `afterSeq`, oldest first. */
+  listSuspiciousEgress(job: string, afterSeq: number): EgressRow[] {
+    const rows = this.db.prepare("SELECT * FROM egress WHERE job_id = ? AND seq > ? AND allowed = 0 AND rule = 'suspicious' ORDER BY seq").all(job, afterSeq) as Row[];
+    return rows.map(toEgress);
+  }
+
+  /** Per-site figures of the connections in the filter, merged rows weighted by `count`. */
+  egressSites(filter: { from?: Date; to?: Date; job?: string }): EgressSiteRow[] {
+    const { where, values } = egressWhere(filter);
+    const sql = `SELECT host, port, SUM(count) AS connections, SUM(CASE WHEN allowed = 0 THEN count ELSE 0 END) AS blocked,
+      SUM(CASE WHEN allowed = 0 AND rule = 'suspicious' THEN count ELSE 0 END) AS suspicious,
+      SUM(bytes_up) AS bytes_up, SUM(bytes_down) AS bytes_down, MAX(COALESCE(last_at, at)) AS last_at,
+      COUNT(*) AS rows_
+      FROM egress ${where} GROUP BY host, port`;
+    return (this.db.prepare(sql).all(...values) as Row[]).map((r) => ({
+      host: String(r.host),
+      port: Number(r.port),
+      connections: Number(r.connections),
+      blocked: Number(r.blocked),
+      suspicious: Number(r.suspicious),
+      bytesUp: Number(r.bytes_up),
+      bytesDown: Number(r.bytes_down),
+      lastAt: String(r.last_at),
+    }));
+  }
+
+  /** Distinct jobs and stations that reached each site (`host:port`) in the filter. */
+  egressSiteOrigins(filter: { from?: Date; to?: Date; job?: string }): { host: string; port: number; job?: string; station?: string }[] {
+    const { where, values } = egressWhere(filter);
+    const rows = this.db.prepare(`SELECT host, port, job_id, station FROM egress ${where} GROUP BY host, port, job_id, station ORDER BY MIN(seq)`).all(...values) as Row[];
+    return rows.map((r) => ({ host: String(r.host), port: Number(r.port), ...(r.job_id != null && { job: String(r.job_id) }), ...(r.station != null && { station: String(r.station) }) }));
+  }
+
+  /** The rule and reason of the last refusal at each site (`host:port`) in the filter. */
+  egressLastRefusals(filter: { from?: Date; to?: Date; job?: string }): Map<string, { rule?: EgressRule; reason?: string }> {
+    const { where, values } = egressWhere(filter);
+    const refused = where ? `${where} AND allowed = 0` : "WHERE allowed = 0";
+    const rows = this.db.prepare(`SELECT host, port, rule, reason FROM egress WHERE seq IN (SELECT MAX(seq) FROM egress ${refused} GROUP BY host, port)`).all(...values) as Row[];
+    return new Map(rows.map((r) => [`${r.host}:${r.port}`, { ...(r.rule != null && { rule: r.rule as EgressRule }), ...(r.reason != null && { reason: String(r.reason) }) }]));
+  }
+
   /** Connections that started in [from, to], or all of a job's, oldest first. */
   listEgress(filter: { from?: Date; to?: Date; job?: string; afterSeq?: number } = {}): EgressRow[] {
-    const where: string[] = [];
-    const values: (string | number)[] = [];
-    const add = (clause: string, value: string | number) => {
-      where.push(clause);
-      values.push(value);
-    };
-    if (filter.from) add("at >= ?", filter.from.toISOString());
-    if (filter.to) add("at <= ?", filter.to.toISOString());
-    if (filter.job) add("job_id = ?", filter.job);
-    if (filter.afterSeq !== undefined) add("seq > ?", filter.afterSeq);
-    const sql = `SELECT * FROM egress ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY seq`;
-    return (this.db.prepare(sql).all(...values) as Row[]).map(toEgress);
+    const { where, values } = egressWhere(filter);
+    return (this.db.prepare(`SELECT * FROM egress ${where} ORDER BY seq`).all(...values) as Row[]).map(toEgress);
   }
 
   /** When each site was first seen by this factory. */

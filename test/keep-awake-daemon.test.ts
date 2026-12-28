@@ -3,6 +3,7 @@ import { requestWork, factoryStatus } from "../src/app.js";
 import { runDaemon } from "../src/daemon.js";
 import { formatStatus } from "../src/format.js";
 import { KEEP_AWAKE_KEY, type Helper, type Spawner } from "../src/keep-awake.js";
+import { lidWarning } from "../src/remote-session/text.js";
 import { overviewPage } from "../src/panel/html.js";
 import { cleanup, fakeAgents, gitRepo, testFactory, writeTree } from "./helpers.js";
 
@@ -72,6 +73,65 @@ describe("keep awake in the daemon", () => {
     const agents = fakeAgents({ build: (req) => void writeTree(req.cwd, { "src/a.ts": "ok" }) });
     await runDaemon(ctx, { once: true, pollMs: 10, agentRunner: () => agents.runner, inspectBox: () => noBox, keepAwake: { platform: "linux", spawner: s.spawner, inContainer: () => false } });
     expect(s.log).toEqual([]);
+  });
+});
+
+describe("keep awake with the remote session", () => {
+  const remote = { client: "claude-code", cwd: "/tmp" };
+  async function hold(over: Record<string, unknown>, state?: Record<string, unknown>) {
+    const ctx = factory({ remoteSession: remote, ...over });
+    if (state) ctx.store.setKv("remote-session:state", JSON.stringify(state));
+    const s = spawns();
+    const agents = fakeAgents({});
+    await runDaemon(ctx, {
+      once: true,
+      pollMs: 10,
+      agentRunner: () => agents.runner,
+      inspectBox: () => noBox,
+      keepAwake: { platform: "linux", pid: 7, spawner: s.spawner, inContainer: () => false },
+    });
+    return { s, ctx };
+  }
+
+  it("holds with a running session and no jobs", async () => {
+    const { s } = await hold({}, { status: "running" });
+    expect(s.log).toHaveLength(1);
+  });
+
+  it("holds with an adopted session", async () => {
+    const { s } = await hold({}, { status: "running", adopted: true });
+    expect(s.log).toHaveLength(1);
+  });
+
+  it.each(["stopped", "stuck", "down", "elsewhere", "unsupported"])("does not hold with a %s session", async (status) => {
+    const { s } = await hold({}, { status });
+    expect(s.log).toEqual([]);
+  });
+
+  it("does not hold with the session off in config", async () => {
+    const { s } = await hold({ remoteSession: { ...remote, enabled: false } }, { status: "running" });
+    expect(s.log).toEqual([]);
+  });
+
+  it("does not hold in mode off", async () => {
+    const { s } = await hold({ keepAwake: "off" }, { status: "running" });
+    expect(s.log).toEqual([]);
+  });
+
+  it("says the session is the reason", async () => {
+    const { ctx } = await hold({}, { status: "running" });
+    ctx.store.setKv(KEEP_AWAKE_KEY, JSON.stringify({ held: true, jobs: 0, remote: true }));
+    expect(formatStatus(factoryStatus(ctx))).toContain("mantiene la máquina despierta (sesión remota)");
+    expect(overviewPage(factoryStatus(ctx), ["demo"], "nonce")).toContain("mantiene la máquina despierta (sesión remota)");
+    ctx.store.setKv(KEEP_AWAKE_KEY, JSON.stringify({ held: true, jobs: 1, remote: true }));
+    expect(formatStatus(factoryStatus(ctx))).toContain("mantiene la máquina despierta (1 trabajo corriendo, sesión remota)");
+  });
+
+  it("lidWarning stops asking to stay awake when zero holds the machine", () => {
+    expect(lidWarning("darwin", true)).toMatch(/tapa/);
+    expect(lidWarning("darwin", true)).not.toContain("despierta");
+    expect(lidWarning("darwin", false)).toContain("despierta");
+    expect(lidWarning("linux", true)).toBeUndefined();
   });
 });
 

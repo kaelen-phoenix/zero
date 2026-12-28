@@ -25,7 +25,7 @@ export interface IntegrateOptions {
   /** GitHub's pull requests; defaults to the real adapter. */
   pullRequests?: PullRequestsFactory;
   /** The job already has this pull request, whose branch was at `head`: update it instead of delivering anew. */
-  existing?: { delivery: Delivery; head: string };
+  existing?: { delivery: Delivery; head: string; pushed?: string };
   /** Removes the temporary merge copy; defaults to the real one. */
   removeCopy?: (repo: string, path: string) => void;
   /** A temporary merge copy could not be removed: it is left for a later cleanup. */
@@ -135,11 +135,12 @@ async function openPullRequest(line: LineConfig, copy: WorkCopy, opts: Integrate
   return { ok: true, delivery: { mode: "pull-request", branch: copy.branch, url: pr, ...(line.autoMerge && { autoMerge: true }) } };
 }
 
-/** Pushes the branch to the pull request it already has, without forcing and only if the remote branch is still where it was left. */
+/** Pushes the branch to the pull request it already has, without forcing and only if the remote branch is still at the delivered head or at what this machine pushed as progress. */
 function updatePullRequest(line: LineConfig, copy: WorkCopy, existing: NonNullable<IntegrateOptions["existing"]>): IntegrateResult {
   const seen = spawnGit(["ls-remote", line.remote, `refs/heads/${copy.branch}`], line.repo, { timeout: 120_000 });
   if (seen.status !== 0) return { ok: false, reason: `No se pudo mirar la rama remota: ${(seen.stderr || String(seen.error ?? "")).trim()}` };
-  if (seen.stdout.split(/\s/)[0] !== existing.head) return { ok: false, reason: `La rama remota ${copy.branch} ya no está en ${existing.head.slice(0, 8)}, así que no se subió nada.` };
+  const at = seen.stdout.split(/\s/)[0];
+  if (at !== existing.head && at !== existing.pushed) return { ok: false, reason: `La rama remota ${copy.branch} ya no está en ${existing.head.slice(0, 8)}, así que no se subió nada.` };
   const push = spawnGit(["push", "-q", line.remote, `refs/heads/${copy.branch}:refs/heads/${copy.branch}`], line.repo);
   if (push.status !== 0) return { ok: false, reason: `No se pudo subir la rama: ${(push.stderr || push.stdout).trim()}` };
   return { ok: true, delivery: existing.delivery };

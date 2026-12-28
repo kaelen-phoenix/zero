@@ -68,3 +68,38 @@ describe("a Claude call cut by its time limit", () => {
     expect(failed).not.toHaveProperty("timedOut");
   });
 });
+
+describe("compactions counted from the SDK stream", () => {
+  const boundary = (pre_tokens: number) => ({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens } });
+  const success = { type: "result", subtype: "success", is_error: false, result: "done", session_id: "s1", total_cost_usd: 0.1 };
+
+  it("reports the count, the last pre_tokens and trigger", async () => {
+    fake.run = async function* () {
+      yield { type: "system", subtype: "init", apiKeySource: "none" };
+      yield boundary(900_000);
+      yield boundary(950_000);
+      yield success;
+    };
+    expect(await claudeEngine.run(req())).toMatchObject({ ok: true, compactions: { count: 2, preTokens: 950_000, trigger: "auto" } });
+  });
+
+  it("keeps them on an error result and on a stream without a result", async () => {
+    fake.run = async function* () {
+      yield boundary(400_000);
+      yield errorResult;
+    };
+    expect((await claudeEngine.run(req())).compactions?.count).toBe(1);
+    fake.run = async function* () {
+      yield boundary(400_000);
+    };
+    expect(await claudeEngine.run(req())).toMatchObject({ ok: false, compactions: { count: 1 } });
+  });
+
+  it("leaves the field out when there were none", async () => {
+    fake.run = async function* () {
+      yield { type: "system", subtype: "init", apiKeySource: "none" };
+      yield success;
+    };
+    expect(await claudeEngine.run(req())).not.toHaveProperty("compactions");
+  });
+});

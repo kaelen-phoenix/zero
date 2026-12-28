@@ -2,6 +2,7 @@ import type { Adoption, DaemonInfo, DeployView, EgressReport, FactoryJob, Factor
 import type { PackageProblem } from "./config.js";
 import type { SkillProblem } from "./skills.js";
 import { pausedText, resetTime, type BudgetState } from "./budget.js";
+import { signInHint } from "./engines/sign-in.js";
 import type { GithubStatus } from "./github-quota.js";
 import type { LineAway } from "./coord/lines.js";
 import type { OutboxEntry } from "./coord/outbox.js";
@@ -47,6 +48,24 @@ export function planSummary(b: BudgetState, now = new Date()): string {
   return b.windows
     .map((w) => `${w.label} ${w.utilization === undefined ? (w.status === "exhausted" ? "agotado" : "sin dato") : `al ${Math.round(w.utilization * 100)}%`}${w.resetsAt ? ` (se renueva ${resetTime(w.resetsAt, now)})` : ""}`)
     .join(" · ");
+}
+
+/** Days before expiry from which the claude.ai session is warned about (Claude Code's own threshold). */
+const CREDENTIAL_WARN_DAYS = 10;
+
+/** Warnings for engine sessions that expire within 10 days or already did; none without data. */
+export function credentialLines(b: BudgetState, now = new Date()): string[] {
+  const out: string[] = [];
+  for (const { engine, expiresAt } of b.credentialExpiries ?? []) {
+    const at = new Date(expiresAt);
+    const left = at.getTime() - now.getTime();
+    if (Number.isNaN(left) || left >= CREDENTIAL_WARN_DAYS * 86_400_000) continue;
+    const hint = signInHint(engine);
+    const date = at.toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" });
+    out.push(left <= 0 ? `AVISO: la sesión de claude.ai del motor ${engine} ya venció (${date})` : `AVISO: la sesión de claude.ai del motor ${engine} vence el ${date}`);
+    if (hint) out[out.length - 1] += `; iniciá sesión de nuevo: ${hint}`;
+  }
+  return out;
 }
 
 /** Said of a budget that counts other machines too. */
@@ -524,6 +543,13 @@ export function installLine(r: InstallFreshness, now = new Date()): string {
   return `Instalación atrasada: ${parts.join(" y ")} (revisado ${resetTime(r.checkedAt, now)}).`;
 }
 
+/** What to do about a late installed copy: `zero actualizar` for missing commits (and turning selfUpdate on when it is off), only a rebuild when that is all that is late; empty while up to date. */
+export function installAdvice(r: InstallFreshness | undefined, selfUpdateEnabled = false): string {
+  if (!installBehind(r)) return "";
+  if ((r.behind ?? 0) > 0) return `Corré \`zero actualizar\` para pasar ahora a la versión nueva${selfUpdateEnabled ? "." : ", o prendé `selfUpdate.enabled` en el archivo de la fábrica para que se actualice sola."}`;
+  return "Compilá con `npm run build` en la carpeta de zero y apagá la fábrica (`zero shutdown`) para que arranque con la versión nueva.";
+}
+
 /** Where a station with a list runs and how ready each backup is: "corre en pc-a (época 2) · respaldos: pc-b listo, pc-c no listo (falta X)". */
 export function failoverText(f: NonNullable<PackageList["packages"][number]["stations"][number]["failover"]>): string {
   const state = (m: (typeof f.machines)[number]) => (m.state === "ready" ? "listo" : m.state === "old" ? "versión vieja (no entiende concesiones)" : m.state === "silent" ? "no listo (sin latidos)" : `no listo${m.missing.length ? ` (falta ${m.missing.join(", ")})` : ""}`);
@@ -709,7 +735,11 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   if (s.research.runs[0]) out.push(`Última investigación a demanda: ${describeResearchRun(s.research.runs[0], now)}`);
   if (s.whenBusy.length) out.push(`Estaciones que corren aunque la fábrica esté ocupada: ${s.whenBusy.join(", ")}`);
   for (const l of keepAwakeLines(s.keepAwake)) out.push(l);
-  if (s.install) out.push(installLine(s.install, now));
+  if (s.install) {
+    out.push(installLine(s.install, now));
+    const advice = installAdvice(s.install, s.selfUpdateEnabled);
+    if (advice) out.push(advice);
+  }
   if (s.tunnel) out.push(tunnelLine(s.tunnel, now));
   if (s.cleanups.length) out.push(`Limpiezas pendientes: ${s.cleanups.length} ${s.cleanups.length === 1 ? "copia" : "copias"} de trabajo (se reintenta en segundo plano)`);
   for (const o of s.outages) out.push(outageLine(o));
@@ -728,6 +758,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   if (s.linesAway?.length) out.push("Líneas que no están en esta máquina:", ...s.linesAway.map((l) => `- ${lineAwayLine(l)}`));
   if (s.sent?.length) out.push("Para otras máquinas:", ...s.sent.map((e) => `- ${sentLine(e)}`));
   out.push(budgetLine(s.budget, now));
+  for (const l of credentialLines(s.budget, now)) out.push(l);
   out.push(`Hoy:${t.delivered} entregados · ${t.failed} fallidos · éxito ${t.successRate === null ? "—" : `${Math.round(t.successRate * 100)}%`} · costo${s.budget.billing === "subscription" ? " estimado" : ""} ${usd(t.costUsd)}`);
   const origin = (j: Job) => (jobOrigin(j) ? ` · ${jobOrigin(j)}` : "");
   // With other machines in the factory, every list is of all of them, and each job says where it is.

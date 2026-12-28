@@ -29,6 +29,9 @@ const DENIED_TOOLS: Record<Access, string[] | undefined> = {
   write: undefined,
 };
 
+/** Tokens of conversation before Claude Code summarizes it: an integer without suffix, which the engine caps at the model's limit. */
+const AUTO_COMPACT_WINDOW = "1000000";
+
 /**
  * The Agent SDK options for one run. Only the assigned skills are enabled
  * (none when there are none), loaded from zero's staged copy; skills never
@@ -63,6 +66,9 @@ export function claudeOptions(req: EngineRequest, abort: AbortController): Optio
       ENABLE_CLAUDEAI_MCP_SERVERS: "false",
       CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1",
       DISABLE_GROWTHBOOK: "1",
+      // Claude Code 2.1.334 lowered the default auto-compaction window from 1M to 400K tokens, and the repository's
+      // `autoCompactWindow` setting could change it too: the window is pinned so a long run is not summarized midway.
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: AUTO_COMPACT_WINDOW,
     },
     allowedTools: TOOLS[req.access],
     ...(DENIED_TOOLS[req.access] && { disallowedTools: DENIED_TOOLS[req.access] }),
@@ -139,24 +145,28 @@ export const claudeEngine: Engine = {
     let result: SDKResultMessage | undefined;
     let apiKeySource: string | undefined;
     let rateLimit: SDKRateLimitInfo | undefined;
+    let compactions: EngineResult["compactions"];
+    const withCompactions = (r: EngineResult): EngineResult => (compactions ? { ...r, compactions } : r);
     try {
       for await (const message of query({ prompt: req.prompt, options })) {
         if (message.type === "result") result = message;
         else if (message.type === "system" && message.subtype === "init") apiKeySource = message.apiKeySource;
-        else if (message.type === "rate_limit_event") rateLimit = message.rate_limit_info;
+        else if (message.type === "system" && message.subtype === "compact_boundary") {
+          compactions = { count: (compactions?.count ?? 0) + 1, preTokens: message.compact_metadata.pre_tokens, trigger: message.compact_metadata.trigger };
+        } else if (message.type === "rate_limit_event") rateLimit = message.rate_limit_info;
       }
     } catch (err) {
-      return cut() ?? claudeThrown(err);
+      return withCompactions(cut() ?? claudeThrown(err));
     } finally {
       clearTimeout(timer);
       req.signal?.removeEventListener("abort", cancel);
     }
 
     const quota = claudeQuota(apiKeySource, rateLimit);
-    if (!result) return { ...(cut() ?? { ok: false, text: "ended without a result message" }), ...(quota && { quota }) };
+    if (!result) return withCompactions({ ...(cut() ?? { ok: false, text: "ended without a result message" }), ...(quota && { quota }) });
     const answer = claudeResult(result, quota);
     // A cut call may still end with an error message of its own: the cut is what explains it.
-    return answer.ok ? answer : { ...answer, ...cut() };
+    return withCompactions(answer.ok ? answer : { ...answer, ...cut() });
   },
 };
 
@@ -220,6 +230,22 @@ function deniedTools(result: SDKResultMessage): EngineResult["denied"] {
   }));
 }
 
+/** The expiry of the stored claude.ai session a result reports (`credential_expires_at`), as an ISO string; undefined when absent or not a date. */
+function credentialExpiry(result: SDKResultMessage): string | undefined {
+  const raw = (result as { credential_expires_at?: unknown }).credential_expires_at;
+  if (typeof raw !== "string" && typeof raw !== "number") return undefined;
+  // A number is epoch seconds or milliseconds.
+  const at = new Date(typeof raw === "number" && raw < 1e11 ? raw * 1000 : raw);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+}
+
+/** The quota with the session expiry the result reports; with no rate-limit data it is a subscription reading with no windows. */
+function withExpiry(quota: QuotaReport | undefined, result: SDKResultMessage): QuotaReport | undefined {
+  const credentialExpiresAt = credentialExpiry(result);
+  if (!credentialExpiresAt) return quota;
+  return { ...(quota ?? { billing: "subscription", windows: [] }), credentialExpiresAt };
+}
+
 /** What an SDK result message means for zero; a call stopped at `maxBudgetUsd` is marked `budgetLimited`. */
 export function claudeResult(result: SDKResultMessage, quota?: QuotaReport): EngineResult {
   const sessionId = result.session_id;
@@ -231,12 +257,13 @@ export function claudeResult(result: SDKResultMessage, quota?: QuotaReport): Eng
     const errors = "errors" in result && Array.isArray(result.errors) ? result.errors : [];
     const budgetLimited = result.subtype === "error_max_budget_usd" || errors.some((e) => String(e).includes(BUDGET_TEXT));
     const errorText = errors.map(String).join("\n");
-    quota = refusedQuota(errorText, quota);
+    quota = withExpiry(refusedQuota(errorText, quota), result);
     const signedOut = signedOutText(errorText);
     return { ok: false, text: result.subtype, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }), ...(denied && { denied }) };
   }
   const budgetLimited = result.is_error && typeof result.result === "string" && result.result.includes(BUDGET_TEXT);
   if (result.is_error && typeof result.result === "string") quota = refusedQuota(result.result, quota);
+  quota = withExpiry(quota, result);
   const signedOut = result.is_error && typeof result.result === "string" && signedOutText(result.result);
   return { ok: !result.is_error, text: result.result, output: result.structured_output, costUsd: result.total_cost_usd, sessionId, ...(model && { model }), ...(tokens && { tokens }), ...(quota && { quota }), ...(budgetLimited && { budgetLimited: true }), ...(signedOut && { signedOut: true }), ...(denied && { denied }) };
 }

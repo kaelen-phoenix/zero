@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { briefing, factoryStatus } from "../src/app.js";
 import { runDaemon } from "../src/daemon.js";
-import { formatStatus } from "../src/format.js";
+import { formatStatus, installAdvice } from "../src/format.js";
 import { checkInstall, INSTALL_FRESHNESS_KEY, installBehind, readInstallFreshness, type InstallFreshness } from "../src/install-freshness.js";
 import type { GitRunner } from "../src/package-install.js";
 import { overviewPage } from "../src/panel/html.js";
@@ -238,5 +238,52 @@ describe("installed copy warning", () => {
       expect(formatStatus(factoryStatus(ctx))).not.toContain("Instalación");
       expect((await briefing(ctx)).body).not.toContain("Instalación");
     }
+  });
+});
+
+describe("install advice", () => {
+  const at = (r: Partial<InstallFreshness>): InstallFreshness => ({ checkedAt: new Date().toISOString(), ...r });
+  const factory = (selfUpdate: boolean, record: Partial<InstallFreshness>) => {
+    const ctx = testFactory({ isolation: "worktree", selfUpdate: { enabled: selfUpdate }, lines: [{ name: "demo", repo: gitRepo() }] });
+    ctx.store.setKv(INSTALL_FRESHNESS_KEY, JSON.stringify(at(record)));
+    return ctx;
+  };
+
+  it("tells to update and to turn selfUpdate on when it is off", () => {
+    const text = installAdvice(at({ behind: 3, staleBuild: false }), false);
+    expect(text).toContain("zero actualizar");
+    expect(text).toContain("selfUpdate.enabled");
+  });
+
+  it("does not suggest selfUpdate when it is on", () => {
+    const text = installAdvice(at({ behind: 3 }), true);
+    expect(text).toContain("zero actualizar");
+    expect(text).not.toContain("selfUpdate.enabled");
+  });
+
+  it("only asks for a build when dist is old, and is empty when up to date", () => {
+    const text = installAdvice(at({ behind: 0, staleBuild: true }), false);
+    expect(text).toContain("npm run build");
+    expect(text).not.toContain("zero actualizar");
+    for (const r of [at({ behind: 0 }), at({ problem: "x" }), undefined]) expect(installAdvice(r)).toBe("");
+  });
+
+  it("shows it in status, the panel and the briefing", async () => {
+    const off = factory(false, { behind: 2 });
+    const lines = formatStatus(factoryStatus(off)).split("\n");
+    const i = lines.findIndex((l) => l.startsWith("Instalación atrasada"));
+    expect(lines[i + 1]).toContain("zero actualizar");
+    expect(lines[i + 1]).toContain("selfUpdate.enabled");
+    expect(overviewPage(factoryStatus(off), ["demo"], "n")).toContain("selfUpdate.enabled");
+    const body = (await briefing(off)).body;
+    expect(body).toContain("zero actualizar");
+    expect(body).not.toContain("git pull");
+    const on = factory(true, { behind: 2 });
+    expect(factoryStatus(on).selfUpdateEnabled).toBe(true);
+    expect(factoryStatus(off).selfUpdateEnabled).toBe(false);
+    expect(formatStatus(factoryStatus(on))).not.toContain("selfUpdate.enabled");
+    const stale = (await briefing(factory(false, { behind: 0, staleBuild: true, channel: "estable" }))).body;
+    expect(stale).toContain("npm run build");
+    expect(stale).not.toContain("git pull");
   });
 });

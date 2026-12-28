@@ -12,6 +12,7 @@ import { AGENT_SPAN, isIdleCall, ON_DEMAND_ATTR, PACKAGE_AGENT_PREFIX, startOfDa
 import { researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
 import { unjamJobsLeft } from "./unjam.js";
 import { ALWAYS_PROTECTED, protectedTouched } from "./verify.js";
+import { endedElsewhere } from "./finish.js";
 
 /** Proposals stored per line per pass, whatever the agent returns. */
 export const PROPOSALS_PER_PASS = 3;
@@ -148,7 +149,7 @@ export function scoutDigest(store: Store, line: string, now: Date): string {
   const since = new Date(now.getTime() - DIGEST_DAYS * DAY).toISOString();
   const jobs = store.listJobs({ line, limit: -1 }).filter((j) => j.createdAt >= since);
   const name = (j: Job) => `${j.id} "${(j.title ?? j.request).split("\n")[0]!.slice(0, 120)}"`;
-  const failed = jobs.filter((j) => j.status === "failed").map((j) => `- ${name(j)}: ${j.reason ?? "no reason"}`);
+  const failed = jobs.filter((j) => j.status === "failed" && !endedElsewhere(j)).map((j) => `- ${name(j)}: ${j.reason ?? "no reason"}`);
   const retried = jobs.filter((j) => j.attempt > 1 || j.feedback).map((j) => `- ${name(j)}: ${j.attempt} attempts${j.feedback ? `; sent back: ${j.feedback.slice(0, 300)}` : ""}`);
   const costly = jobs.filter((j) => j.costUsd > 0).sort((a, b) => b.costUsd - a.costUsd).slice(0, 5).map((j) => `- ${name(j)}: $${j.costUsd.toFixed(2)}`);
   const block = (title: string, items: string[]) => `### ${title}\n${items.length ? items.join("\n") : "(none)"}`;

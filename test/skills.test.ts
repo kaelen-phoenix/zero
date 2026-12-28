@@ -249,6 +249,21 @@ describe("claude options", () => {
     }
   });
 
+  it("is 1000000 for every access and not overridable", () => {
+    const saved = process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "200000";
+    try {
+      for (const access of ["read", "web", "write"] as const) {
+        const o = claudeOptions(req({ access, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000", ANTHROPIC_API_KEY: "k" } }), new AbortController());
+        expect(o.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1000000");
+        expect(o.env?.ANTHROPIC_API_KEY).toBe("k");
+      }
+    } finally {
+      if (saved === undefined) delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+      else process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = saved;
+    }
+  });
+
   it("keeps remote feature flags off whatever the request or process environment says", () => {
     const saved = { flags: process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS, growthbook: process.env.DISABLE_GROWTHBOOK };
     process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS = "0";

@@ -9,6 +9,7 @@ import { log } from "../log.js";
 import type { ResearchNote, Store } from "../state/store.js";
 import { dailyBudgetReached, startOfDay } from "../telemetry/metrics.js";
 import { ON_DEMAND_ATTR, scoutSpent } from "./scout.js";
+import { readKvJson } from "../state/kv.js";
 
 /** Topics of the line's notes the research prompt lists, so it does not repeat them. */
 export const TOPICS_DAYS = 60;
@@ -234,25 +235,15 @@ export const RESEARCH_RUNS_KEY = "research-demand-runs";
 /** Which ended runs the chat already told: their `asked`, as `string[]`. */
 export const RESEARCH_TOLD_KEY = "research-demand-told";
 
-function readJson(store: Store, key: string): unknown {
-  const raw = store.getKv(key);
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-}
-
 /** The express run that has not started yet, if there is one and it can be read. */
 export function readResearchRequest(store: Store): ResearchRequest | undefined {
-  const r = readJson(store, RESEARCH_REQUEST_KEY) as Partial<ResearchRequest> | null | undefined;
+  const r = readKvJson<Partial<ResearchRequest> | null>(store, RESEARCH_REQUEST_KEY);
   return typeof r?.requestedAt === "string" && typeof r.line === "string" && typeof r.topic === "string" ? (r as ResearchRequest) : undefined;
 }
 
 /** The recorded express runs, newest first; what cannot be read is left out. */
 export function readResearchRuns(store: Store): ResearchRunRecord[] {
-  const runs = readJson(store, RESEARCH_RUNS_KEY);
+  const runs = readKvJson<unknown>(store, RESEARCH_RUNS_KEY);
   if (!Array.isArray(runs)) return [];
   return (runs as (Partial<ResearchRunRecord> | null)[]).filter(
     (r): r is ResearchRunRecord => typeof r?.asked === "string" && typeof r.line === "string" && typeof r.topic === "string" && Array.isArray(r.notes),
@@ -312,7 +303,7 @@ function runCap(ctx: FactoryContext, choice: EngineChoice, now: Date): number | 
 export function takeUntoldResearch(store: Store): ResearchRunRecord[] {
   const ended = () => readResearchRuns(store).filter((r) => r.endedAt);
   const untold = () => {
-    const told = readJson(store, RESEARCH_TOLD_KEY);
+    const told = readKvJson<unknown>(store, RESEARCH_TOLD_KEY);
     return ended().filter((r) => !(Array.isArray(told) && told.includes(r.asked)));
   };
   if (!untold().length) return [];

@@ -11,6 +11,7 @@ import { log } from "../log.js";
 import { scrubBranch } from "../attribution.js";
 import { signText, withTrailer } from "../signature.js";
 import { git, sh, spawnGit, tryGit, type ShellResult } from "../shell.js";
+import { pushedKey } from "../coord/progress.js";
 import type { Job, Store } from "../state/store.js";
 import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
@@ -21,7 +22,7 @@ import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
-import { blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
+import { baseRules, blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
 import { publicText } from "../public-text.js";
 import {
   capabilityExists,
@@ -39,6 +40,7 @@ import {
 } from "./spec.js";
 import { baseCommits, conflictBlocks, ConflictSchema, diff3Markers, resolveSimply, type ConflictAnswer } from "./conflicts.js";
 import { pinTrainHead } from "./train.js";
+import { codeBlock, runCodeScan } from "./code-scan.js";
 import { checkDependencies, dependencyBlock, newNpmDependencies } from "./dependencies.js";
 import { localCommands, slowestPassMs, verifyTimeoutMs } from "./pace.js";
 import { artifactFeedback, changeArtifacts, verifyChange } from "./verify.js";
@@ -64,7 +66,7 @@ export interface RunnerDeps extends LedgerDeps {
 }
 
 /** Runs a shell command in the job's work copy, wherever the job runs. */
-type Shell = (command: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; parentId: string; station: "setup" | "verify" }) => Promise<ShellResult>;
+type Shell = (command: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; parentId: string; station: "setup" | "verify" | "scan" }) => Promise<ShellResult>;
 
 /** Why a running job was interrupted. `stop` ends it; `andon` and `shutdown` put it back in the queue. */
 export type StopReason = "stop" | "andon" | "shutdown";
@@ -311,7 +313,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
         pullRequests: deps.pullRequests,
         removeCopy: deps.removeCopy,
         onLeftover: (path, error) => recordCleanup(store, `${jobId}-merge`, { repo: line.repo, path, error, since: (deps.now ?? (() => new Date()))().toISOString() }),
-        ...(refresh && job!.delivery && { existing: { delivery: job!.delivery, head: refresh.head } }),
+        ...(refresh && job!.delivery && { existing: { delivery: job!.delivery, head: refresh.head, ...(store.getKv(pushedKey(jobId)) && { pushed: store.getKv(pushedKey(jobId)) }) } }),
       });
     });
     if (!result.ok && refresh) return await fail(result.reason);
@@ -618,7 +620,7 @@ async function prepareWorkCopy(deps: RunnerDeps, job: Job, line: LineConfig, iso
  */
 async function egressStop(deps: RunnerDeps, jobId: string, level: Level): Promise<Job | undefined> {
   const job = deps.store.getJob(jobId)!;
-  const flagged = deps.store.listEgress({ job: jobId, afterSeq: job.approvals.egressSeq ?? 0 }).filter((e) => !e.allowed && e.rule === "suspicious");
+  const flagged = deps.store.listSuspiciousEgress(jobId, job.approvals.egressSeq ?? 0);
   if (!flagged.length) return undefined;
   const sites = new Map(flagged.map((e) => [`${e.host}:${e.port}`, e]));
   const list = [...sites].map(([site, e]) => `- ${site}${e.station ? ` (${e.station})` : ""}: ${e.reason}`).join("\n");
@@ -1202,6 +1204,23 @@ async function buildLoop(
       dependencyData = dependencyBlock(checked);
     }
 
+    // Opengrep on what the change added, with the line's own rules: data for security, never a failure.
+    let codeData: string | undefined;
+    if (line.checkCode) {
+      const rulesFolder = line.checkCode.rules;
+      const scanned = await tracer.within("zero.sast", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "sast" } }, async (span) => {
+        const started = Date.now();
+        const r = await runCodeScan((command, o) => shell(command, copy.cwd, { ...o, signal, parentId: span.id, station: "scan" }), copy, rulesFolder);
+        span.set({ "zero.sast.findings": r.findings.length, "zero.sast.unverified": r.unverified, "zero.sast.duration_ms": Date.now() - started });
+        return r;
+      });
+      // Whatever the scan left behind must never end up in a later commit.
+      copy.discardChanges();
+      if (signal.aborted) throw new Interrupted(reasonOf(signal));
+      if (scanned.unverified) log.warn("static analysis not verified: opengrep did not give a readable answer", { job: jobId, reason: scanned.reason });
+      codeData = codeBlock(scanned);
+    }
+
     // Two read-only checks of the same change: the general review, then an independent security read.
     // Then the line's reviewing agents, read-only too, in order; a job stopped in one of them resumes there.
     let rejected = false;
@@ -1228,6 +1247,7 @@ async function buildLoop(
       const ask = agent
         ? `${agent.origin === "zero" ? `You are zero's own "${agent.name}" reviewer.` : `You are this project's own "${agent.name}" agent.`} Check the change with \`git diff ${copy.base}...HEAD\`, only for what your instructions cover. You are read-only: anything you write is discarded.`
         : `${station === "security" ? "Check the change for security problems" : "Review the change"} with \`git diff ${copy.base}...HEAD\`.`;
+      const rules = baseRules(copy.cwd, copy.base);
       await ensureHolds(deps, attemptSpan);
       store.updateJob(jobId, { station });
       const reviewed = await tracer.within(`zero.station.${station}`, { jobId, parentId: attemptSpan.id, attrs: { "zero.station": station, ...(agent && { "zero.agent.blocking": agent.blocking }) } }, async (span) => {
@@ -1246,7 +1266,7 @@ async function buildLoop(
             maxBudgetUsd: callCap(deps, store.getJob(jobId)!, choice),
             trace: { tracer, jobId, parentId: span.id },
             // The dependency check's data goes to security alone.
-            prompt: [requestBlock(job), `## Specification\n${contract}`, station === "security" && !agent && dependencyData, ask].filter(Boolean).join("\n\n"),
+            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, station === "security" && !agent && codeData, ask].filter(Boolean).join("\n\n"),
           });
           addCost(run.costUsd);
           // Every check is read-only: whatever the engine wrote is discarded.

@@ -5,7 +5,7 @@ import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCa
 import { onSubscription } from "../budget.js";
 import { formatArchive, formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
 import { archiveLine, archiveRefusal } from "../line/archive.js";
-import { mergeKey, type MergeState } from "../line/automerge.js";
+import { readMergeState, type MergeState } from "../line/automerge.js";
 import { discardJob } from "../line/discard.js";
 import { pauseLine, resumeLine } from "../line-pause.js";
 import { log } from "../log.js";
@@ -468,7 +468,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         const away = jobElsewhere(ctx, job);
         if (away) return send(res, 200, factoryJobPage(away, nonce, flash), nonce);
         const own = getJob(ctx, job);
-        const merge = JSON.parse(ctx.store.getKv(mergeKey(job)) ?? "{}") as Partial<MergeState>;
+        const merge = (readMergeState(ctx.store, job) ?? {}) as Partial<MergeState>;
         const machine = factoryView(ctx, [own])?.find((j) => j.id === job)?.machine;
         return send(res, 200, jobPage(own, trace(ctx, job), nonce, flash, onSubscription(ctx.store, ctx.config.engine), merge.status, machine), nonce);
       }

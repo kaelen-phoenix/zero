@@ -117,12 +117,16 @@ export interface KeepAwakeInput {
   /** Jobs running plus package stations in flight. */
   jobs: number;
   stations?: number;
+  /** The remote chat session is active on this machine. */
+  remote?: boolean;
 }
 
 export interface KeepAwakeState {
   held: boolean;
   /** Work that justifies the hold (jobs running). */
   jobs: number;
+  /** The hold is also (or only) for the remote session. */
+  remote?: boolean;
   /** Why nothing can be held (tool missing, container...), once. */
   unavailable?: string;
 }
@@ -135,6 +139,7 @@ export class KeepAwake {
   private retryAt = 0;
   private backoff: number;
   private jobs = 0;
+  private remote = false;
   private spawnedKey = "";
   private seq = 0;
   private readonly d: Required<Omit<KeepAwakeDeps, "spawner" | "onAC">> & Pick<KeepAwakeDeps, "spawner" | "onAC">;
@@ -156,7 +161,8 @@ export class KeepAwake {
   /** Called on each daemon loop with the mode and the work in flight. */
   sync(input: KeepAwakeInput): KeepAwakeState {
     this.jobs = input.jobs;
-    const work = input.jobs + (input.stations ?? 0);
+    this.remote = input.remote === true;
+    const work = input.jobs + (input.stations ?? 0) + (this.remote ? 1 : 0);
     const wanted = input.mode === "always" || (input.mode === "working" && work > 0);
     if (!wanted) {
       this.release();
@@ -171,7 +177,7 @@ export class KeepAwake {
   }
 
   state(): KeepAwakeState {
-    return { held: this.helper !== undefined, jobs: this.jobs, ...(this.unavailable ? { unavailable: this.unavailable } : {}) };
+    return { held: this.helper !== undefined, jobs: this.jobs, ...(this.remote ? { remote: true } : {}), ...(this.unavailable ? { unavailable: this.unavailable } : {}) };
   }
 
   /** Kills the helper; the machine is free to sleep again. */
@@ -236,6 +242,8 @@ export interface KeepAwakeView {
   mode: KeepAwakeMode;
   held: boolean;
   jobs: number;
+  /** The remote session is one reason for the hold. */
+  remote?: boolean;
   /** Why nothing can be held; told once. */
   unavailable?: string;
   /** Whether this machine's lid closing sleeps it whatever zero does (macOS and Windows). */
@@ -260,6 +268,7 @@ export function readKeepAwake(
     mode: o.mode,
     held: o.mode !== "off" && saved.held === true,
     jobs: typeof saved.jobs === "number" ? saved.jobs : 0,
+    ...(o.mode === "working" && saved.remote === true && { remote: true }),
     ...(o.mode !== "off" && typeof saved.unavailable === "string" && { unavailable: saved.unavailable }),
     lidSleeps: platform === "darwin" || platform === "win32",
     distributed: o.distributed,
@@ -270,7 +279,9 @@ export function readKeepAwake(
 /** The Spanish lines of `zero status` and the panel. */
 export function keepAwakeLines(k: KeepAwakeView): string[] {
   if (k.mode === "off") return ["la máquina puede dormirse"];
-  const out = [k.held ? `mantiene la máquina despierta (${k.jobs} ${k.jobs === 1 ? "trabajo corriendo" : "trabajos corriendo"})` : "la máquina puede dormirse"];
+  const jobs = `${k.jobs} ${k.jobs === 1 ? "trabajo corriendo" : "trabajos corriendo"}`;
+  const why = k.remote ? (k.jobs > 0 ? `${jobs}, sesión remota` : "sesión remota") : jobs;
+  const out = [k.held ? `mantiene la máquina despierta (${why})` : "la máquina puede dormirse"];
   if (k.unavailable) out.push(k.unavailable);
   if (k.lidSleeps) {
     out.push(

@@ -48,6 +48,8 @@ export interface EngineResult {
   signedOut?: boolean;
   /** Tools the engine refused to run in this call (permission denials), each with its input redacted and trimmed; absent when there were none. */
   denied?: { tool: string; input: string }[];
+  /** When the engine summarized the conversation during the call: how many times, tokens before the last one and what triggered it. Absent when it never did. */
+  compactions?: { count: number; preTokens: number; trigger: string };
 }
 
 /**
@@ -73,6 +75,8 @@ export interface QuotaReport {
   windows: QuotaWindow[];
   /** True when the plan refused this call because a window is used up. */
   limited?: boolean;
+  /** ISO time when the stored claude.ai session expires, when the engine says. */
+  credentialExpiresAt?: string;
 }
 
 /** A coding agent zero can drive headlessly: Claude Code, Codex, Antigravity, or any CLI. */

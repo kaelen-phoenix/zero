@@ -148,11 +148,12 @@ async function release({ repo, remote, branch }: ReleaseTarget, request: Release
   // A commit the fetch did not bring is in no history of the branch, so this says no for it too.
   if (newest && !(await isAncestor(newest.commit, sha))) throw new Refused(`el commit ${short(sha)} no es posterior a la última versión liberada (${releaseTag(newest.version)}, ${short(newest.commit)}): las instalaciones solo avanzan.`);
 
-  const version = wanted ?? (newest ? nextPatch(newest.version) : await declaredVersion(git, sha));
+  const declared = await packageVersion(git, sha);
+  const version = wanted ?? (newest ? (declared && compareVersions(declared, newest.version) > 0 ? declared : nextPatch(newest.version)) : (declared ?? FIRST_VERSION));
   const tag = releaseTag(version);
   const subject = cleanText(await step(`no pude leer el commit ${short(sha)}`, git(["log", "-1", "--format=%s", sha])));
   const url = cleanError(await git(["remote", "get-url", "--push", remote]).catch(() => ""));
-  opts.say(`Versión: ${tag} (${newest ? `la última liberada es ${releaseTag(newest.version)}` : "la primera que se libera"})\nCommit: ${short(sha)} ${subject}\nRama: ${branch}\nRemoto: ${remote}${url ? ` (${url})` : ""}`);
+  opts.say(`Versión: ${tag} (${newest ? `la última liberada es ${releaseTag(newest.version)}` : "la primera que se libera"})\nCommit: ${short(sha)} ${subject}\nRama: ${branch}\nRemoto: ${remote}${url ? ` (${url})` : ""}${declared && declared !== version ? `\nAviso: el package.json del commit dice ${declared} y la etiqueta que se publica es ${tag}.` : ""}`);
   if (!(await opts.confirm(`¿Publico la versión ${tag}?`))) return { released: false, text: "No publiqué nada: hace falta tu confirmación en la terminal (o --yes)." };
   // The answer may have taken a while.
   const now = newestRelease(await releases());
@@ -161,12 +162,12 @@ async function release({ repo, remote, branch }: ReleaseTarget, request: Release
   return { released: true, text: `Versión ${tag} liberada en ${remote}: commit ${short(sha)}.` };
 }
 
-/** The version of the first release: the one in the commit's package.json when it has the form of a release. */
-async function declaredVersion(git: (args: string[]) => Promise<string>, sha: string): Promise<string> {
+/** The version in the commit's package.json when it has the form of a release; none when there is no usable one. */
+async function packageVersion(git: (args: string[]) => Promise<string>, sha: string): Promise<string | undefined> {
   try {
     const { version } = JSON.parse(await git(["show", `${sha}:package.json`])) as { version?: unknown };
-    return typeof version === "string" && RELEASE_TAG.test(releaseTag(version)) ? version : FIRST_VERSION;
+    return typeof version === "string" && RELEASE_TAG.test(releaseTag(version)) ? version : undefined;
   } catch {
-    return FIRST_VERSION;
+    return undefined;
   }
 }

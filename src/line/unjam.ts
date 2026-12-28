@@ -15,12 +15,14 @@ import { startOfDay } from "../telemetry/metrics.js";
 import { checksBillingKey, checksOutageKey, mergeKey, pullRequestOf, type Check, type ChecksBilling, type ChecksOutage, type MergeState } from "./automerge.js";
 import { pendingCleanups } from "./cleanup.js";
 import { deployKey, readDeploy } from "./deploy.js";
+import { endedElsewhere } from "./finish.js";
 import { discardResolved, type ResolvedClosure } from "./discard.js";
 import { scrubLocal } from "./research.js";
 import { SPEC_REFUSAL } from "./runner.js";
 import { acceptableChange, insideHours, normalizeTitle, periodStart, scoutSpent, takeOnItsOwn } from "./scout.js";
 import { readTrain } from "./train.js";
 import { ALWAYS_PROTECTED } from "./verify.js";
+import { readKvJson } from "../state/kv.js";
 
 /** Causes kept per line per diagnosis, whatever the agent returns. */
 export const CAUSES_PER_LINE = 10;
@@ -158,21 +160,11 @@ export function readDiagnosis(store: Store, line: string): Diagnosis | undefined
 const firstLine = (text: string) => text.split("\n")[0]!.slice(0, 120);
 const jobName = (j: Job) => `${j.id} "${firstLine(j.title ?? j.request)}"`;
 
-function readJson<T>(store: Store, key: string): T | undefined {
-  const raw = store.getKv(key);
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Whether every jam a stored cause groups is of a job closed since, as a job or as its pull request: stopped, or delivered with no blocked merge. */
 export function closedCause(store: Store, cause: Cause): boolean {
   const closed = (id: string) => {
     const job = /^(job|pr):/.test(id) ? store.getJob(id.slice(id.indexOf(":") + 1)) : undefined;
-    if (job?.status === "delivered") return readJson<MergeState>(store, mergeKey(job.id))?.status !== "blocked";
+    if (job?.status === "delivered") return readKvJson<MergeState>(store, mergeKey(job.id))?.status !== "blocked";
     return job?.status === "stopped";
   };
   return cause.jams.length > 0 && cause.jams.every(closed);
@@ -217,13 +209,13 @@ export function collectJams(ctx: FactoryContext, line: LineConfig, now: Date): J
       const text = deploy.status === "expired" ? `the deployment of ${j.delivery?.url ?? jobName(j)} was not confirmed before its deadline (${deploy.deadline}): missing ${missing}` : `the deployment of ${j.delivery?.url ?? jobName(j)} failed: missing ${missing}`;
       jams.push({ id: deployKey(j.id), line: line.name, kind: "deploy", job: j.id, ...(j.delivery?.url && { url: j.delivery.url }), text, detail: `merge commit ${deploy.commit ?? "unknown"}; the issue stays open` });
     }
-    if (j.status === "failed" && (j.finishedAt ?? j.updatedAt) >= since) {
+    if (j.status === "failed" && !endedElsewhere(j) && (j.finishedAt ?? j.updatedAt) >= since) {
       const detail = [`checkpoint ${j.checkpoint}, ${j.attempt} attempt${j.attempt === 1 ? "" : "s"}${j.spec ? "" : ", no spec"}`, j.feedback ? `last feedback:\n${j.feedback.slice(0, FEEDBACK_CHARS)}` : ""].filter(Boolean).join("\n");
       jams.push({ id: `job:${j.id}`, line: line.name, kind: "failed-job", job: j.id, text: `${jobName(j)} failed: ${j.reason ?? "no reason"}`, detail });
     } else if (j.status === "waiting") {
       jams.push({ id: `job:${j.id}`, line: line.name, kind: "waiting-job", job: j.id, text: `${jobName(j)} waits for the person in charge${j.question ? ` (${j.question.kind}): ${j.question.text.slice(0, 300)}` : ""}` });
     } else if (j.status === "delivered" && j.delivery?.autoMerge && j.delivery.url) {
-      const state = readJson<MergeState>(ctx.store, mergeKey(j.id));
+      const state = readKvJson<MergeState>(ctx.store, mergeKey(j.id));
       if (state?.status !== "blocked") continue;
       const conflict = state.backoff?.mergeable === false || (Boolean(state.conflict) && state.conflict === state.backoff?.sha);
       const detail = [`attempts used: ${j.attempt}`, state.backoff ? `head ${state.backoff.sha}` : "", state.resolving ? `conflict resolution already tried at ${state.resolving}` : ""].filter(Boolean).join("; ");
@@ -232,9 +224,9 @@ export function collectJams(ctx: FactoryContext, line: LineConfig, now: Date): J
   }
   const repo = ownRepository(line);
   for (const repository of lineRepositories(repo, jobs)) {
-    const outage = readJson<ChecksOutage>(ctx.store, checksOutageKey(repository));
+    const outage = readKvJson<ChecksOutage>(ctx.store, checksOutageKey(repository));
     if (outage) jams.push({ id: `outage:${repository}`, line: line.name, kind: "checks-outage", text: `the environment of ${repository}'s checks is down since ${outage.since} (checks: ${outage.checks.join(", ")})` });
-    const billing = readJson<ChecksBilling>(ctx.store, checksBillingKey(repository));
+    const billing = readKvJson<ChecksBilling>(ctx.store, checksBillingKey(repository));
     if (billing) jams.push({ id: `billing:${repository}`, line: line.name, kind: "checks-billing", text: `GitHub refuses to start ${repository}'s checks over the account's billing since ${billing.since} (${billing.jobs.length} pull request${billing.jobs.length === 1 ? "" : "s"} held)` });
   }
   const intake = [
@@ -562,7 +554,7 @@ export function openCapabilities(ctx: FactoryContext, line: LineConfig, causes: 
 function entered(ctx: FactoryContext, job: Job): boolean {
   if (job.status !== "delivered" || !job.delivery) return false;
   if (job.delivery.mode === "merge") return !!job.delivery.commit;
-  return readJson<MergeState>(ctx.store, mergeKey(job.id))?.status === "merged";
+  return readKvJson<MergeState>(ctx.store, mergeKey(job.id))?.status === "merged";
 }
 
 /**
@@ -739,13 +731,13 @@ export const UNJAM_RUN_KEY = "unjam-demand-last";
 
 /** The on-demand run that has not started yet, if there is one and it can be read. */
 export function readUnjamRequest(store: Store): UnjamRequest | undefined {
-  const request = readJson<UnjamRequest>(store, UNJAM_REQUEST_KEY);
+  const request = readKvJson<UnjamRequest>(store, UNJAM_REQUEST_KEY);
   return typeof request?.requestedAt === "string" ? request : undefined;
 }
 
 /** The last on-demand run, if one was recorded and can be read. */
 export function readUnjamRun(store: Store): UnjamRunRecord | undefined {
-  const record = readJson<UnjamRunRecord>(store, UNJAM_RUN_KEY);
+  const record = readKvJson<UnjamRunRecord>(store, UNJAM_RUN_KEY);
   return typeof record?.asked === "string" && Array.isArray(record.lines) ? record : undefined;
 }
 
@@ -919,7 +911,7 @@ export async function urgentUnjamPass(ctx: FactoryContext, runAgent: AgentRunner
     let jams = collectJams(ctx, line, now);
     const stuck = jams.some((j) => {
       if (j.kind !== "pull-request" || !j.job) return false;
-      const since = readJson<MergeState>(ctx.store, mergeKey(j.job))?.blockedSince;
+      const since = readKvJson<MergeState>(ctx.store, mergeKey(j.job))?.blockedSince;
       return !!since && now.getTime() - Date.parse(since) >= after;
     });
     if (!stuck) continue;

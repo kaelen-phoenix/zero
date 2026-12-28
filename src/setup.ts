@@ -314,7 +314,7 @@ export async function runSetup(home: FactoryHome, deps: SetupDeps): Promise<Setu
     if (keepAwake) doc.set("keepAwake", keepAwake);
     if (remote) doc.set("remoteSession", doc.createNode(remote));
   });
-  if (remote) deps.say(`Sesión remota de ${remote.client} en ${remote.cwd}: zero la enciende con la fábrica. ${lidWarning() ?? "Si la máquina se duerme, la sesión se cae."} Una sesión abierta da acceso a esta máquina a quien llegue a ella.`);
+  if (remote) deps.say(`Sesión remota de ${remote.client} en ${remote.cwd}: zero la enciende con la fábrica. ${lidWarning(process.platform, keepAwake !== undefined && keepAwake !== "off") ?? "Si la máquina se duerme, la sesión se cae."} Una sesión abierta da acceso a esta máquina a quien llegue a ella.`);
   if (autostart !== undefined) {
     try {
       deps.say(deps.syncAutostart(home, autostart).message);
