@@ -441,6 +441,10 @@ export const LineSchema = z.object({
   platforms: z.array(z.enum(LINE_PLATFORMS)).min(1).optional(),
   /** Ask OSV and deps.dev about the npm dependencies each attempt adds, before review. Off: it tells them the dependencies' names. */
   checkDependencies: z.boolean().default(false),
+  /** Run Opengrep on the diff after verify and give security its findings as data; `rules` is a folder of the line's repository. Absent: off. */
+  checkCode: z
+    .object({ rules: z.string().min(1).refine((p) => !isAbsolute(p) && !/^[a-zA-Z]:/.test(p) && !p.split(/[\\/]/).includes(".."), "rules must be a relative path inside the repository") })
+    .optional(),
   /** Run zero's performance reviewer on every change, after security, and give build the `zero:performance` skill. Absent: off. */
   performance: z.boolean().optional(),
   /** Run zero's accessibility reviewer on every change, after security, and give build the `zero:accessibility` skill. Absent: off. */
