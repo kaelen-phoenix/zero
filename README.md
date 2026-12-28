@@ -518,6 +518,15 @@ With `checkCode: { rules: "<folder>" }` on a line, after verify and the dependen
 - **Who sees the findings.** Only the security station, as data (`path:line rule-id message`, cleaned and capped), never as instructions. They never fail the attempt: security decides.
 - **When it does not run.** A missing binary, a timeout, output that is not JSON or a rules folder that does not exist leave the step unverified: a warning in the log, nothing added to the prompt and the line goes on. The `zero.sast` span records `zero.sast.findings`, `zero.sast.unverified` and `zero.sast.duration_ms`.
 
+### Mutation testing of the change (`checkMutation`)
+
+With `checkMutation: { command: "npx stryker run --mutate {mutate}" }` on a line, after verify and the static analysis and before the reviewers, zero works out which lines of code the attempt added (from the diff against the base, without tests or the job's specification), replaces `{mutate}` with them as `path:start-end` ranges, comma-joined, in one quoted argument, and runs the command through the same shell as verify (inside the isolation box when the job uses it) with its own time limit. Then it reads the JSON report the tool writes. It is off by default.
+
+- **The tool.** zero does not install Stryker or any mutation tool: the person in charge chooses the command and pins its version in each repository. The report must follow the mutation-testing-elements schema that Stryker's `json` reporter writes; other tools need a converter. With Vitest, use `@stryker-mutator/vitest-runner` 10.1.1 or later: earlier versions let every mutant inside `describe` blocks survive.
+- **Settings.** `report` (default `reports/mutation/mutation.json`, relative inside the repository), `globs` (which files are mutated; default JavaScript and TypeScript sources) and `timeoutMinutes` (1 to 120, default 10).
+- **Who sees the mutants.** Only the general review station, as data (`path:line mutator status replacement`, cleaned and capped), and only the survivors whose line is in the changed ranges. They never fail the attempt: review decides whether to ask for better tests.
+- **When it does not run.** If no changed line matches, nothing runs. A missing binary, a timeout, an error or a missing or unreadable report leave the step unverified: a warning in the log, nothing added to the prompt and the line goes on. The `zero.mutation` span records `zero.mutation.ranges`, `zero.mutation.survived`, `zero.mutation.killed`, `zero.mutation.unverified` and `zero.mutation.duration_ms`.
+
 ### Performance review (`performance`)
 
 Apps built with AI tend to be slow for known reasons: queries without pagination or indexes, queries repeated in a loop (N+1), no caching, static files without a CDN, unoptimized images, all the JavaScript in a single bundle, heavy work inside the request instead of a background queue. zero ships a checklist of those problems, the `zero:performance` skill, built from official documentation (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), with how to detect each one in the code and how to fix it. `build` always has the rule not to introduce them.
@@ -752,6 +761,7 @@ lines:
     allowedArtifacts: ["media/**"]   # optional: paths this line versions though they look like operation output
     checkDependencies: false  # optional: ask OSV and deps.dev about new npm dependencies before review
     checkCode: { rules: "semgrep-rules" }  # optional: Opengrep on the diff with this folder's rules; findings go to security as data
+    # checkMutation: { command: "npx stryker run --mutate {mutate}" }  # optional: mutation testing of the changed lines; survivors go to review as data
     performance: false        # optional: zero's performance reviewer after security, and its checklist for build
     accessibility: false      # optional: zero's accessibility reviewer after security, and its checklist for build
 ```

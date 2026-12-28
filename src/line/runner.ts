@@ -42,6 +42,7 @@ import {
 import { baseCommits, conflictBlocks, ConflictSchema, diff3Markers, resolveSimply, type ConflictAnswer } from "./conflicts.js";
 import { pinTrainHead } from "./train.js";
 import { codeBlock, runCodeScan } from "./code-scan.js";
+import { mutationBlock, runMutation } from "./mutation.js";
 import { checkDependencies, dependencyBlock, newNpmDependencies } from "./dependencies.js";
 import { localCommands, slowestPassMs, verifyTimeoutMs } from "./pace.js";
 import { artifactFeedback, changeArtifacts, verifyChange } from "./verify.js";
@@ -67,7 +68,7 @@ export interface RunnerDeps extends LedgerDeps {
 }
 
 /** Runs a shell command in the job's work copy, wherever the job runs. */
-type Shell = (command: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; parentId: string; station: "setup" | "verify" | "scan" }) => Promise<ShellResult>;
+type Shell = (command: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; parentId: string; station: "setup" | "verify" | "scan" | "mutation" }) => Promise<ShellResult>;
 
 /** Why a running job was interrupted. `stop` ends it; `andon` and `shutdown` put it back in the queue. */
 export type StopReason = "stop" | "andon" | "shutdown";
@@ -1264,6 +1265,30 @@ async function buildLoop(
       codeData = codeBlock(scanned);
     }
 
+    // The line's mutation tool on the lines the attempt changed: surviving mutants are data for review, never a failure.
+    let mutationData: string | undefined;
+    if (line.checkMutation) {
+      const settings = line.checkMutation;
+      const mutated = await tracer.within("zero.mutation", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "mutation" } }, async (span) => {
+        const started = Date.now();
+        const r = await runMutation((command, o) => shell(command, copy.cwd, { ...o, signal, parentId: span.id, station: "mutation" }), copy, settings, specFiles);
+        span.set({
+          ...(!r.ranges.length && !r.unverified && { "zero.skipped": true }),
+          "zero.mutation.ranges": r.ranges.length,
+          "zero.mutation.survived": r.mutants.length,
+          "zero.mutation.killed": r.killed,
+          "zero.mutation.unverified": r.unverified,
+          "zero.mutation.duration_ms": Date.now() - started,
+        });
+        return r;
+      });
+      // Whatever the mutation tool left behind (its report, sandboxes) must never end up in a later commit.
+      copy.discardChanges();
+      if (signal.aborted) throw new Interrupted(reasonOf(signal));
+      if (mutated.unverified) log.warn("mutation testing not verified: the mutation tool did not give a readable report", { job: jobId, reason: mutated.reason });
+      mutationData = mutationBlock(mutated);
+    }
+
     // Two read-only checks of the same change: the general review, then an independent security read.
     // Then the line's reviewing agents, read-only too, in order; a job stopped in one of them resumes there.
     let rejected = false;
@@ -1309,7 +1334,7 @@ async function buildLoop(
             maxBudgetUsd: callCap(deps, store.getJob(jobId)!, choice),
             trace: { tracer, jobId, parentId: span.id },
             // The dependency check's data goes to security alone.
-            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, station === "security" && !agent && codeData, station === "review" && !agent && uiData, ask].filter(Boolean).join("\n\n"),
+            prompt: [requestBlock(job), `## Specification\n${contract}`, rules, station === "security" && !agent && dependencyData, station === "security" && !agent && codeData, station === "review" && !agent && uiData, station === "review" && !agent && mutationData, ask].filter(Boolean).join("\n\n"),
           });
           addCost(run.costUsd);
           // Every check is read-only: whatever the engine wrote is discarded.

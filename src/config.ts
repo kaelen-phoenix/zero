@@ -37,6 +37,9 @@ const LineSkillsSchema = z.object({ skills: z.array(z.string().min(1)).default([
 
 /** Research also names which of its skills are business ones; names not in `skills` are ignored, so a removed skill never breaks the file. */
 /** The ui station: opt-in per line; it runs only when the change touches files matching `globs` (absent: the default interface files). */
+/** What the mutation check mutates when a line does not say: JavaScript and TypeScript sources. */
+export const DEFAULT_MUTATION_GLOBS: readonly string[] = ["**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"];
+
 const UiLineSchema = z.object({ globs: z.array(z.string().min(1)).min(1).optional() }).strict();
 
 const ResearchLineSchema = z.object({ skills: z.array(z.string().min(1)).default([]), business: z.array(z.string().min(1)).default([]) }).strict();
@@ -447,6 +450,20 @@ export const LineSchema = z.object({
   /** Run Opengrep on the diff after verify and give security its findings as data; `rules` is a folder of the line's repository. Absent: off. */
   checkCode: z
     .object({ rules: z.string().min(1).refine((p) => !isAbsolute(p) && !/^[a-zA-Z]:/.test(p) && !p.split(/[\\/]/).includes(".."), "rules must be a relative path inside the repository") })
+    .optional(),
+  /** Run the line's mutation tool on the lines the attempt changed, after verify, and give review the surviving mutants as data. Absent: off. */
+  checkMutation: z
+    .object({
+      command: z.string().min(1).refine((c) => c.includes("{mutate}"), "command must contain {mutate}"),
+      report: z
+        .string()
+        .min(1)
+        .refine((p) => !isAbsolute(p) && !/^[a-zA-Z]:/.test(p) && !p.split(/[\\/]/).includes(".."), "report must be a relative path inside the repository")
+        .default("reports/mutation/mutation.json"),
+      globs: z.array(z.string().min(1)).min(1).default(() => [...DEFAULT_MUTATION_GLOBS]),
+      timeoutMinutes: z.number().int().min(1).max(120).default(10),
+    })
+    .strict()
     .optional(),
   /** Run zero's performance reviewer on every change, after security, and give build the `zero:performance` skill. Absent: off. */
   performance: z.boolean().optional(),
