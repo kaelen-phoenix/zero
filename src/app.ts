@@ -1696,10 +1696,16 @@ export function controlRoomView(ctx: FactoryContext, now = new Date()): ControlR
   const t = now.getTime();
   const dayAgo = t - 24 * HOUR_MS;
   const within = (iso: string | undefined, from = dayAgo) => iso !== undefined && Date.parse(iso) >= from && Date.parse(iso) <= t;
-  const jobs = ctx.store.listJobs({ limit: -1 });
+  const jobs = ctx.store.jobsTouchedSince(new Date(dayAgo));
   const byId = new Map(jobs.map((j) => [j.id, j]));
   // Spans that started a day before the window still end inside it.
   const spans = ctx.store.spansSinceAny(new Date(dayAgo - 24 * HOUR_MS)).filter((sp) => Date.parse(sp.start) <= t);
+  // Spans of jobs created before the window keep their line.
+  for (const sp of spans) {
+    if (!sp.jobId || byId.has(sp.jobId) || !(within(sp.start) || within(sp.end))) continue;
+    const j = ctx.store.getJob(sp.jobId);
+    if (j) byId.set(j.id, j);
+  }
 
   const events: ControlEvent[] = [];
   for (const j of jobs) {
