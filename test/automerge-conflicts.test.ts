@@ -990,3 +990,181 @@ describe("updating a pull request when its branch moved", () => {
     retryJob(f.ctx, f.job.id);
   };
 });
+
+describe("a local branch behind what the factory pushed to its pull request", () => {
+  type Delivered = Awaited<ReturnType<typeof delivered>>;
+  const MISMATCH = "la rama local no coincide con la del pull request";
+  const red: Check[] = [{ name: "test", done: true, ok: false, run: 7 }];
+  const status = (f: Delivered) => f.ctx.store.getJob(f.job.id)!.status;
+  const mark = (f: Delivered) => f.ctx.store.getKv(prRefreshKey(f.job.id));
+  const hasCommit = (f: Delivered, sha: string) => spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: f.repo }).status === 0;
+  const endBackoff = (f: Delivered) => f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ ...f.merge(), backoff: undefined } satisfies MergeState));
+
+  /** The remote branch gets a commit on top of the delivered head, pushed from the other clone: the line's repository does not have it. */
+  const remoteAhead = (f: Delivered) => {
+    gitIn(f.other, "fetch", "-q", "origin");
+    gitIn(f.other, "checkout", "-q", "-B", "tmp", `origin/${f.branch}`);
+    writeTree(f.other, { "progress.txt": "x\n" });
+    gitIn(f.other, "add", "-A");
+    gitIn(f.other, "commit", "-q", "-m", "progress");
+    gitIn(f.other, "push", "-q", "origin", `tmp:${f.branch}`);
+    const head = f.remoteTip();
+    expect(hasCommit(f, head)).toBe(false);
+    f.state.pr = { ...f.state.pr, headSha: head };
+    return head;
+  };
+  const recordPushed = (f: Delivered, sha: string) => f.ctx.store.setKv(pushedKey(f.job.id), sha);
+  /** Up to date with its base, and its check failed again after the rerun at `head`. */
+  const failedChecks = (f: Delivered, head: string) => {
+    f.state.pr = { ...f.state.pr, mergeable: true, headSha: head };
+    f.state.checks = red;
+    f.gh.behind = async () => false;
+    f.gh.updateBranch = async () => void f.did.push("updateBranch");
+    f.gh.rerun = async () => void f.did.push("rerun");
+    f.gh.failedLog = async () => "FAIL test/foo.test.ts > adds";
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "blocked", rerun: head } satisfies MergeState));
+  };
+  const untouched = (f: Delivered, local: string, remote: string) => {
+    expect(status(f)).toBe("delivered");
+    expect(f.localTip()).toBe(local);
+    expect(f.remoteTip()).toBe(remote);
+    expect(mark(f)).toBeUndefined();
+    expect(f.merge().resolutions).toBeUndefined();
+    expect(f.merge().fixes).toBeUndefined();
+  };
+
+  it("takes back an update that failed after pushing its progress", async () => {
+    const f = await delivered({ maxAttempts: 4 });
+    recordPushed(f, f.head);
+    const api = memoryCoord();
+    const machine = machineIdentity(f.ctx.store, f.ctx.config);
+    expect((await claimJob(api, f.job.id, machine, new Date())).claimed).toBe(true);
+    f.moveBase();
+    await f.pass();
+    f.setBuild(resolves());
+    // The push goes up and what comes after it fails, once the branch has something new.
+    const failed = await runJob(f.job.id, {
+      ...f.ctx,
+      runAgent: f.agents.runner,
+      pullRequests: () => ({ openPullRequest: async () => URL }),
+      pushProgress: async (j, copy) => {
+        const outcome = await pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, now: () => new Date() }, j, copy);
+        if (f.remoteTip() !== f.head) throw new Error("se cayó después de subir");
+        return outcome;
+      },
+    });
+    expect(failed).toMatchObject({ status: "delivered", delivery: f.delivery });
+    const pushed = f.remoteTip();
+    expect(pushed).not.toBe(f.head);
+    expect(f.localTip()).toBe(f.head);
+    expect(f.ctx.store.getKv(pushedKey(f.job.id))).toBe(pushed);
+
+    const base = f.moveBase("shared.txt", "theirs again\n");
+    f.state.pr = { ...f.state.pr, headSha: pushed };
+    await f.pass();
+    expect(status(f)).toBe("queued");
+    expect(f.localTip()).toBe(pushed);
+    expect(f.merge().resolving).toBe(pushed);
+    expect(JSON.parse(mark(f)!).head).toBe(pushed);
+
+    f.setBuild(resolves("resolved twice\n"));
+    expect(await f.again()).toMatchObject({ status: "delivered", delivery: f.delivery });
+    expect(f.remoteTip()).not.toBe(pushed);
+    f.contained(pushed, f.remoteTip());
+    f.contained(base, f.remoteTip());
+  });
+
+  it("fetches the pushed commit when the line's repository does not have it", async () => {
+    const f = await delivered();
+    const head = remoteAhead(f);
+    recordPushed(f, head);
+    f.moveBase();
+    await f.pass();
+    expect(hasCommit(f, head)).toBe(true);
+    expect(f.localTip()).toBe(head);
+    expect(status(f)).toBe("queued");
+    expect(f.merge()).toMatchObject({ resolving: head, resolutions: 1 });
+  });
+
+  it("touches nothing when the pushed commit cannot be fetched", async () => {
+    const f = await delivered();
+    const head = remoteAhead(f);
+    recordPushed(f, head);
+    gitIn(f.repo, "remote", "set-url", "origin", `${f.bare}-gone`);
+    await f.pass();
+    untouched(f, f.head, head);
+    expect(f.merge().why).toBe(`en conflicto con la rama base; ${MISMATCH}`);
+  });
+
+  it("does not take someone else's commit, and tells it once", async () => {
+    const f = await delivered();
+    recordPushed(f, f.head);
+    const head = remoteAhead(f);
+    f.moveBase();
+    await f.pass();
+    untouched(f, f.head, head);
+    expect(f.merge()).toMatchObject({ status: "blocked", why: `en conflicto con la rama base; ${MISMATCH}` });
+    expect(f.did).toEqual([expect.stringMatching(/^comment: .*la rama local no coincide/)]);
+
+    endBackoff(f);
+    await f.pass();
+    untouched(f, f.head, head);
+    expect(f.merge().why).toBe(`en conflicto con la rama base; ${MISMATCH}`);
+    expect(f.did).toHaveLength(1);
+  });
+
+  it("does not move a local branch with commits of its own", async () => {
+    const f = await delivered();
+    const head = remoteAhead(f);
+    recordPushed(f, head);
+    gitIn(f.repo, "checkout", "-q", f.branch);
+    writeTree(f.repo, { "own.txt": "own\n" });
+    gitIn(f.repo, "add", "-A");
+    gitIn(f.repo, "commit", "-q", "-m", "own");
+    gitIn(f.repo, "checkout", "-q", "main");
+    const own = f.localTip();
+    f.moveBase();
+    await f.pass();
+    untouched(f, own, head);
+    expect(f.merge().why).toBe(`en conflicto con la rama base; ${MISMATCH}`);
+  });
+
+  it("does not move a branch open in another work copy", async () => {
+    const f = await delivered();
+    const head = remoteAhead(f);
+    recordPushed(f, head);
+    gitIn(f.repo, "worktree", "add", "-q", join(tempDir("zero-open-"), "copy"), f.branch);
+    f.moveBase();
+    await f.pass();
+    untouched(f, f.head, head);
+    expect(f.merge().why).toBe(`en conflicto con la rama base; ${MISMATCH}`);
+  });
+
+  it("fixes failed checks from the pushed head", async () => {
+    const f = await delivered();
+    const head = remoteAhead(f);
+    recordPushed(f, head);
+    failedChecks(f, head);
+    await f.pass();
+    const job = f.ctx.store.getJob(f.job.id)!;
+    expect(job).toMatchObject({ status: "queued", station: "build" });
+    expect(job.feedback).toContain("test/foo.test.ts > adds");
+    expect(f.merge()).toMatchObject({ fixing: head, fixes: 1 });
+    expect(f.localTip()).toBe(head);
+    expect(f.did).toEqual([]);
+  });
+
+  it("does not fix failed checks on top of someone else's commit, and tells it once", async () => {
+    const f = await delivered();
+    recordPushed(f, f.head);
+    const head = remoteAhead(f);
+    failedChecks(f, head);
+    await f.pass();
+    untouched(f, f.head, head);
+    expect(f.merge()).toMatchObject({ status: "blocked", why: `fallaron los checks test; ${MISMATCH}` });
+    endBackoff(f);
+    await f.pass();
+    untouched(f, f.head, head);
+    expect(f.did).toEqual([expect.stringMatching(/^comment: .*fallaron los checks test; la rama local no coincide/)]);
+  });
+});

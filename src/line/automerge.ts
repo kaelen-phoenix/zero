@@ -1,6 +1,7 @@
 import { Octokit } from "@octokit/rest";
 import type { FactoryContext } from "../app.js";
 import type { LineConfig } from "../config.js";
+import { pushedKey } from "../coord/progress.js";
 import { GithubHalted, isRateLimit } from "../github-quota.js";
 import { linePaused } from "../line-pause.js";
 import { log } from "../log.js";
@@ -12,6 +13,7 @@ import { prRefreshKey, type PrRefresh } from "./finish.js";
 import { scrubLocal } from "./research.js";
 import { advanceTrains, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
 import { readKvJson } from "../state/kv.js";
+import { checkedOutAt } from "../workspace.js";
 
 /**
  * Merges the pull requests of lines with `autoMerge` once GitHub says they
@@ -196,6 +198,7 @@ const RERUN_SHOWS_MS = 2 * 60_000;
 export const MAX_CANCELLED_RERUNS = 3;
 
 const CONFLICT = "en conflicto con la rama base";
+const LOCAL_MISMATCH = "la rama local no coincide con la del pull request";
 const CANCELLED = "se cancelaron corridas de sus checks (grupo de concurrencia)";
 const CANCELLED_TURN = "espera su turno para relanzar corridas canceladas";
 const KEEP_CANCELLING = "las corridas se siguen cancelando (grupo de concurrencia)";
@@ -636,13 +639,44 @@ function conflictsLocally(ctx: FactoryContext, job: Job, head: string): boolean 
 }
 
 /**
+ * Whether the job's local branch is at the pull request's head, bringing it there when it was only left behind
+ * by the factory's own push: an update that failed after `pushProgress` leaves the local branch at the earlier
+ * head (`finalizeJob`) and the remote one ahead. Only a fast-forward, only to the sha this machine recorded as
+ * pushed, and never a branch open in a work copy; otherwise nothing is touched. A commit the repository does not
+ * have is fetched from the line's remote, without writing the branch. Never throws.
+ */
+function localAtHead(ctx: FactoryContext, job: Job, line: LineConfig, head: string): boolean {
+  const branch = job.delivery!.branch;
+  const ref = `refs/heads/${branch}`;
+  const local = tryGit(["rev-parse", "--verify", "--quiet", ref], line.repo);
+  if (local === head) return true;
+  if (!local || ctx.store.getKv(pushedKey(job.id)) !== head || checkedOutAt(line.repo, branch)) return false;
+  const known = () => tryGit(["rev-parse", "--verify", "--quiet", `${head}^{commit}`], line.repo) !== undefined;
+  if (!known()) {
+    const fetched = spawnGit(["fetch", "-q", line.remote, ref], line.repo, { timeout: 120_000 });
+    if (fetched.status !== 0) {
+      log.warn("cannot fetch the pull request's branch; its local branch stays behind", { job: job.id, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
+      return false;
+    }
+    if (!known()) return false;
+  }
+  if (tryGit(["merge-base", "--is-ancestor", local, head], line.repo) === undefined) return false;
+  // Given the tip just read, git refuses to write over a branch that moved meanwhile.
+  if (tryGit(["update-ref", ref, head, local], line.repo) === undefined) return false;
+  log.info("local branch brought to what the factory had pushed to its pull request", { job: job.id, branch, from: local, head });
+  return true;
+}
+
+/**
  * Puts the job of a pull request in conflict back in the queue to merge the
  * base in, or says why not (with what is missing, when the owner can act on
  * it). The conflict comes from what reached the base, not from the job, so it
  * has its own limit (`MAX_RESOLUTIONS`) instead of the build's attempts, and
  * the job goes back with at least one attempt left. State is saved first:
  * should the rest not happen, the tip counts as tried and the pull request is
- * only told about it. With `refresh` it brings the base into a train head pinned
+ * only told about it. A local branch that is not at the tip and cannot be
+ * brought to it (`localAtHead`) leaves everything as it is, and the reason says
+ * so. With `refresh` it brings the base into a train head pinned
  * to what zero verified, which GitHub must not update: counted as one of its
  * `refreshes`, and the job pins the head it pushes.
  */
@@ -657,7 +691,7 @@ function takeBack(ctx: FactoryContext, job: Job, head: string, state: MergeState
   if (!refresh && state.resolving === head) return { why: `${CONFLICT}; falló la resolución automática de este head` };
   // Its last work copy is still waiting to be removed: the job would start in a half-removed folder. The tip stays untried, so a later look takes it back.
   if (ctx.store.getKv(cleanupKey(job.id))) return {};
-  if (tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${job.delivery!.branch}`], line.repo) !== head) return {};
+  if (!localAtHead(ctx, job, line, head)) return { why: refresh ? LOCAL_MISMATCH : `${CONFLICT}; ${LOCAL_MISMATCH}` };
   const fetched = spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 });
   if (fetched.status !== 0) {
     log.warn("cannot fetch the base branch; pull request left as it is", { job: job.id, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
@@ -722,8 +756,9 @@ export async function checksFeedback(gh: MergeApi, failed: Check[], line: Pick<L
  * Puts the job of a pull request whose checks fail for its own reasons back in the queue to fix them on its
  * branch, with what the checks said as feedback, or says why not (with what is missing, when the owner can act
  * on it). Like `takeBack`: its own limit (`MAX_CHECK_FIXES`), each tip at most once (`fixing`), the state saved
- * first, and anything not ready yet (a cleanup, a branch that moved, a base that does not fetch) leaves it as
- * it is for a later look. The job goes back with all its attempts: the fix is new work, not the build's retry.
+ * first, and anything not ready yet (a cleanup, a base that does not fetch) leaves it as it is for a later look;
+ * so does a local branch that cannot be brought to the tip (`localAtHead`), with a reason that says so. The job
+ * goes back with all its attempts: the fix is new work, not the build's retry.
  */
 async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: string, failed: Check[], state: MergeState, save: (next: MergeState) => void, inTrain = false): Promise<true | { why?: string }> {
   const line = ctx.config.lines.find((l) => l.name === job.line);
@@ -735,7 +770,7 @@ async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: stri
   }
   if (state.fixing === head) return { why: `fallaron los checks ${names}; falló el arreglo automático de este head: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\`` };
   if (ctx.store.getKv(cleanupKey(job.id))) return {};
-  if (tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${job.delivery!.branch}`], line.repo) !== head) return {};
+  if (!localAtHead(ctx, job, line, head)) return { why: `fallaron los checks ${names}; ${LOCAL_MISMATCH}` };
   const fetched = spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 });
   if (fetched.status !== 0) {
     log.warn("cannot fetch the base branch; pull request left as it is", { job: job.id, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
@@ -893,7 +928,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     if (did?.kind === "job") {
       const taken = takeBack(ctx, job, pr.headSha, state, save, true, true);
       if (taken === true) return;
-      const why = `${decision.why}; espera actualizarse con la rama base en la fábrica`;
+      const why = `${decision.why}; ${taken.why ?? "espera actualizarse con la rama base en la fábrica"}`;
       return save({ status: "blocked", why, reported: state.reported, backoff: { sha: pr.headSha, mergeable: pr.mergeable, why, delayMs: FIRST_BACKOFF_MS, nextChecksAt: iso(now + FIRST_BACKOFF_MS) } });
     }
     if (did?.kind === "outage") {

@@ -4,6 +4,8 @@
 
 A veces la fábrica sube su avance a un pull request y después la actualización falla. Hoy la copia local de esa rama queda atrasada y el pull request se traba para siempre, sin explicación. Con este cambio, en la revisión siguiente la fábrica reconoce que ese avance lo subió esta misma máquina, pone al día la rama local y vuelve a intentar resolver el conflicto o arreglar los checks, con los mismos límites de intentos de siempre. Solo lo hace cuando es seguro: si lo último que hay en el pull request lo subió otra persona, si la rama local tiene commits propios que se perderían o si la rama está abierta en otra copia de trabajo, no toca nada. En esos casos, el motivo que ves dice que la rama local no coincide con la del pull request.
 
+La rama local del trabajo 38b788e2 quedó en ade8900 porque `finalizeJob` (src/line/finish.ts) la devuelve a la punta del mark `prRefreshKey` cuando la actualización falla, aunque `pushProgress` ya haya subido el avance (f8c50e6) a la rama remota.
+
 ## What Changes
 
 - Retomar un pull request cuya rama local quedó atrás de lo que subió la propia fábrica
