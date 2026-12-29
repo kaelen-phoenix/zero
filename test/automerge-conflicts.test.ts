@@ -967,7 +967,7 @@ describe("updating a pull request when its branch moved", () => {
 
   it("ends a refresh delivered under coordination, with the base merged on the same branch", async () => {
     const f = await delivered();
-    f.ctx.store.setKv(pushedKey(f.job.id), f.head);
+    expect(f.ctx.store.getKv(pushedKey(f.job.id))).toBeUndefined();
     const api = memoryCoord();
     const machine = machineIdentity(f.ctx.store, f.ctx.config);
     expect((await claimJob(api, f.job.id, machine, new Date())).claimed).toBe(true);
@@ -982,6 +982,60 @@ describe("updating a pull request when its branch moved", () => {
     expect((await f.ctx.townhall.recall({ kinds: ["blocker"] })).map((p) => p.body).join()).not.toMatch(/No se actualizó el pull request/);
     f.contained(base, f.remoteTip());
     f.contained(f.head, f.remoteTip());
+  });
+
+  it("delivers a refresh under coordination after GitHub's updateBranch moved the branch", async () => {
+    const f = await delivered();
+    f.ctx.store.setKv(pushedKey(f.job.id), f.head);
+    const api = memoryCoord();
+    const machine = machineIdentity(f.ctx.store, f.ctx.config);
+    expect((await claimJob(api, f.job.id, machine, new Date())).claimed).toBe(true);
+
+    // Behind its base with a failed check: GitHub merges the base into the branch.
+    f.moveBase("other.txt", "new\n");
+    f.state.pr = { ...f.state.pr, mergeable: true, base: "main" };
+    f.gh.checks = async (ref) => (ref === "main" ? green : [{ name: "test", done: true, ok: false, run: 7 }]);
+    f.gh.behind = async (_base, sha) => sha === f.head;
+    f.gh.rerun = async () => void f.did.push("rerun");
+    f.gh.updateBranch = async () => {
+      f.did.push("updateBranch");
+      gitIn(f.other, "fetch", "-q", "origin");
+      gitIn(f.other, "checkout", "-q", "-B", "github", `origin/${f.branch}`);
+      gitIn(f.other, "merge", "-q", "--no-edit", "origin/main");
+      gitIn(f.other, "push", "-q", "origin", `github:${f.branch}`);
+    };
+    await f.pass();
+    expect(f.did).toEqual(["updateBranch"]);
+    const updated = f.remoteTip();
+    expect(updated).not.toBe(f.head);
+    f.state.pr = { ...f.state.pr, headSha: updated };
+    // The checks of the new tip ended: the local branch follows it, and the failed one runs again.
+    await f.pass();
+    expect(f.did).toEqual(["updateBranch", "rerun"]);
+    expect(f.localTip()).toBe(updated);
+    expect(f.ctx.store.getKv(pushedKey(f.job.id))).toBe(f.head);
+
+    const base = f.moveBase();
+    f.state.pr = { ...f.state.pr, mergeable: false };
+    await f.pass();
+    expect(f.ctx.store.getJob(f.job.id)!.status).toBe("queued");
+    expect(JSON.parse(f.ctx.store.getKv(prRefreshKey(f.job.id))!).head).toBe(updated);
+
+    f.setBuild(resolves());
+    const done = await runJob(f.job.id, {
+      ...f.ctx,
+      runAgent: f.agents.runner,
+      pullRequests: () => ({ openPullRequest: async ({ head }) => (f.opened.push(head), URL) }),
+      pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, now: () => new Date() }, j, copy),
+    });
+    expect(done).toMatchObject({ status: "delivered", delivery: f.delivery });
+    expect(f.opened).toHaveLength(1);
+    const tip = f.remoteTip();
+    expect(tip).not.toBe(updated);
+    f.contained(updated, tip);
+    f.contained(base, tip);
+    expect(f.ctx.store.getKv(pushedKey(f.job.id))).toBe(tip);
+    expect((await f.ctx.townhall.recall({ kinds: ["blocker"] })).map((p) => p.body).join()).not.toMatch(/No se actualizó el pull request/);
   });
 
   const retriedFor = (f: Awaited<ReturnType<typeof delivered>>) => {

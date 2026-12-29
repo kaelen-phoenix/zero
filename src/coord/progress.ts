@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { MAX_STAGES, SpecSchema, specProblems } from "../line/spec.js";
 import { scrubBranch } from "../attribution.js";
+import { prRefresh } from "../line/finish.js";
 import { log } from "../log.js";
 import type { MachineIdentity } from "../machine.js";
 import { spawnGit, tryGit } from "../shell.js";
@@ -8,7 +9,7 @@ import type { Job, Store } from "../state/store.js";
 import { removeWorkCopy, type WorkCopy } from "../workspace.js";
 import { COORD_ID, CoordConflict, progressRef, REF_NAME, stillHolds, type CoordApi, type CoordRef } from "./protocol.js";
 
-/** `coord:pushed:<id>`: the last sha of the job's branch this machine pushed, the lease of its next push. */
+/** `coord:pushed:<id>`: the last sha of the job's branch this machine pushed, the lease of its next push (a pull request's refresh may also start from its mark's head). */
 export const pushedKey = (id: string) => `coord:pushed:${id}`;
 
 /** How far a job got, as the machine that holds it last pushed it: enough for another machine to resume there. */
@@ -44,8 +45,11 @@ const REFUSED = /stale info|\[rejected\]|non-fast-forward|fetch first/i;
 /**
  * Pushes the job's branch to the line's `origin` at a checkpoint, only while the
  * job is still this machine's and only over the sha this machine pushed last
- * (`--force-with-lease`; none yet means the branch must not exist there), then
- * writes progress/<job> by compare-and-swap. What is not committed stays behind.
+ * (`--force-with-lease`; none yet means the branch must not exist there). A pull
+ * request being refreshed may have been moved by GitHub since then, or never
+ * pushed from here, so its mark's `head` is as good a lease; any other commit there
+ * is someone else's. Then it writes progress/<job> by compare-and-swap. What is
+ * not committed stays behind.
  */
 export async function pushProgress(deps: PushDeps, job: Job, copy: WorkCopy): Promise<PushOutcome> {
   const { api, store, machine, repo } = deps;
@@ -61,12 +65,28 @@ export async function pushProgress(deps: PushDeps, job: Job, copy: WorkCopy): Pr
     log.warn("the line's repository has no origin remote; the job's progress is not pushed", { job: job.id, repo });
     return "skipped";
   }
-  copy.publish();
   const ref = `refs/heads/${copy.branch}`;
+  const last = store.getKv(pushedKey(job.id));
+  const refresh = prRefresh(store, job.id);
+  let lease = last ?? "";
+  // Before publishing: a push that will not happen leaves the local branch as it is.
+  if (refresh) {
+    const seen = spawnGit(["ls-remote", "origin", ref], repo, { timeout: 120_000 });
+    if (seen.status !== 0) {
+      log.warn("reading the remote branch of a pull request's refresh failed; not pushing this time", { job: job.id, error: (seen.stderr || String(seen.error ?? "")).trim() });
+      return "skipped";
+    }
+    const at = seen.stdout.split(/\s/)[0];
+    if (at && at !== last && at !== refresh.head) {
+      log.warn("the remote branch of a pull request's refresh is at someone else's commit; nothing is pushed", { job: job.id, branch: copy.branch, at });
+      return "lost";
+    }
+    if (at) lease = at;
+  }
+  copy.publish();
   if (!tryGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], repo)) return "skipped";
-  const lease = store.getKv(pushedKey(job.id)) ?? "";
   // AI attribution leaves the messages of what goes up for the first time; what was pushed before keeps its SHAs.
-  const sha = scrubBranch(repo, copy.branch, [lease || undefined, copy.base]);
+  const sha = scrubBranch(repo, copy.branch, [last, refresh?.head, copy.base]);
   const pushed = spawnGit(["push", "--quiet", "--no-verify", `--force-with-lease=${ref}:${lease}`, "origin", `${ref}:${ref}`], repo, { timeout: 120_000 });
   if (pushed.status !== 0) {
     const output = `${pushed.stderr ?? ""}${pushed.stdout ?? ""}`.trim();

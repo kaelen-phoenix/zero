@@ -4,10 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { adoptPullRequest, adoptPullRequests, answer, requestWork } from "../src/app.js";
 import { formatAdoptions } from "../src/format.js";
 import type { AgentRequest } from "../src/agent.js";
+import { pushProgress, pushedKey } from "../src/coord/progress.js";
+import { claimJob, memoryCoord } from "../src/coord/protocol.js";
 import type { MergeApi, PullRequestState } from "../src/line/automerge.js";
 import { prRefreshKey } from "../src/line/finish.js";
 import { runJob, type RunnerDeps } from "../src/line/runner.js";
 import { specProblems, type Spec } from "../src/line/spec.js";
+import { machineIdentity } from "../src/machine.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, run, tempDir, testFactory, writeTree } from "./helpers.js";
 
 afterEach(() => {
@@ -66,11 +69,11 @@ function fixture(opts: { feature?: Record<string, string>; conflict?: boolean } 
   };
   const api = (repository: string) => (asked.push(repository), gh);
   const adopt = (number = 7) => adoptPullRequest(ctx, { line: "demo", number, api });
-  const runToEnd = async (id: string) => {
-    let job = await runJob(id, deps);
+  const runToEnd = async (id: string, more: Partial<RunnerDeps> = {}) => {
+    let job = await runJob(id, { ...deps, ...more });
     while (job.status === "waiting") {
       await answer(ctx, id, "approve");
-      job = await runJob(id, deps);
+      job = await runJob(id, { ...deps, ...more });
     }
     return job;
   };
@@ -251,6 +254,24 @@ describe("an adopted pull request's job", () => {
     expect(shared).not.toMatch(/<<<<<<<|>>>>>>>/);
     expect(f.ctx.store.getKv(prRefreshKey(adopted.id))).toBeUndefined();
     expect(f.localRef("respaldo/pr7")).toBe(f.head);
+  });
+
+  it("is delivered under coordination without a record of an earlier push", async () => {
+    const f = fixture();
+    const adopted = await f.adopt();
+    expect(f.ctx.store.getKv(pushedKey(adopted.id))).toBeUndefined();
+    const api = memoryCoord();
+    const machine = machineIdentity(f.ctx.store, f.ctx.config);
+    expect((await claimJob(api, adopted.id, machine, new Date())).claimed).toBe(true);
+    const done = await f.runToEnd(adopted.id, { pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, now: () => new Date() }, j, copy) });
+
+    expect(done).toMatchObject({ status: "delivered", delivery: adopted.delivery });
+    expect(f.opened).toEqual([]);
+    const tip = f.remoteRef("feature")!;
+    expect(tip).not.toBe(f.head);
+    expect(isAncestor(f.bare, f.head, tip)).toBe(true);
+    expect(isAncestor(f.bare, f.mainTip, tip)).toBe(true);
+    expect(f.ctx.store.getKv(pushedKey(adopted.id))).toBe(tip);
   });
 
   it("pushes nothing when the remote branch moved, and ends delivered as it was with the branch back at the head", async () => {

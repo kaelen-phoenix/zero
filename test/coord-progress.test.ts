@@ -1,17 +1,23 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { requestWork, SHUTDOWN_KEY } from "../src/app.js";
 import { PROBE_KEY } from "../src/coord/pass.js";
 import { pushProgress, pushedKey, type ProgressRecord } from "../src/coord/progress.js";
 import { claimJob, claimRef, memoryCoord, progressRef, readClaimOf } from "../src/coord/protocol.js";
 import { runDaemon } from "../src/daemon.js";
 import { daemonLockHeld } from "../src/daemon-lock.js";
-import { LOST_TO_ANOTHER } from "../src/line/finish.js";
+import { LOST_TO_ANOTHER, prRefreshKey } from "../src/line/finish.js";
 import { runJob } from "../src/line/runner.js";
+import { log } from "../src/log.js";
 import { machineIdentity } from "../src/machine.js";
 import { tryGit } from "../src/shell.js";
+import { workCopyAt } from "../src/workspace.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, run, tempDir, testFactory, validSpec, writeTree } from "./helpers.js";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.restoreAllMocks();
+  return cleanup();
+});
 
 const DISTRIBUTED = { repository: "me/zero-coord", machine: "pc-vieja" };
 const passes = `node -e "process.exit(0)"`;
@@ -162,6 +168,124 @@ describe("pushing the job's progress at each checkpoint", () => {
     expect(ctx.store.getJob(job.id)!.status).toBe("delivered");
     expect(remoteTip(remote, branchOf(job.id))).toBe(progressOf(api, job.id)?.sha);
     expect(tryGit(["rev-parse", `refs/heads/${branchOf(job.id)}`], repo)).toBe(progressOf(api, job.id)?.sha);
+  });
+});
+
+const ATTRIBUTION = "Co-Authored-By: Claude <noreply@anthropic.com>";
+
+/** A claimed job with one commit in its work copy, for calling `pushProgress` directly. */
+async function working(message = "first") {
+  const { ctx, repo, remote } = factory();
+  const api = memoryCoord();
+  const { job } = requestWork(ctx, { text: "x" });
+  const { pushProgress: push } = await claimed(ctx, api, job.id);
+  const branch = branchOf(job.id);
+  const cwd = join(tempDir("zero-copy-"), "copy");
+  gitIn(repo, "worktree", "add", "-q", "-b", branch, cwd, "main");
+  const copy = workCopyAt(cwd, "main", branch);
+  const commit = (file: string, text: string) => {
+    writeTree(cwd, { [file]: "x\n" });
+    gitIn(cwd, "add", "-A");
+    gitIn(cwd, "commit", "-q", "-m", text);
+    return gitIn(cwd, "rev-parse", "HEAD");
+  };
+  const head = commit("first.txt", message);
+  return {
+    ctx, repo, remote, api, branch, copy, commit, head,
+    push: (over: Partial<typeof copy> = {}) => push(ctx.store.getJob(job.id)!, { ...copy, ...over }),
+    remoteTip: () => remoteTip(remote, branch),
+    localTip: () => gitIn(repo, "rev-parse", `refs/heads/${branch}`),
+    pushed: () => ctx.store.getKv(pushedKey(job.id)),
+    progress: () => progressOf(api, job.id),
+    mark: () => ctx.store.setKv(prRefreshKey(job.id), JSON.stringify({ head })),
+    /** Another clone adds a commit to the remote branch. */
+    foreign: () => {
+      const other = tempDir("zero-other-");
+      run("git", ["clone", "-q", "-b", branch, remote, other], tempDir());
+      writeTree(other, { "otro.txt": "x" });
+      gitIn(other, "add", "-A");
+      gitIn(other, "commit", "-q", "-m", "otro");
+      gitIn(other, "push", "-q", "origin", branch);
+      return gitIn(other, "rev-parse", "HEAD");
+    },
+  };
+}
+
+/** The same with its head already on the remote and the mark of a pull request's refresh from it, without a record. */
+async function refreshing(message?: string) {
+  const w = await working(message);
+  gitIn(w.repo, "push", "-q", "origin", w.branch);
+  w.mark();
+  return w;
+}
+
+describe("pushing the progress of a pull request's refresh", () => {
+  it("pushes over the mark's head, and again over what it pushed", async () => {
+    const w = await refreshing();
+    const second = w.commit("second.txt", "second");
+    expect(await w.push()).toBe("pushed");
+    expect(w.remoteTip()).toBe(second);
+    const third = w.commit("third.txt", "third");
+    expect(await w.push()).toBe("pushed");
+    expect(w.remoteTip()).toBe(third);
+    expect(w.pushed()).toBe(third);
+    expect(w.progress()?.sha).toBe(third);
+  });
+
+  it("is lost over someone else's commit, moving nothing", async () => {
+    const w = await refreshing();
+    w.commit("second.txt", "second");
+    expect(await w.push()).toBe("pushed");
+    const before = { local: w.localTip(), pushed: w.pushed(), progress: w.progress() };
+    const moved = w.foreign();
+    // A box copy: its commits reach the local branch only when it is published.
+    gitIn(w.copy.cwd, "checkout", "-q", "--detach");
+    const third = w.commit("third.txt", `third\n\n${ATTRIBUTION}`);
+    expect(await w.push({ publish: () => void gitIn(w.repo, "update-ref", `refs/heads/${w.branch}`, third) })).toBe("lost");
+    expect(w.remoteTip()).toBe(moved);
+    expect({ local: w.localTip(), pushed: w.pushed(), progress: w.progress() }).toEqual(before);
+  });
+
+  it("is skipped with a warning when the remote cannot be read", async () => {
+    const w = await refreshing();
+    w.commit("second.txt", "second");
+    expect(await w.push()).toBe("pushed");
+    const before = { pushed: w.pushed(), progress: w.progress(), remote: w.remoteTip() };
+    const third = w.commit("third.txt", `third\n\n${ATTRIBUTION}`);
+    gitIn(w.repo, "remote", "set-url", "origin", join(tempDir(), "missing.git"));
+    const warn = vi.spyOn(log, "warn");
+    expect(await w.push()).toBe("skipped");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(w.localTip()).toBe(third);
+    expect({ pushed: w.pushed(), progress: w.progress(), remote: w.remoteTip() }).toEqual(before);
+  });
+
+  it("keeps the SHA of a published head with AI attribution and cleans what is new", async () => {
+    const w = await refreshing(`first\n\n${ATTRIBUTION}`);
+    gitIn(w.repo, "update-ref", "-d", `refs/remotes/origin/${w.branch}`);
+    w.commit("second.txt", `second\n\n${ATTRIBUTION}`);
+    expect(await w.push()).toBe("pushed");
+    const tip = w.remoteTip()!;
+    expect(run("git", ["rev-parse", `${tip}^`], w.remote)).toBe(w.head);
+    expect(run("git", ["log", "-1", "--format=%B", tip], w.remote)).toBe("second");
+  });
+});
+
+describe("pushing the progress of a job without a refresh mark", () => {
+  it("creates the branch on its first push", async () => {
+    const w = await working();
+    expect(await w.push()).toBe("pushed");
+    expect(w.remoteTip()).toBe(w.head);
+    expect(w.pushed()).toBe(w.head);
+  });
+
+  it("is lost when the branch already exists on the remote and it has no record", async () => {
+    const w = await working();
+    gitIn(w.repo, "push", "-q", "origin", w.branch);
+    w.commit("second.txt", "second");
+    expect(await w.push()).toBe("lost");
+    expect(w.remoteTip()).toBe(w.head);
+    expect(w.pushed()).toBeUndefined();
   });
 });
 
