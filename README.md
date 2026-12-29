@@ -1357,7 +1357,7 @@ zero destrabar [line]     # the unjam station now, for one line or for all of th
 zero reintentar <job>     # a failed job back to the queue from its checkpoint, or a pull request in conflict back to the line
 ```
 
-You see the causes under `Trabas:` in `zero status` (and `zero_status` in the chat) and in the panel's summary, one per line with its kind, how many jams it groups and its open job or proposal or what to do; in the briefing under `## Trabas`; and the monthly report of each line has a "Trabas" section with what only you can solve.
+You see the causes under `Trabas:` in `zero status` (and `zero_status` in the chat) and in the panel's summary, one per line with its kind, how many jams it groups, since when it repeats once it was seen in two reviews in a row or more, and its open job or proposal or what to do; in the briefing under `## Trabas`; and the monthly report of each line has a "Trabas" section with what only you can solve.
 
 ## Agent catalog
 

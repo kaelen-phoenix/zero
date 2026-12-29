@@ -5,7 +5,7 @@ import { briefing, factoryStatus, remoteSessionText, setRemoteSession, type Fact
 import { MACHINES_KEY } from "../src/coord/pass.js";
 import { heartbeat, listMachines, memoryCoord, type CoordApi } from "../src/coord/protocol.js";
 import { runDaemon } from "../src/daemon.js";
-import { formatStatus } from "../src/format.js";
+import { formatStatus, jamLine } from "../src/format.js";
 import { machineIdentity } from "../src/machine.js";
 import { createZeroMcpServer } from "../src/mcp/server.js";
 import type { RemoteClient, RemoteHandle, RemoteStartResult } from "../src/remote-session/client.js";
@@ -172,6 +172,7 @@ describe("remote session visibility and commands", () => {
     const status = formatStatus(factoryStatus(bad));
     expect(status).toContain("Trabas:");
     expect(status).toMatch(/TRABADA/);
+    expect(jamLine(factoryStatus(bad).jams[0]!)).not.toMatch(/desde el|revisi/);
     const body = (await briefing(bad)).body;
     expect(body).toContain("## Trabas");
     expect(body).toContain("no hay sesión");
