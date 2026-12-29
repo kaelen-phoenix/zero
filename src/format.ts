@@ -841,10 +841,23 @@ export function missingText(todo: string, who: NonNullable<FactoryStatus["jams"]
   return `qué falta: ${todo} · lo tiene que hacer: ${whoText(who, author)}`;
 }
 
-/** One cause of a line's jams: «<line> · <title> · N trabas · <kind> · trabajo <id> | propuesta <id> | qué falta y quién». */
+/** The calendar day of a time in the machine's local time, YYYY-MM-DD. */
+export function localDay(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** Since when a cause repeats, from its second diagnosis in a row: «desde el <day>, N revisiones seguidas», without the day when zero did not store it. */
+function streakText(j: FactoryStatus["jams"][number]): string | undefined {
+  if ((j.seen ?? 1) < 2) return undefined;
+  return `${j.since ? `desde el ${localDay(j.since)}, ` : ""}${j.seen} revisiones seguidas`;
+}
+
+/** One cause of a line's jams: «<line> · <title> · N trabas · <kind> · <streak> · trabajo <id> | propuesta <id> | qué falta y quién». */
 export function jamLine(j: FactoryStatus["jams"][number]): string {
   const next = j.job ? `trabajo ${j.job}` : j.proposal ? `propuesta ${j.proposal} (esperando tu decisión)` : j.todo ? missingText(j.todo, j.who ?? "owner") : undefined;
-  return [j.line, j.title, `${j.jams} ${j.jams === 1 ? "traba" : "trabas"}`, JAM_KIND_TEXT[j.kind], next].filter(Boolean).join(" · ");
+  return [j.line, j.title, `${j.jams} ${j.jams === 1 ? "traba" : "trabas"}`, JAM_KIND_TEXT[j.kind], streakText(j), next].filter(Boolean).join(" · ");
 }
 
 /** A line's integration train: «Tren de <línea>: N pull requests; ahora <url> (<why>)», and where it stopped. */

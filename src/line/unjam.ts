@@ -120,6 +120,8 @@ export interface Cause {
   job?: string;
   /** Consecutive diagnoses the cause appeared in: the earlier diagnosis's same-title cause plus one, otherwise 1. */
   seen?: number;
+  /** When the first diagnosis of that streak was made, ISO 8601; absent when it started before zero stored it. */
+  since?: string;
 }
 
 /** A line's last diagnosis. */
@@ -401,10 +403,18 @@ export function acceptCauses(drafts: UnjamOutput["causes"], jams: Jam[], line: P
   return [...byTitle.values()];
 }
 
-/** Each cause's `seen`: the earlier diagnosis's cause of the same normalized title plus one, otherwise 1. */
-export function countSeen(causes: Cause[], earlier: Diagnosis | undefined): void {
-  const before = new Map((earlier?.causes ?? []).map((c) => [normalizeTitle(c.title), c.seen ?? 1]));
-  for (const cause of causes) cause.seen = (before.get(normalizeTitle(cause.title)) ?? 0) + 1;
+/**
+ * Each cause's streak. With a cause of the same normalized title in the earlier diagnosis, `seen` is that one's plus
+ * one and `since` is that one's, left out when it has none; otherwise `seen` is 1 and `since` is `now`.
+ */
+export function countSeen(causes: Cause[], earlier: Diagnosis | undefined, now: Date): void {
+  const before = new Map((earlier?.causes ?? []).map((c) => [normalizeTitle(c.title), c]));
+  for (const cause of causes) {
+    const same = before.get(normalizeTitle(cause.title));
+    cause.seen = same ? (same.seen ?? 1) + 1 : 1;
+    const since = same ? same.since : now.toISOString();
+    if (since) cause.since = since;
+  }
 }
 
 /**
@@ -678,7 +688,7 @@ export async function unjamLine(ctx: FactoryContext, line: LineConfig, jams: Jam
     return undefined;
   }
   const causes = acceptCauses(run.output.causes, jams, line);
-  countSeen(causes, readDiagnosis(ctx.store, line.name));
+  countSeen(causes, readDiagnosis(ctx.store, line.name), now);
   openFixes(ctx, line, causes, now, jams);
   openCapabilities(ctx, line, causes, now, jams);
   retryCauses(ctx, line, causes, jams, now);

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_ACCESS, agentName, quotaAttrs } from "../src/agent.js";
-import { ANDON_KEY, approveProposal, briefing, factoryStatus, monthlyReport, proposalsView, retryJob } from "../src/app.js";
+import { ANDON_KEY, approveProposal, briefing, controlRoomView, factoryStatus, monthlyReport, proposalsView, retryJob } from "../src/app.js";
 import { AGENT_STATIONS, parseFactory } from "../src/config.js";
 import { runDaemon } from "../src/daemon.js";
 import { INSTALL_FRESHNESS_KEY } from "../src/install-freshness.js";
@@ -15,7 +15,7 @@ import { recordSelfUpdate } from "../src/self-update.js";
 import { endedOn } from "../src/line/finish.js";
 import { collectJams, readDiagnosis, resendAfterCapability, unjamKey, unjamLine, unjamPass, unjamResentKey, unjamRetriedKey, unjamUrgentKey, urgentUnjamPass } from "../src/line/unjam.js";
 import { cleanupKey } from "../src/line/cleanup.js";
-import { formatStatus } from "../src/format.js";
+import { formatStatus, jamLine } from "../src/format.js";
 import { overviewPage, proposalsPage } from "../src/panel/html.js";
 import { reportHtml, reportMarkdown } from "../src/report.js";
 import { AGENT_SPAN } from "../src/telemetry/metrics.js";
@@ -532,6 +532,44 @@ describe("evidence and lessons", () => {
     expect(ctx.store.listProposals({ line: "tienda" })[0]!.why).toContain("3 revisiones");
   });
 
+  describe("since when a cause repeats", () => {
+    const [T1, T2, T3] = [at(3, 0, 26), at(3, 0, 27), at(3, 0, 28)];
+    /** Diagnoses the line at each time with a cause of the given title, and returns the stored cause of the last one. */
+    async function diagnosedAt(ctx: Ctx, runs: [Date, string][]) {
+      const job = failedJob(ctx, "verify falló", at(2, 0, 26));
+      const jams = [{ id: `job:${job.id}`, line: "tienda", kind: "failed-job" as const, text: "verify falló", job: job.id }];
+      for (const [when, title] of runs) await unjamLine(ctx, lineOf(ctx), jams, diagnosing([cause({ title, jams: [jams[0]!.id] })]).runner, when);
+      return readDiagnosis(ctx.store, "tienda")!.causes[0]!;
+    }
+    const before = (ctx: Ctx, over: Record<string, unknown>) => ctx.store.setKv(unjamKey("tienda"), JSON.stringify({ at: at(3, 0, 25).toISOString(), causes: [cause({ jams: ["box"], ...over })] }));
+
+    it("is the time of the diagnosis for a new cause", async () => {
+      expect(await diagnosedAt(factory().ctx, [[T1, "Sin caja"]])).toMatchObject({ seen: 1, since: T1.toISOString() });
+    });
+
+    it("stays while the cause keeps its title, whatever its case and spaces", async () => {
+      expect(await diagnosedAt(factory().ctx, [[T1, "Sin caja"], [T2, "sin  CAJA"], [T3, "SIN caja"]])).toMatchObject({ seen: 3, since: T1.toISOString() });
+    });
+
+    it("starts again when the cause was missing from a diagnosis", async () => {
+      expect(await diagnosedAt(factory().ctx, [[T1, "Sin caja"], [T2, "Otra"], [T3, "Sin caja"]])).toMatchObject({ seen: 1, since: T3.toISOString() });
+    });
+
+    it("is not invented for a streak stored without it", async () => {
+      const { ctx } = factory();
+      before(ctx, { title: "Sin caja", seen: 54 });
+      const stored = await diagnosedAt(ctx, [[T1, "Sin caja"]]);
+      expect(stored.seen).toBe(55);
+      expect(stored).not.toHaveProperty("since");
+    });
+
+    it("appears once a streak stored without it is cut and starts again", async () => {
+      const { ctx } = factory();
+      before(ctx, { title: "Sin caja", seen: 54 });
+      expect(await diagnosedAt(ctx, [[T1, "Otra"], [T2, "Sin caja"]])).toMatchObject({ seen: 1, since: T2.toISOString() });
+    });
+  });
+
   it("publishes a lesson for a cause with two jams, none for a single new jam", async () => {
     const { ctx } = factory();
     const a = failedJob(ctx);
@@ -795,6 +833,53 @@ describe("jams in sight", () => {
     expect(causes.find((c) => c.title === "Uno")!.who).toBe("github");
     expect(causes.find((c) => c.title === "Dos")!.who).toBe("owner");
     expect(causes.find((c) => c.title === "Tres")!.who).toBeUndefined();
+  });
+
+  describe("a cause that repeats", () => {
+    const noon = new Date(2026, 11, 2, 12).toISOString();
+    const viewOf = (over: Record<string, unknown> = {}) => factoryStatus(diagnosed([cause({ kind: "machine", jams: ["box"], ...over })])).jams[0]!;
+
+    it("carries the stored seen and since, and neither when they are absent", () => {
+      expect(viewOf({ seen: 55, since: noon })).toMatchObject({ seen: 55, since: noon });
+      const old = viewOf({ seen: 55 });
+      expect(old.seen).toBe(55);
+      expect(old).not.toHaveProperty("since");
+      const none = viewOf();
+      expect(none).not.toHaveProperty("seen");
+      expect(none).not.toHaveProperty("since");
+    });
+
+    it("says since when and in how many reviews", () => {
+      expect(jamLine(viewOf({ seen: 55, since: noon }))).toContain("1 traba · máquina · desde el 2026-12-02, 55 revisiones seguidas · qué falta:");
+    });
+
+    it("says only how many reviews without a date", () => {
+      const text = jamLine(viewOf({ seen: 55 }));
+      expect(text).toContain("máquina · 55 revisiones seguidas · qué falta:");
+      expect(text).not.toContain("desde el");
+    });
+
+    it("uses the local day near midnight", () => {
+      // One end of the day falls on another UTC day on any machine outside UTC.
+      expect(jamLine(viewOf({ seen: 2, since: new Date(2026, 11, 2, 23, 30).toISOString() }))).toContain("desde el 2026-12-02,");
+      expect(jamLine(viewOf({ seen: 2, since: new Date(2026, 11, 2, 0, 30).toISOString() }))).toContain("desde el 2026-12-02,");
+    });
+
+    it("reads as before on its first review", () => {
+      const text = jamLine(viewOf({ seen: 1, since: noon }));
+      expect(text).toBe(jamLine(viewOf()));
+      expect(text).toBe("tienda · Checks de android rotos · 1 traba · máquina · qué falta: Revisá el workflow · lo tiene que hacer: vos");
+    });
+
+    it("says the same in status, panel, control room and briefing", async () => {
+      const ctx = diagnosed([cause({ kind: "machine", jams: ["box"], seen: 2, since: noon })]);
+      const streak = "desde el 2026-12-02, 2 revisiones seguidas";
+      const s = factoryStatus(ctx);
+      expect(formatStatus(s)).toContain(streak);
+      expect(overviewPage(s, ["tienda"], "nonce")).toContain(streak);
+      expect(controlRoomView(ctx, at(3)).alerts.find((a) => a.kind === "jam")!.text).toContain(streak);
+      expect((await briefing(ctx)).body).toContain(streak);
+    });
   });
 
   it("is in the panel's overview", () => {

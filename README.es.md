@@ -1356,7 +1356,7 @@ zero destrabar [line]     # el destrabador ahora, para una línea o para todas
 zero reintentar <job>     # un trabajo fallido vuelve a la cola desde su checkpoint, o un pull request en conflicto vuelve a la línea
 ```
 
-Ves las causas bajo `Trabas:` en `zero status` (y `zero_status` en el chat) y en el resumen del panel, una por renglón con su tipo, cuántas trabas agrupa y su trabajo o propuesta abierta o qué hacer; en el informe diario bajo `## Trabas`; y el informe mensual de cada línea tiene una sección "Trabas" con lo que solo vos podés resolver.
+Ves las causas bajo `Trabas:` en `zero status` (y `zero_status` en el chat) y en el resumen del panel, una por renglón con su tipo, cuántas trabas agrupa, desde cuándo se repite si ya se vio en dos revisiones seguidas o más, y su trabajo o propuesta abierta o qué hacer; en el informe diario bajo `## Trabas`; y el informe mensual de cada línea tiene una sección "Trabas" con lo que solo vos podés resolver.
 
 ## Catálogo de agentes
 

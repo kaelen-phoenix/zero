@@ -1,6 +1,6 @@
 import { BILLING_SERVICES, MISSING_TEXT, type BillingRecord, type BillingService } from "./billing/records.js";
 import { scrubLocal } from "./line/research.js";
-import { JAM_KIND_TEXT } from "./format.js";
+import { JAM_KIND_TEXT, localDay } from "./format.js";
 import type { Cause } from "./line/unjam.js";
 import { esc } from "./panel/html.js";
 import type { Job, SpanRow } from "./state/store.js";
@@ -104,11 +104,6 @@ export function previousMonth(now: Date): string {
   const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}`;
 }
-
-const localDay = (iso: string) => {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-};
 
 const monthName = (month: string) => `${MONTHS[Number(month.slice(5)) - 1]} de ${month.slice(0, 4)}`;
 

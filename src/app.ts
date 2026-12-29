@@ -731,6 +731,10 @@ export interface JamView {
   todo?: string;
   /** Who has to do the `todo`. */
   who?: NonNullable<Cause["who"]>;
+  /** Consecutive diagnoses it appeared in. */
+  seen?: number;
+  /** When the first of them was made; absent when zero did not store it. */
+  since?: string;
   /** When the line was diagnosed. */
   at: string;
 }
@@ -764,6 +768,8 @@ export function jamViews(ctx: FactoryContext): JamView[] {
         ...(proposal?.status === "pending" && { proposal: proposal.id }),
         ...(c.todo && { todo: c.todo }),
         ...(c.todo && { who: c.who ?? "owner" }),
+        ...(c.seen !== undefined && { seen: c.seen }),
+        ...(c.since && { since: c.since }),
         at: diagnosis.at,
       };
     });
