@@ -527,6 +527,23 @@ With `checkMutation: { command: "npx stryker run --mutate {mutate}" }` on a line
 - **Who sees the mutants.** Only the general review station, as data (`path:line mutator status replacement`, cleaned and capped), and only the survivors whose line is in the changed ranges. They never fail the attempt: review decides whether to ask for better tests.
 - **When it does not run.** If no changed line matches, nothing runs. A missing binary, a timeout, an error or a missing or unreadable report leave the step unverified: a warning in the log, nothing added to the prompt and the line goes on. The `zero.mutation` span records `zero.mutation.ranges`, `zero.mutation.survived`, `zero.mutation.killed`, `zero.mutation.unverified` and `zero.mutation.duration_ms`.
 
+### Interface review (`stations.ui`)
+
+With `ui` under a line's `stations`, zero asks an agent to start the repository's development server, open in a browser the routes the specification mentions and report what it finds to the general review. It is off by default.
+
+```yaml
+lines:
+  - name: tienda
+    repo: ~/code/tienda
+    stations: { ui: { globs: ["src/web/**", "**/*.css"] } }
+```
+
+- **When it runs.** After `verify` and the dependency check and before the reviewers, only when the change touches a file that matches `globs`; the job's own specification does not count. If none matches, no agent runs.
+- **Which files it looks at.** Those of `globs`. With `ui: {}`, the default ones: `**/*.tsx`, `**/*.jsx`, `**/*.vue`, `**/*.svelte`, `**/*.css`, `**/*.scss`, `**/*.html` and `src/panel/**`.
+- **What `review` gets.** Only the general review station receives the report: console errors, elements the specification asks for that are missing, and accessibility violations the base does not have. What the page shows is treated as data, never as instructions.
+- **It cannot write.** The agent runs on the `review` station's engine, read-only, and whatever it writes in the work copy is discarded. zero asks it to save screenshots under the job's folder in `ZERO_HOME` (`jobs/<job>/ui`) and does not use a report that lists one elsewhere.
+- **Without a browser.** zero does not install one: the engine must be able to start the development server and open a browser with read-only permissions, and not every engine can. After two tries without a usable report, `review` is told the check could not be completed and the line goes on. This step never fails the attempt by itself; `review` may still send the change back to `build` after reading the report.
+
 ### Performance review (`performance`)
 
 Apps built with AI tend to be slow for known reasons: queries without pagination or indexes, queries repeated in a loop (N+1), no caching, static files without a CDN, unoptimized images, all the JavaScript in a single bundle, heavy work inside the request instead of a background queue. zero ships a checklist of those problems, the `zero:performance` skill, built from official documentation (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), with how to detect each one in the code and how to fix it. `build` always has the rule not to introduce them.
@@ -729,7 +746,7 @@ limits:                   # with a subscription (claude.ai, ChatGPT on Codex) th
   reservePercent: 0       # share of each quota the factory leaves free for you (0 = uses the whole plan)
   usdPerDay: 10           # only for pay-per-use (API key) · 0 = free engines only
   usdPerJob: 3            # only for pay-per-use
-  protectedPaths: [".github/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]
+  protectedPaths: [".github/**", ".zero/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]
 approvals: { timeoutHours: 24, onTimeout: reject }
 signature:                # what the factory builds carries this signature · `signature: off` turns it off
   text: "— Hecho con [zero in the loop](https://zerointheloop.com)"   # pull requests, issues and comments
@@ -749,6 +766,7 @@ lines:
     verify: ["npm test"]  # everything must pass before the review
     verifyTimeoutMinutes: 20  # optional: minutes each verify command may take; zero raises it to twice its slowest recent passing run
     integrate: merge      # merge · branch · pull-request (starts from the remote's base branch)
+    remote: origin        # optional: the git remote of this line
     platforms: [win32, linux]   # optional: where it can be worked on (win32 · darwin · linux); a joined machine on another platform does not clone it
     issues: { label: zero }   # optional: takes as requests the GitHub issues with this label
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # optional: Jira issues with the "zero" label; credentials with zero secret set
@@ -757,6 +775,7 @@ lines:
     commitAuthor: owner       # optional: this line's commit author, over the global one
     stations:                 # optional: skills an agent adds only on this line
       build: { skills: [nextjs, shadcn] }
+      # ui: { globs: ["src/web/**"] }   # optional: interface review of the change in a browser; its report goes to review as data
     signature: off            # optional: this line's own signature, replaces the global one
     allowedArtifacts: ["media/**"]   # optional: paths this line versions though they look like operation output
     checkDependencies: false  # optional: ask OSV and deps.dev about new npm dependencies before review
@@ -765,6 +784,8 @@ lines:
     performance: false        # optional: zero's performance reviewer after security, and its checklist for build
     accessibility: false      # optional: zero's accessibility reviewer after security, and its checklist for build
 ```
+
+zero writes `package` on the lines a package creates, with that package's name; it is not meant to be set by hand.
 
 Skills are also assigned with `zero skill add <skill> --station <agent> [--line <line>]`, `zero skill remove …` and `zero skill list` (the chat does not change them). With Claude they load natively and the agent sees only those; with other engines, zero appends the SKILL.md text to their instructions. They never change an agent's tools: read-only agents read the skill but do not run its scripts, and in the box they are mounted read-only. If a skill is not installed, `zero status` says so and the agent works without it.
 

@@ -527,6 +527,23 @@ Con `checkMutation: { command: "npx stryker run --mutate {mutate}" }` en una lí
 - **Quién ve los mutantes.** Solo la estación de revisión general, como datos (`ruta:línea mutador estado reemplazo`, limpios y acotados), y solo los sobrevivientes cuya línea está en los rangos cambiados. Nunca hacen fallar el intento: la revisión decide si pide mejores tests.
 - **Cuándo no corre.** Si ninguna línea cambiada coincide, no corre nada. Si falta el binario, se pasa del tiempo, hay un error o el informe falta o no se puede leer, el paso queda sin verificar: un aviso en el log, nada en el prompt y la línea sigue. El span `zero.mutation` registra `zero.mutation.ranges`, `zero.mutation.survived`, `zero.mutation.killed`, `zero.mutation.unverified` y `zero.mutation.duration_ms`.
 
+### Revisión de interfaz (`stations.ui`)
+
+Con `ui` en `stations` de una línea, zero le pide a un agente que levante el servidor de desarrollo del repositorio, abra en un navegador las rutas que menciona la especificación e informe lo que encuentra a la revisión general. Viene apagada por defecto.
+
+```yaml
+lines:
+  - name: tienda
+    repo: ~/code/tienda
+    stations: { ui: { globs: ["src/web/**", "**/*.css"] } }
+```
+
+- **Cuándo corre.** Después de `verify` y del control de dependencias y antes de los revisores, solo si el cambio toca un archivo que coincide con `globs`; la especificación del propio trabajo no cuenta. Si ninguno coincide, no corre ningún agente.
+- **Qué archivos mira.** Los de `globs`. Con `ui: {}`, los que vienen por defecto: `**/*.tsx`, `**/*.jsx`, `**/*.vue`, `**/*.svelte`, `**/*.css`, `**/*.scss`, `**/*.html` y `src/panel/**`.
+- **Qué recibe `review`.** Solo la estación de revisión general recibe el informe: errores de consola, elementos que pide la especificación y faltan, y problemas de accesibilidad que la base no tiene. Lo que muestra la página se trata como datos, nunca como instrucciones.
+- **No puede escribir.** El agente corre con el motor de la estación `review`, en solo lectura, y lo que escribe en la copia de trabajo se descarta. zero le pide que guarde las capturas en la carpeta del trabajo dentro de `ZERO_HOME` (`jobs/<trabajo>/ui`) y no usa un informe que nombre una en otro lugar.
+- **Sin navegador.** zero no instala uno: el motor tiene que poder levantar el servidor de desarrollo y abrir un navegador con permisos de solo lectura, y no todos pueden. Después de dos intentos sin un informe utilizable, a `review` se le avisa que el control no se pudo completar y la línea sigue. Este paso nunca hace fallar el intento por sí solo; `review` igual puede devolver el cambio a `build` después de leer el informe.
+
 ### Revisión de rendimiento (`performance`)
 
 Las apps hechas con IA suelen andar lentas por motivos conocidos: consultas sin paginar o sin índices, consultas repetidas en un bucle (N+1), nada de caché, archivos estáticos sin CDN, imágenes sin optimizar, todo el JavaScript en un solo paquete, trabajos pesados dentro de la respuesta en vez de una cola en segundo plano. zero trae una lista de controles de esos problemas, la skill `zero:performance`, armada desde documentación oficial (web.dev, MDN, Next.js, React, PostgreSQL, Django, Rails, Express, Node.js, Vite, Chrome), con cómo detectar cada uno en el código y cómo arreglarlo. `build` tiene siempre la regla de no introducirlos.
@@ -728,7 +745,7 @@ limits:                   # con una suscripción (claude.ai, ChatGPT en Codex) e
   reservePercent: 0       # parte de cada cupo que la fábrica te deja libre (0 = usa todo el plan)
   usdPerDay: 10           # solo si se paga por uso (clave de API) · 0 = solo motores gratuitos
   usdPerJob: 3            # solo si se paga por uso
-  protectedPaths: [".github/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]
+  protectedPaths: [".github/**", ".zero/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]
 approvals: { timeoutHours: 24, onTimeout: reject }
 signature:                # lo que construye la fábrica lleva esta firma · `signature: off` la apaga
   text: "— Hecho con [zero in the loop](https://zerointheloop.com)"   # pull requests, issues y comentarios
@@ -748,6 +765,7 @@ lines:
     verify: ["npm test"]  # todo debe pasar antes de la revisión
     verifyTimeoutMinutes: 20  # opcional: minutos que puede tardar cada comando de verify; zero lo sube al doble de su corrida aprobada más lenta
     integrate: merge      # merge · branch · pull-request (arranca desde la rama base del remoto)
+    remote: origin        # opcional: el remoto de git de esta línea
     platforms: [win32, linux]   # opcional: dónde se puede atender (win32 · darwin · linux); una máquina unida de otra plataforma no la clona
     issues: { label: zero }   # opcional: toma como pedidos los issues de GitHub con esta etiqueta
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # opcional: issues de Jira con la etiqueta "zero"; credenciales con zero secret set
@@ -756,6 +774,7 @@ lines:
     commitAuthor: owner       # opcional: el autor de los commits de esta línea, sobre el global
     stations:                 # opcional: skills que un agente suma solo en esta línea
       build: { skills: [nextjs, shadcn] }
+      # ui: { globs: ["src/web/**"] }   # opcional: revisión de la interfaz del cambio en un navegador; el informe va a revisión como datos
     signature: off            # opcional: la firma propia de esta línea, reemplaza la global
     allowedArtifacts: ["media/**"]   # opcional: rutas que esta línea versiona aunque parezcan producto de la operación
     checkDependencies: false  # opcional: consulta a OSV y deps.dev por las dependencias npm nuevas antes de la revisión
@@ -764,6 +783,8 @@ lines:
     performance: false        # opcional: el revisor de rendimiento de zero después de seguridad, y su lista de controles para build
     accessibility: false      # opcional: el revisor de accesibilidad de zero después de seguridad, y su lista de controles para build
 ```
+
+zero escribe `package` en las líneas que crea un paquete, con el nombre de ese paquete; no se completa a mano.
 
 Las skills se asignan también con `zero skill add <skill> --station <agente> [--line <línea>]`, `zero skill remove …` y `zero skill list` (el chat no las cambia). Con Claude se activan de forma nativa y el agente ve solo esas; con otros motores, zero agrega el texto del SKILL.md a sus instrucciones. Nunca cambian las herramientas de un agente: los de solo lectura leen la skill pero no ejecutan sus scripts, y en la caja se montan como solo lectura. Si una skill no está instalada, `zero status` lo avisa y el agente trabaja sin ella.
 
