@@ -2,7 +2,10 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { FactorySchema, LineSchema } from "../src/config.js";
 import { packagesPass, scheduledPass } from "../src/line/packages.js";
+import { DEFAULT_UI_GLOBS } from "../src/line/ui.js";
 import { SecretStore, memoryKeyring } from "../src/keychain.js";
 import { factoryConfig } from "../src/packages.js";
 import { TabDataSchema } from "../src/package-tabs.js";
@@ -36,6 +39,29 @@ function section(text: string, heading: string): string {
   const lines = text.split("\n").slice(start + 1);
   const end = lines.findIndex((l) => /^## /.test(l));
   return lines.slice(0, end === -1 ? undefined : end).join("\n");
+}
+
+/** A subsection's own text, up to the next heading. */
+const subsection = (text: string, heading: string) => section(text, heading).split(/^### /m)[0]!;
+
+/** The text outside the fenced blocks. */
+const prose = (text: string) => text.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, "");
+
+/**
+ * The keys a README documents nowhere: neither as `key:` in a yaml block (a line commented out whole counts; trailing
+ * comments and double-quoted strings do not) nor in inline code as the key, the end of a dotted path or `key:`.
+ */
+function undocumented(text: string, keys: string[]): string[] {
+  const yaml = blocks(text)
+    .filter((b) => b.info === "yaml")
+    .map((b) => normalize(b.body.replace(/^(\s*)# ?/gm, "$1")))
+    .join("\n");
+  const inline = [...prose(text).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!);
+  return keys.filter((key) => {
+    const asKey = new RegExp(`(?<![\\w.-])${key}:(?=\\s|$)`, "m");
+    const asPath = new RegExp(`^(?:[\\w-]+\\.)*${key}$`);
+    return !asKey.test(yaml) && !inline.some((code) => asPath.test(code) || asKey.test(code));
+  });
 }
 
 function markdownFiles(dir: string): string[] {
@@ -313,10 +339,11 @@ describe("documentation up to date", () => {
     expect(read("agents/research.md")).not.toContain("community");
   });
 
-  it("shows .agents/** in the protected paths example of both READMEs", () => {
+  it("shows the default protected paths in the example of both READMEs", () => {
     // normalize drops double-quoted strings, so the block comparison above cannot see this line.
-    const line = '  protectedPaths: [".github/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]';
+    const line = '  protectedPaths: [".github/**", ".zero/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]';
     for (const text of [en, es]) expect(text.split("\n")).toContain(line);
+    expect((parse(line) as { protectedPaths: string[] }).protectedPaths).toEqual(FactorySchema.parse({}).limits.protectedPaths);
   });
 
   it("starts Getting started with the one-step installer and keeps the clone as the manual way", () => {
@@ -342,6 +369,93 @@ describe("documentation up to date", () => {
     }
     expect(section(en, "## Next steps")).not.toMatch(/installer/i);
     expect(section(es, "## Próximas etapas")).not.toMatch(/instalador/i);
+  });
+});
+
+describe("line options", () => {
+  const FACTORY = [["README.md", en, "## The factory ("], ["README.es.md", es, "## La fábrica ("]] as const;
+  const options = [...Object.keys(LineSchema.shape), ...Object.keys(LineSchema.shape.stations.unwrap().shape)];
+
+  it.each(FACTORY)("are all documented in %s", (file, text) => {
+    expect(options).toEqual(expect.arrayContaining(["repo", "stations", "ui"]));
+    expect(undocumented(text, options), `line options missing in ${file}`).toEqual([]);
+  });
+
+  it("reports an option no README names", () => {
+    for (const text of [en, es]) expect(undocumented(text, ["repo", "inventedOption"])).toEqual(["inventedOption"]);
+  });
+
+  it("does not take a partial match for an option", () => {
+    expect(undocumented("Run `zero package list`, see `package.json` and `package:hello/note`.", ["package"])).toEqual(["package"]);
+    expect(undocumented('```yaml\nrepo: "package: x"   # package: y\n```', ["package"])).toEqual(["package"]);
+  });
+
+  it("takes options commented out in the yaml, dotted paths and inline `key:`", () => {
+    expect(undocumented("```yaml\nlines:\n  - name: a\n    # jira: { ... }\n```", ["jira"])).toEqual([]);
+    expect(undocumented("Set `stations.ui` or `integrate: merge`.", ["ui", "integrate"])).toEqual([]);
+  });
+
+  it.each(FACTORY)("include remote and package in the factory file section of %s", (_file, text, heading) => {
+    const part = subsection(text, heading);
+    const example = blocks(part).find((b) => b.info === "yaml")!.body;
+    expect(example.slice(example.indexOf("\nlines:"))).toContain("    remote: origin");
+    expect((parse(example) as { lines: { remote: string }[] }).lines[0]!.remote).toBe(LineSchema.parse({ name: "a", repo: "a" }).remote);
+    expect(prose(part)).toContain("`package`");
+  });
+
+  it("keep each comment of src/config.ts above its declaration", () => {
+    const lines = read("src/config.ts").split("\n");
+    for (const [declaration, comment] of [
+      ["const ResearchLineSchema", "/** Research also names"],
+      ["const UiLineSchema", "/** The ui station:"],
+      ["export const DEFAULT_MUTATION_GLOBS", "/** What the mutation check mutates"],
+      ["export const LINE_PLATFORMS", "/** The platforms a line may say"],
+    ] as const) {
+      const at = lines.findIndex((l) => l.startsWith(declaration));
+      expect(at, declaration).toBeGreaterThan(0);
+      expect(lines[at - 1]!.startsWith(comment), `${declaration}: ${lines[at - 1]}`).toBe(true);
+    }
+  });
+});
+
+describe("interface review (stations.ui)", () => {
+  const SECTIONS = [[en, "### Interface review (`stations.ui`)"], [es, "### Revisión de interfaz (`stations.ui`)"]] as const;
+
+  it("sits between checkMutation and performance in both", () => {
+    for (const [text] of SECTIONS) {
+      const headings = prose(text).split("\n").filter((l) => /^###? /.test(l));
+      const at = headings.findIndex((h) => h.includes("(`stations.ui`)"));
+      expect(headings[at - 1]).toContain("(`checkMutation`)");
+      expect(headings[at]).toMatch(/^### /);
+      expect(headings[at + 1]).toContain("(`performance`)");
+    }
+  });
+
+  it("has the same valid example in both", () => {
+    const examples = SECTIONS.map(([text, heading]) => blocks(subsection(text, heading)).filter((b) => b.info === "yaml").map((b) => b.body));
+    // Compared raw: normalize would drop the globs.
+    expect(examples[0]).toEqual(examples[1]);
+    const example = examples[0]!.find((b) => b.includes("stations: { ui: { globs: ["))!;
+    expect(example).toBeDefined();
+    const { lines } = parse(example) as { lines: { stations: unknown }[] };
+    expect(LineSchema.shape.stations.parse(lines[0]!.stations)!.ui!.globs!.length).toBeGreaterThan(0);
+  });
+
+  it("lists every default pattern in both", () => {
+    for (const [text, heading] of SECTIONS) {
+      const part = subsection(text, heading);
+      expect(DEFAULT_UI_GLOBS.filter((g) => !part.includes(`\`${g}\``)), heading).toEqual([]);
+    }
+  });
+
+  it("says when it runs, what review gets, its guarantees and its limits in each language", () => {
+    for (const [[text, heading], words] of [
+      [SECTIONS[0], ["off by default", "console errors", "accessibility", "never as instructions", "discarded", "does not install", "browser", "read-only", "two tries", "never fails the attempt"]],
+      [SECTIONS[1], ["apagada por defecto", "errores de consola", "accesibilidad", "nunca como instrucciones", "se descarta", "no instala", "navegador", "solo lectura", "dos intentos", "nunca hace fallar el intento"]],
+    ] as const) {
+      const part = subsection(text, heading);
+      for (const word of ["`ui: {}`", "verify", "review", "ZERO_HOME", ...words]) expect(part, word).toContain(word);
+    }
   });
 });
 
@@ -373,8 +487,6 @@ describe("install with Docker", () => {
 });
 
 describe("several machines and a Linux machine in the cloud", () => {
-  /** A subsection's own text, up to the next heading. */
-  const subsection = (text: string, heading: string) => section(text, heading).split(/^### /m)[0]!;
   const machines = [subsection(en, "### Several machines"), subsection(es, "### Varias máquinas")];
   const linux = [subsection(en, "### Linux machine in the cloud"), subsection(es, "### Máquina Linux en la nube")];
 

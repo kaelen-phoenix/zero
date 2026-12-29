@@ -35,13 +35,13 @@ const stationSchema = (defaults: { maxTurns: number; timeoutMinutes: number }) =
 /** Skills a line adds to an agent, on top of the global ones. */
 const LineSkillsSchema = z.object({ skills: z.array(z.string().min(1)).default([]) }).strict();
 
-/** Research also names which of its skills are business ones; names not in `skills` are ignored, so a removed skill never breaks the file. */
-/** The ui station: opt-in per line; it runs only when the change touches files matching `globs` (absent: the default interface files). */
 /** What the mutation check mutates when a line does not say: JavaScript and TypeScript sources. */
 export const DEFAULT_MUTATION_GLOBS: readonly string[] = ["**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"];
 
+/** The ui station: opt-in per line; it runs only when the change touches files matching `globs` (absent: the default interface files). */
 const UiLineSchema = z.object({ globs: z.array(z.string().min(1)).min(1).optional() }).strict();
 
+/** Research also names which of its skills are business ones; names not in `skills` are ignored, so a removed skill never breaks the file. */
 const ResearchLineSchema = z.object({ skills: z.array(z.string().min(1)).default([]), business: z.array(z.string().min(1)).default([]) }).strict();
 
 /** `propose`: proposals wait for the owner; `build`: built but left unintegrated; `auto`: built and integrated. */
@@ -339,13 +339,13 @@ const JiraSiteSchema = z
   }, "an https address with no credentials or path, such as https://acme.atlassian.net")
   .transform((raw) => new URL(raw).origin);
 
-/** The platforms a line may say it runs on. */
 /** An archived line: only its name is read; the rest of its keys are kept as they were, for `zero line restore`. */
 export const ArchivedLineSchema = z.looseObject({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "use lowercase letters, digits and dashes"),
   repo: z.string().optional(),
 });
 
+/** The platforms a line may say it runs on. */
 export const LINE_PLATFORMS = ["win32", "darwin", "linux"] as const;
 
 export const LineSchema = z.object({
