@@ -1,6 +1,7 @@
 import { availableParallelism, freemem, totalmem } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
 import { withoutProxyWarning } from "./src/box/run.js";
+import FailedNames from "./test/failed-names.js";
 import { readCgroupCpuQuota, testWorkers } from "./test/workers.js";
 
 export default defineConfig({
@@ -14,6 +15,8 @@ export default defineConfig({
     testTimeout: 120_000,
     // zero's verify keeps only the tail of the output, and the logs of passing tests pushed the names of failed tests out of it.
     silent: "passed-only",
+    // The failures go to stderr and may land before that tail: their names are repeated at the end of stdout.
+    reporters: [...configDefaults.reporters, new FailedNames()],
     // Capped by CPUs, free memory and total memory, or fixed by ZERO_TEST_WORKERS: see test/workers.ts for why.
     maxWorkers: testWorkers({
       cpus: availableParallelism(),

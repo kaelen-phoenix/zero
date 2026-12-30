@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import config from "../vitest.config.js";
+import FailedNames from "./failed-names.js";
 
 const vitestCli = fileURLToPath(new URL("../node_modules/vitest/vitest.mjs", import.meta.url));
+const failedNames = fileURLToPath(new URL("./failed-names.ts", import.meta.url));
 
 // The markers are joined at run time, so the code frame of the failure cannot print them from the source.
 const fixture = `
@@ -19,10 +21,10 @@ it("the failing case", () => {
 });
 `;
 
-function run(args: string[]): Promise<{ code: number; output: string }> {
+function run(args: string[]): Promise<{ code: number; stdout: string; output: string }> {
   return new Promise((resolve) => {
     execFile(process.execPath, args, { env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined } }, (error, stdout, stderr) => {
-      resolve({ code: error ? Number(error.code) : 0, output: stdout + stderr });
+      resolve({ code: error ? Number(error.code) : 0, stdout, output: stdout + stderr });
     });
   });
 }
@@ -47,5 +49,18 @@ describe("console output of the test run", () => {
     expect(output).toContain("the failing case");
     expect(output).not.toContain("marker-of-passing");
     expect(code).not.toBe(0);
+  });
+
+  // Vitest reports failures on stderr, which verify may read before the end of stdout: the names are repeated there.
+  it("ends stdout with the names of what failed", async () => {
+    expect(config.test?.reporters).toEqual(expect.arrayContaining([expect.any(FailedNames)]));
+    dir = mkdtempSync(join(tmpdir(), "zero-test-output-"));
+    writeFileSync(join(dir, "fixture.test.js"), fixture);
+    writeFileSync(join(dir, "broken.test.js"), `import "./missing.js";`);
+    const { stdout } = await run([vitestCli, "run", "--root", dir, "--globals", "--reporter=default", `--reporter=${failedNames}`]);
+    const end = stdout.slice(stdout.indexOf("Test Files"));
+    expect(end).toContain("FAILED fixture.test.js > the failing case");
+    expect(end).toContain("FAILED broken.test.js");
+    expect(end).not.toContain("the passing case");
   });
 });

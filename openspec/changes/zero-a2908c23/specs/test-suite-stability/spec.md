@@ -16,3 +16,10 @@ The repository's test run SHALL print the console output of failing tests and MU
 #### Scenario: A passing test logs and a failing test logs
 - **WHEN** a child Vitest run over a temporary fixture, using the `silent` value read from vitest.config.ts and the default reporter, has one passing test and one failing test that each call console.log with a distinct marker
 - **THEN** the combined stdout and stderr contains the failing test's marker and name, does not contain the passing test's marker, and the exit code is not 0
+
+### Requirement: Failed names at the end of the output
+The repository's test run SHALL end its stdout with the names of the failed tests, and of the files that failed without a failed test, listing at most 30 and the number of the rest.
+
+#### Scenario: A test fails and a file cannot be imported
+- **WHEN** a child Vitest run over a temporary fixture with zero's failed-names reporter has a passing test, a failing test and a file whose import fails
+- **THEN** stdout after the summary names the failing test and the broken file, and not the passing test
