@@ -11,11 +11,11 @@
 
 ## 2. Etapa 2: Conexión autenticada entre paneles
 
-- [ ] 2.1 Crear src/panel/peer.ts: firma HMAC-SHA256 de pedidos y respuestas con etiquetas distintas por sentido, comparación en tiempo constante, ventana de 5 minutos y números de un solo uso (en memoria para lecturas, en kv con limpieza para acciones).
-- [ ] 2.2 Agregar el cliente con conector inyectable: 3 segundos para lecturas, 30 para acciones, sin redirecciones, con tamaño máximo de respuesta y validación estricta.
-- [ ] 2.3 Servir `POST /peer` en src/panel/server.ts antes de las rutas con sesión: 404 sin clave, sin `panelUrl` o con otro Host; 401 con firma inválida; cuerpo limitado; operaciones `status` (el resultado de `ownStatus`) y `job` (detalle y `trace`, limpios y con tope).
-- [ ] 2.4 Rechazar en `job` los trabajos cuya copia que cuenta es de otra máquina (`jobElsewhere`).
-- [ ] 2.5 Pruebas en test/panel-peer.test.ts con dos servidores en 127.0.0.1 y un conector que traduce las direcciones anunciadas: firmas, repetición, Host, impostora y ausencia de claves en capturas y logs.
+- [x] 2.1 Crear src/panel/peer.ts: firma HMAC-SHA256 de pedidos y respuestas con etiquetas distintas por sentido, comparación en tiempo constante, ventana de 5 minutos y números de un solo uso (en memoria para lecturas, en kv con limpieza para acciones).
+- [x] 2.2 Agregar el cliente con conector inyectable: 3 segundos para lecturas, 30 para acciones, sin redirecciones, con tamaño máximo de respuesta y validación estricta.
+- [x] 2.3 Servir `POST /peer` en src/panel/server.ts antes de las rutas con sesión: 404 sin clave, sin `panelUrl` o con otro Host; 401 con firma inválida; cuerpo limitado; operaciones `status` (el resultado de `ownStatus`) y `job` (detalle y `trace`, limpios y con tope).
+- [x] 2.4 Rechazar en `job` los trabajos cuya copia que cuenta es de otra máquina (`jobElsewhere`).
+- [x] 2.5 Pruebas en test/panel-peer.test.ts con dos servidores en 127.0.0.1 y un conector que traduce las direcciones anunciadas: firmas, repetición, Host, impostora y ausencia de claves en capturas y logs.
 
 ## 3. Etapa 3: Vista en vivo de toda la fábrica
 

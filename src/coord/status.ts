@@ -62,28 +62,33 @@ export function ownStatusJob(job: Job): StatusJob {
   };
 }
 
+/** Text fit for another machine: no local paths, no secrets and nothing a terminal obeys. Whole texts first, so a cut never leaves half a secret behind. */
+export function toldText(ctx: Omit<StatusCtx, "store">, line: string, value: string, max = MAX_STATUS_TEXT, control = TEXT_CONTROL): string {
+  const repos = [ctx.config.lines.find((l) => l.name === line)?.repo, ctx.home?.root].filter((r) => r !== undefined);
+  const shown = value.replace(/\r\n?/g, "\n").replace(control, " ");
+  return repos.reduce((out, repo) => scrubLocal(out, { repo }), shown).trim().slice(0, max);
+}
+
+const toldTitle = (ctx: StatusCtx, line: string, value: string) => toldText(ctx, line, value, MAX_STATUS_TITLE, CONTROL);
+
+/** A job as the other machines are told of it, with its texts clean; undefined when it does not fit a record. */
+export function toldJob(ctx: StatusCtx, job: Job): StatusJob | undefined {
+  const title = (value: string) => toldTitle(ctx, job.line, value);
+  const clean = ownStatusJob({ ...job, request: title(job.request), title: job.title && title(job.title) });
+  const { stage, question, reason: why, ...rest } = clean;
+  const reason = why && toldText(ctx, job.line, why, MAX_STATUS_REASON);
+  return statusJob({
+    ...rest,
+    title: clean.title || job.id,
+    ...(stage && { stage: { ...stage, title: title(stage.title) } }),
+    ...(question && { question: { ...question, text: toldText(ctx, job.line, question.text) } }),
+    ...(reason && { reason }),
+  });
+}
+
 /** What this machine tells the others: its jobs, but not those another machine finished, and the proposals that wait. */
 export function ownStatus(ctx: StatusCtx, id: string, now: Date): StatusRecord {
-  const { store, config } = ctx;
-  // No local paths, no secrets and nothing a terminal obeys. Whole texts first, so a cut never leaves half a secret behind.
-  const text = (line: string, value: string, control = TEXT_CONTROL, max = MAX_STATUS_TEXT): string => {
-    const repos = [config.lines.find((l) => l.name === line)?.repo, ctx.home?.root].filter((r) => r !== undefined);
-    const shown = value.replace(/\r\n?/g, "\n").replace(control, " ");
-    return repos.reduce((out, repo) => scrubLocal(out, { repo }), shown).trim().slice(0, max);
-  };
-  const title = (line: string, value: string) => text(line, value, CONTROL, MAX_STATUS_TITLE);
-  const told = (job: Job): StatusJob | undefined => {
-    const clean = ownStatusJob({ ...job, request: title(job.line, job.request), title: job.title && title(job.line, job.title) });
-    const { stage, question, reason: why, ...rest } = clean;
-    const reason = why && text(job.line, why, TEXT_CONTROL, MAX_STATUS_REASON);
-    return statusJob({
-      ...rest,
-      title: clean.title || job.id,
-      ...(stage && { stage: { ...stage, title: title(job.line, stage.title) } }),
-      ...(question && { question: { ...question, text: text(job.line, question.text) } }),
-      ...(reason && { reason }),
-    });
-  };
+  const { store } = ctx;
   const listed = (status: Job["status"]) => store.listJobs({ status: [status], limit: -1 });
   const finished = store
     .finishedSince(new Date(now.getTime() - STATUS_DAYS * 86_400_000))
@@ -93,11 +98,11 @@ export function ownStatus(ctx: StatusCtx, id: string, now: Date): StatusRecord {
   return {
     id,
     at: now.toISOString(),
-    jobs: [...open, ...finished].map(told).filter((j) => j !== undefined).sort(order),
+    jobs: [...open, ...finished].map((j) => toldJob(ctx, j)).filter((j) => j !== undefined).sort(order),
     proposals: store
       .listProposals({ status: ["pending"] })
       .slice(-MAX_STATUS_ITEMS)
-      .map((p) => statusProposal({ ...p, title: title(p.line, p.title) || p.id, why: text(p.line, p.why), change: text(p.line, p.change) }))
+      .map((p) => statusProposal({ ...p, title: toldTitle(ctx, p.line, p.title) || p.id, why: toldText(ctx, p.line, p.why), change: toldText(ctx, p.line, p.change) }))
       .filter((p) => p !== undefined)
       .sort(order),
   };

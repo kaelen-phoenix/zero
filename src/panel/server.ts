@@ -18,7 +18,8 @@ import { guestRun, guestStations, guestUpload, type GuestAnswer } from "./guest-
 import { guestHomePage, guestNotFoundPage, guestNotice, guestTabPage, guestTooLargePage, type GuestMenu } from "./guest-pages.js";
 import { findGuestByCookie, findGuestByKey, guestAccess, guestCookie, recordGuestEvent, touchGuest, type Guest } from "./guests.js";
 import { aboutPage, agentsPage, briefingPage, confirmArchivePage, confirmCatalogPage, confirmMergePage, confirmProjectPage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, factoryJobPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, projectPage, projectResultPage, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type ProjectForm, type StationUploads } from "./html.js";
-import { sessionFor } from "./key.js";
+import { factoryKey, sessionFor } from "./key.js";
+import { createPeerHandler, PEER_PATH } from "./peer.js";
 
 const COOKIE = "zero_panel";
 const MAX_BODY = 64 * 1024;
@@ -206,6 +207,12 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     if (!cached || now() - cached.at > KEY_TTL_MS) cached = { key: opts.key(), at: now() };
     return cached.key;
   };
+  let factory: { key: string | undefined; at: number } | undefined;
+  const currentFactoryKey = () => {
+    if (!factory || now() - factory.at > KEY_TTL_MS) factory = { key: factoryKey(ctx.secrets), at: now() };
+    return factory.key;
+  };
+  const peer = createPeerHandler(ctx, { key: currentFactoryKey, now });
 
   // formTargets: other origins a page's forms may end up at, as the remote chat's approval redirects to the chat.
   const headers = (nonce: string, formTargets: string[] = []) => ({
@@ -718,6 +725,8 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
   const server = createServer((req, res) => {
     let owner = false;
     const answering = async () => {
+      // Another machine of the factory: its signature is what counts, so no session is looked at.
+      if (requestUrl(req).pathname === PEER_PATH) return peer(req, res);
       const visitor = visitorOf(req);
       owner = visitor.owner;
       await handle(req, res, visitor);
