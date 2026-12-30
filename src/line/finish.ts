@@ -2,6 +2,7 @@ import { AGENT_STATIONS, type FactoryConfig } from "../config.js";
 import { log } from "../log.js";
 import { tryGit } from "../shell.js";
 import { recordCleanup } from "./cleanup.js";
+import { dropJobRefs, jobRefsKey } from "./job-refs.js";
 import { readKvJson } from "../state/kv.js";
 import type { MergeState } from "./automerge.js";
 import { FINAL_STATUSES, type Delivery, type Job, type Question, type Store } from "../state/store.js";
@@ -213,6 +214,8 @@ export async function finalizeJob(
   }
   if (refresh) deps.store.deleteKv(prRefreshKey(job.id));
   deps.store.deleteKv(performanceFindingsKey(job.id));
+  if (line) dropJobRefs(line.repo, job.id);
+  deps.store.deleteKv(jobRefsKey(job.id));
 
   const standing = standingApprovalsOf(deps.store, job.id);
   deps.store.deleteKv(standingApprovalsKey(job.id));

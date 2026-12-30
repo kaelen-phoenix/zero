@@ -919,7 +919,8 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
                   })
               : undefined;
           const pushes = coord && machine ? { pushProgress: (j: Job, copy: WorkCopy) => pushProgress({ api: coord, store, machine, repo: line.repo, remote: line.remote, now }, j, copy) } : undefined;
-          const deps = { ...ctx, config: ctx.config, runAgent: agentRunner(ctx.config), box, boxAvailability: availability, ...(holds && { holds }), ...pushes };
+          const mergeApi = opts.merges ?? realMerges(ctx, meter, "merges");
+          const deps = { ...ctx, config: ctx.config, runAgent: agentRunner(ctx.config), mergeApi, box, boxAvailability: availability, ...(holds && { holds }), ...pushes };
           const done = runJob(job.id, deps, controller.signal)
             .then((end) => (coord && machine ? releaseAtEnd(coord, machine, end, controller.signal) : undefined))
             .catch((err) => log.error("job runner crashed", { job: job.id, error: String(err) }))
