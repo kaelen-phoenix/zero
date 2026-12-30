@@ -686,6 +686,24 @@ With `accessibility: true` on a line:
 
 On a line with the option on (or globally, when some line has it on), no other agent may be named `accessibility`.
 
+### Learning from each change (`learning`)
+
+Every pull request the factory opens ends with a `## Para aprender` section, for a person in charge who does not program and wants to learn to read the code. It is short, in Spanish and without unexplained jargon, and it has four parts: which files matter and what each one is for; what each part of the change does, with its `file:line` and how it relates to what you asked for; a single new programming idea, with that same code as the example; and one thing to try or look at. It goes after the rest of the description, which does not change, and before the footer with the cost and the signature.
+
+- **Tied to the change.** zero checks every file and line cited against the diff, drops the ones the change did not touch, and copies the example's code from the commit itself. It cannot check that every sentence is right: that depends on the engine.
+- **On by default, one more call.** It adds one short read-only agent call per pull request (a second one when the first answer cites something wrong), and its cost counts in the job's. Only a new pull request gets it: updating one keeps the original explanation, and lines that integrate with `merge` or `branch` make no call.
+- **It never holds the delivery.** If the explanation fails, no engine is available or too little of the job's budget is left, the pull request opens without the section.
+
+To turn it off on a line, set `learning: false`:
+
+```yaml
+lines:
+  - name: web
+    repo: /path/to/web
+    integrate: pull-request
+    learning: false
+```
+
 ## Browser panel
 
 With the factory running, the panel shows:
@@ -896,6 +914,7 @@ lines:
     # checkMutation: { command: "npx stryker run --mutate {mutate}" }  # optional: mutation testing of the changed lines; survivors go to review as data
     performance: false        # optional: zero's performance reviewer after security, and its checklist for build
     accessibility: false      # optional: zero's accessibility reviewer after security, and its checklist for build
+    learning: true            # optional: a "Para aprender" section in every pull request it opens; one more agent call each, false turns it off
 ```
 
 zero writes `package` on the lines a package creates, with that package's name; it is not meant to be set by hand.

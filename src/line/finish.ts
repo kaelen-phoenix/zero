@@ -63,6 +63,8 @@ function dropRequest(store: Pick<Store, "getKv" | "setKv">, job: Job, at: string
 export const prRefreshKey = (jobId: string) => `pr-refresh:${jobId}`;
 /** The verified findings of zero's performance reviewer that did not block its last passing run: the pull request lists them. */
 export const performanceFindingsKey = (jobId: string) => `performance-findings:${jobId}`;
+/** The `## Para aprender` section made for a commit of the job (`{ head, section }`, empty when it could not be made), so resuming the integration does not ask again. */
+export const learningKey = (jobId: string) => `learning:${jobId}`;
 
 export function prRefresh(store: Pick<Store, "getKv">, jobId: string): PrRefresh | undefined {
   const raw = store.getKv(prRefreshKey(jobId));
@@ -213,6 +215,7 @@ export async function finalizeJob(
   }
   if (refresh) deps.store.deleteKv(prRefreshKey(job.id));
   deps.store.deleteKv(performanceFindingsKey(job.id));
+  deps.store.deleteKv(learningKey(job.id));
 
   const standing = standingApprovalsOf(deps.store, job.id);
   deps.store.deleteKv(standingApprovalsKey(job.id));
