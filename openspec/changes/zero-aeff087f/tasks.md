@@ -2,12 +2,12 @@
 
 ## 1. Etapa 1: Declarar, validar y mostrar dependencias
 
-- [ ] 1.1 Cambio de OpenSpec
-- [ ] 1.2 Campo `after` en el store
-- [ ] 1.3 src/line/after.ts con parseo, validación y ciclos
-- [ ] 1.4 `--despues-de`, `after` en zero_request y rechazo para líneas de otra máquina
-- [ ] 1.5 Mostrar «espera a X» en CLI, chat y panel
-- [ ] 1.6 Tests de pedido, validación y vistas
+- [x] 1.1 Cambio de OpenSpec
+- [x] 1.2 Campo `after` en el store
+- [x] 1.3 src/line/after.ts con parseo, validación y ciclos
+- [x] 1.4 `--despues-de`, `after` en zero_request y rechazo para líneas de otra máquina
+- [x] 1.5 Mostrar «espera a X» en CLI, chat y panel
+- [x] 1.6 Tests de pedido, validación y vistas
 
 ## 2. Etapa 2: Respetar el orden y preguntar si se rompe
 
