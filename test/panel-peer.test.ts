@@ -254,11 +254,12 @@ describe("whom to believe", () => {
   });
 
   it("gives up after 3 seconds, also on an answer that never ends", async () => {
-    const started = Date.now();
+    // Monotonic: the wall clock can be stepped back during the wait and make a full timeout look short.
+    const started = performance.now();
     const results = await Promise.all([impostor(() => undefined), impostor((_req, res) => void res.write("{"))]);
     expect(results).toEqual([1, 2].map(() => ({ ok: false, kind: "unreachable" })));
-    expect(Date.now() - started).toBeGreaterThanOrEqual(2_900);
-    expect(Date.now() - started).toBeLessThan(4_900);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(2_900);
+    expect(performance.now() - started).toBeLessThan(4_900);
   });
 
   it("sends nothing without a key, or to an address that is not private", async () => {
