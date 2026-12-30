@@ -1,4 +1,4 @@
-import type { Adoption, DaemonInfo, DeployView, EgressReport, FactoryJob, FactoryProposal, FactoryStatus, GuestInvitationResult, JobMachine, MachineLink, SelfUpdateStatus, LineAgentList, OnDemandRun, PackageList, PackageView, PendingRemoteAction, ProposalOutcome, RemoteChatView, RequestResult, RequestSent, ShutdownResult, SkillList } from "./app.js";
+import type { Adoption, DaemonInfo, DeployView, EgressReport, FactoryJob, FactoryProposal, FactoryStatus, GuestInvitationResult, JobMachine, MachineLink, SelfUpdateStatus, LineAgentList, OnDemandRun, PackageList, PackageView, PendingRemoteAction, ProposalOutcome, RetryOutcome, RemoteChatView, RequestResult, RequestSent, ShutdownResult, SkillList } from "./app.js";
 import type { PackageProblem } from "./config.js";
 import type { SkillProblem } from "./skills.js";
 import { pausedText, resetTime, type BudgetState } from "./budget.js";
@@ -157,6 +157,10 @@ export function formatDiscard(r: DiscardOutcome): string {
     ...r.problems.map((p) => `Problema: ${p}`),
   ].join("\n");
 }
+
+/** What retrying a job did, for the CLI and the panel. */
+export const formatRetry = (r: RetryOutcome): string =>
+  r.kind === "queued" ? `El trabajo ${r.job.id} volvió a la cola desde su checkpoint (${r.job.checkpoint}).` : `El trabajo ${r.job.id} tiene sus intentos de nuevo: la fábrica volverá a actualizar su pull request con la rama base.`;
 
 /** One line per pull request of `zero actualizar-pr`. */
 export function formatAdoptions(list: Adoption[]): string {

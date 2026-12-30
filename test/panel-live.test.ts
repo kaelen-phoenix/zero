@@ -105,7 +105,7 @@ describe("the whole factory live", () => {
     expect(web.dialed).toHaveLength(2);
   });
 
-  it("shows another machine's proposals and questions live, and takes an answer zero-coord knows nothing of yet", async () => {
+  it("shows another machine's proposals and questions live, and takes what is decided on them before zero-coord knows of either", async () => {
     const { coord, a, b, web } = await pair();
     const { job } = requestWork(a, { text: "Con pregunta" });
     askOwner(a, a.store.getJob(job.id)!, { kind: "spec-ready", text: "¿Sigo?" });
@@ -113,13 +113,12 @@ describe("the whole factory live", () => {
     expect((await web.get("/proposals")).html).toContain("Cubrir egress");
     expect((await web.get("/")).html).toContain("¿Sigo?");
     const r = await web.post(`/job/${job.id}/answer`, { decision: "approve" });
-    expect(decodeURIComponent(r.headers.get("location")!)).toContain("en la máquina pc-a");
+    expect(decodeURIComponent(r.headers.get("location")!)).toContain(`Aprobado: el trabajo ${job.id} sigue.`);
     await web.post(`/proposals/${proposal.id}/reject`, {});
-    // B's pass runs a minute later, before A published either: nothing there denies them.
+    // B's pass runs a minute later, before A published either: nothing there denies it.
     web.clock.skew = 60_000;
     await passes(coord, b);
-    const { askedAt } = a.store.getJob(job.id)!.question!;
-    expect(coord.refs.has(decisionRef({ job: job.id, askedAt }))).toBe(true);
+    expect(coord.refs.has(decisionRef({ proposal: proposal.id }))).toBe(true);
     await passes(coord, a);
     expect(a.store.getJob(job.id)).toMatchObject({ status: "queued", approvals: { spec: true } });
     expect(a.store.getProposal(proposal.id)?.status).toBe("rejected");
@@ -229,6 +228,7 @@ describe("the state kept of each machine", () => {
         return { ok: true, result: { id: m.id, at, jobs: [], proposals: [] } };
       },
       job: async () => ({ ok: false, kind: "unreachable" }),
+      act: async () => ({ ok: false, kind: "unreachable" }),
     };
     return { a, b, clock, asked, wait, live: createLiveFactory(b, client, { key: () => KEY, now: () => clock.now }) };
   }

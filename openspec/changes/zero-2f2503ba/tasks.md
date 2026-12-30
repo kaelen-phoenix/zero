@@ -29,12 +29,12 @@
 
 ## 4. Etapa 4: Acciones en la máquina dueña
 
-- [ ] 4.1 Agregar la operación de acción a `/peer`: responder (con `askedAt`), reintentar, descartar y detener, llamando a `answer`, `retryJob`, `discardJob` con `PanelOptions.merges` y `stop`, tras comprobar con `jobElsewhere` que la copia local es la que cuenta.
-- [ ] 4.2 Crear en app.ts las operaciones que eligen entre ejecutar en local, enviar a la máquina conectada o tratarla como sin conexión, y usarlas en `/job/<id>/*` y `/requests/<id>/*`, incluida la confirmación de detener para trabajos remotos.
-- [ ] 4.3 Agregar la ruta y el botón `/job/<id>/retry` para trabajos locales y remotos.
-- [ ] 4.4 Con la máquina sin conexión, o si se corta una respuesta, usar la cola de `answerAnywhere`; mostrar las otras tres acciones deshabilitadas con el motivo y rechazarlas también en el servidor.
-- [ ] 4.5 Ante un corte en reintentar, descartar o detener, decir que el resultado es desconocido, sin reenviar.
-- [ ] 4.6 Pruebas de cada acción, sus rechazos, la pérdida de dueño, los cortes, la repetición y la cola.
+- [x] 4.1 Agregar la operación de acción a `/peer`: responder (con `askedAt`), reintentar, descartar y detener, llamando a `answer`, `retryJob`, `discardJob` con `PanelOptions.merges` y `stop`, tras comprobar con `jobElsewhere` que la copia local es la que cuenta.
+- [x] 4.2 Crear en app.ts las operaciones que eligen entre ejecutar en local, enviar a la máquina conectada o tratarla como sin conexión, y usarlas en `/job/<id>/*` y `/requests/<id>/*`, incluida la confirmación de detener para trabajos remotos.
+- [x] 4.3 Agregar la ruta y el botón `/job/<id>/retry` para trabajos locales y remotos.
+- [x] 4.4 Con la máquina sin conexión, o si se corta una respuesta, usar la cola de `answerAnywhere`; mostrar las otras tres acciones deshabilitadas con el motivo y rechazarlas también en el servidor.
+- [x] 4.5 Ante un corte en reintentar, descartar o detener, decir que el resultado es desconocido, sin reenviar.
+- [x] 4.6 Pruebas de cada acción, sus rechazos, la pérdida de dueño, los cortes, la repetición y la cola.
 
 ## 5. Etapa 5: Preguntas que no vencen por la desconexión
 

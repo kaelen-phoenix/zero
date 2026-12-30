@@ -1,13 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { jobElsewhere, trace, type FactoryContext } from "../app.js";
-import { COORD_ID, MAX_QUEUED_REQUEST, MAX_STATUS_REASON, MAX_STATUS_TEXT, readStatusRecord, statusJob, statusRef, TEXT_CONTROL, type MachineRecord, type StatusJob, type StatusRecord } from "../coord/protocol.js";
+import { actHere, jobElsewhere, trace, type FactoryContext, type JobAction, type MergeApiFactory } from "../app.js";
+import { COORD_ID, MAX_DECISION_NOTE, MAX_QUEUED_REQUEST, MAX_STATUS_REASON, MAX_STATUS_TEXT, readStatusRecord, statusJob, statusRef, TEXT_CONTROL, type MachineRecord, type StatusJob, type StatusRecord } from "../coord/protocol.js";
 import { ownStatus, toldJob, toldText } from "../coord/status.js";
 import { describeDelivery, endedElsewhere } from "../line/finish.js";
 import { machineIdentity } from "../machine.js";
 import { isPrivateUrl } from "../private-url.js";
-import type { Store } from "../state/store.js";
+import type { Job, Store } from "../state/store.js";
 import { factoryKey } from "./key.js";
 
 /**
@@ -24,6 +24,8 @@ export const PEER_ACTION_MS = 30_000;
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_TRACE = 200_000;
+/** What an action did, or why not: a message at the top of the panel, which shows no more. */
+const MAX_ACTION_TEXT = 500;
 
 const HEADER = { from: "x-zero-from", to: "x-zero-to", at: "x-zero-at", nonce: "x-zero-nonce", signature: "x-zero-signature" } as const;
 const NONCE = /^[A-Za-z0-9_-]{22,64}$/;
@@ -86,11 +88,18 @@ export interface PeerJob {
 /** An operation the machine understood and will not do; its message goes back signed. */
 class Refusal extends Error {}
 
-function peerJob(ctx: FactoryContext, id: unknown): PeerJob {
+/** The job asked for, only while this machine's copy is the one that counts. */
+function heldHere(ctx: FactoryContext, id: unknown): Job {
   if (typeof id !== "string" || !COORD_ID.test(id)) throw new Refusal("El pedido no dice qué trabajo.");
   const job = ctx.store.getJob(id);
   if (jobElsewhere(ctx, id) || (job && endedElsewhere(job))) throw new Refusal(`El trabajo ${id} ya no está en esta máquina: lo tiene otra de la fábrica.`);
   if (!job) throw new Refusal(`No existe el trabajo ${id}.`);
+  return job;
+}
+
+function peerJob(ctx: FactoryContext, asked: unknown): PeerJob {
+  const job = heldHere(ctx, asked);
+  const { id } = job;
   const told = toldJob(ctx, job);
   if (!told) throw new Refusal(`El trabajo ${id} no se puede contar a otra máquina.`);
   const text = (value: string, max: number) => toldText(ctx, job.line, value, max);
@@ -102,9 +111,31 @@ function peerJob(ctx: FactoryContext, id: unknown): PeerJob {
   };
 }
 
-function perform(ctx: FactoryContext, self: string, asked: Record<string, unknown>, now: number): unknown {
+/** What is asked of a job, with only the known fields; undefined when it does not read. An answer always says to which question. */
+function readAction(v: Record<string, unknown>): JobAction | undefined {
+  const { action, decision, note, askedAt, reason } = v;
+  if (action === "retry" || action === "stop") return { action };
+  if (action === "discard") return reason === undefined || isTold(reason, MAX_STATUS_REASON) ? { action, reason } : undefined;
+  if (action !== "answer" || (decision !== "approve" && decision !== "reject") || typeof askedAt !== "string") return undefined;
+  return note === undefined || isTold(note, MAX_DECISION_NOTE) ? { action, decision, note, askedAt } : undefined;
+}
+
+/** Does to a job of this machine what its own panel would, with the same refusals. */
+async function peerAct(ctx: FactoryContext, asked: Record<string, unknown>, merges?: MergeApiFactory): Promise<string> {
+  const { id, line } = heldHere(ctx, asked.id);
+  const action = readAction(asked);
+  if (!action) throw new Refusal("El pedido no dice qué hacer con el trabajo.");
+  try {
+    return toldText(ctx, line, await actHere(ctx, id, action, { merges }), MAX_ACTION_TEXT);
+  } catch (err) {
+    throw new Refusal(toldText(ctx, line, err instanceof Error ? err.message : String(err), MAX_ACTION_TEXT));
+  }
+}
+
+async function perform(ctx: FactoryContext, self: string, asked: Record<string, unknown>, now: number, merges?: MergeApiFactory): Promise<unknown> {
   if (asked.op === "status") return ownStatus(ctx, self, new Date(now));
   if (asked.op === "job") return peerJob(ctx, asked.id);
+  if (asked.op === "act") return peerAct(ctx, asked, merges);
   throw new Refusal("Esta máquina no conoce esa operación: actualizá zero.");
 }
 
@@ -128,7 +159,7 @@ function addressedTo(req: IncomingMessage, panelUrl: string): boolean {
 }
 
 /** Answers `/peer`. It never looks at a session: only the signature counts, and without one nothing is told. */
-export function createPeerHandler(ctx: FactoryContext, opts: { key: () => string | undefined; now: () => number }) {
+export function createPeerHandler(ctx: FactoryContext, opts: { key: () => string | undefined; now: () => number; merges?: MergeApiFactory }) {
   const nonces = usedNonces(ctx.store);
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const end = (status: number, body = "", extra: Record<string, string> = {}) => {
@@ -157,7 +188,7 @@ export function createPeerHandler(ctx: FactoryContext, opts: { key: () => string
     if (!nonces.use(e, !READS.has(String(asked?.op)), now)) return end(401);
     let answer: { ok: true; result: unknown } | { ok: false; reason: string };
     try {
-      answer = { ok: true, result: perform(ctx, self, asked ?? {}, now) };
+      answer = { ok: true, result: await perform(ctx, self, asked ?? {}, now, opts.merges) };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       answer = { ok: false, reason: toldText(ctx, "", message, MAX_STATUS_REASON) || "Algo falló en esa máquina." };
@@ -225,12 +256,14 @@ export interface PeerClient {
   status(machine: PeerMachine): Promise<PeerResult<StatusRecord>>;
   /** A job it has, with its trace. */
   job(machine: PeerMachine, id: string): Promise<PeerResult<PeerJob>>;
+  /** Does something to a job it has; gives what it says of it. Without an answer, it may have been done. */
+  act(machine: PeerMachine, id: string, action: JobAction): Promise<PeerResult<string>>;
 }
 
 /** Asks the other machines' panels. It never throws: whatever goes wrong is a `PeerResult`. */
 export function createPeerClient(ctx: Pick<FactoryContext, "store" | "config" | "secrets">, opts: { key?: () => string | undefined; now?: () => number; dial?: PeerDial } = {}): PeerClient {
   const now = opts.now ?? Date.now;
-  async function ask<T>(machine: PeerMachine, asked: { op: string; id?: string }, read: (value: unknown) => T | undefined): Promise<PeerResult<T>> {
+  async function ask<T>(machine: PeerMachine, asked: { op: string; id?: string } & Partial<JobAction>, read: (value: unknown) => T | undefined): Promise<PeerResult<T>> {
     if (!isPrivateUrl(machine.panelUrl)) return { ok: false, kind: "no-address" };
     const key = (opts.key ?? (() => factoryKey(ctx.secrets)))();
     if (!key) return { ok: false, kind: "no-key" };
@@ -256,5 +289,6 @@ export function createPeerClient(ctx: Pick<FactoryContext, "store" | "config" | 
   return {
     status: (machine) => ask(machine, { op: "status" }, (v) => readStatusRecord({ name: statusRef(machine.id), sha: "", data: JSON.stringify(v ?? null) })),
     job: (machine, id) => ask(machine, { op: "job", id }, (v) => readPeerJob(v, id)),
+    act: (machine, id, action) => ask(machine, { ...action, op: "act", id }, (v) => (isTold(v, MAX_STATUS_REASON) ? v : undefined)),
   };
 }

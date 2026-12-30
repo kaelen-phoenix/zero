@@ -17,7 +17,7 @@ import { archiveLine, removeLine, restoreLine } from "./line/archive.js";
 import { discardJob } from "./line/discard.js";
 import { gitCredential, githubToken } from "./line/integrate.js";
 import { runDaemon } from "./daemon.js";
-import { formatAdoptions, formatArchive, formatConnection, formatRemove, formatRestore, formatTrain, formatDiscard, formatDrill, formatEgress, formatGuestLog, formatGuests, formatInvitation, formatJob, formatMerge, formatPendingActions, formatProposalDecision, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
+import { formatAdoptions, formatArchive, formatConnection, formatRemove, formatRestore, formatTrain, formatDiscard, formatRetry, formatDrill, formatEgress, formatGuestLog, formatGuests, formatInvitation, formatJob, formatMerge, formatPendingActions, formatProposalDecision, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
 import { factoryHome } from "./home.js";
 import { addLine, initFactory } from "./init.js";
 import { pauseLine, resumeLine } from "./line-pause.js";
@@ -406,8 +406,7 @@ async function main(argv: string[]): Promise<number> {
       }
       case "reintentar": {
         if (!rest[0]) throw new Error("Indicá el trabajo: zero reintentar <trabajo>");
-        const r = retryJob(ctx, rest[0]);
-        console.log(r.kind === "queued" ? `El trabajo ${r.job.id} volvió a la cola desde su checkpoint (${r.job.checkpoint}).` : `El trabajo ${r.job.id} tiene sus intentos de nuevo: la fábrica volverá a actualizar su pull request con la rama base.`);
+        console.log(formatRetry(retryJob(ctx, rest[0])));
         const started = await ensureDaemon(ctx);
         if (started) console.log("La fábrica estaba apagada: la encendí.");
         return 0;

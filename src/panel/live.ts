@@ -1,4 +1,4 @@
-import type { FactoryContext } from "../app.js";
+import type { FactoryContext, JobAction } from "../app.js";
 import { coordReady, readMachines } from "../coord/pass.js";
 import type { StatusRecord } from "../coord/protocol.js";
 import { machineIdentity } from "../machine.js";
@@ -23,6 +23,8 @@ export interface LiveFactory {
   records(): StatusRecord[];
   /** A job in detail from a machine that is live; undefined, asking nothing, from any other. */
   job(machine: string, id: string): Promise<PeerResult<PeerJob> | undefined>;
+  /** Does something to a job on a machine that is live; undefined, sending nothing, on any other. Never sent twice. */
+  act(machine: string, id: string, action: JobAction): Promise<PeerResult<string> | undefined>;
   /** Whether the last refresh found the factory's key; undefined before the first one. */
   hasKey(): boolean | undefined;
 }
@@ -87,6 +89,15 @@ export function createLiveFactory(ctx: Pick<FactoryContext, "store" | "config">,
       const r = await client.job({ id: machine, panelUrl: h.url }, id);
       // A refusal is that machine answering; anything else is a machine that failed.
       if (!r.ok && r.kind !== "refused") heard.set(machine, { url: h.url, asked: now(), ended: now() });
+      return r;
+    },
+    async act(machine, id, action) {
+      const h = current(machine);
+      if (!h?.record) return undefined;
+      const r = await client.act({ id: machine, panelUrl: h.url }, id, action);
+      // What it told before is old now: the next page asks again.
+      if (r.ok || r.kind === "refused") heard.delete(machine);
+      else heard.set(machine, { url: h.url, asked: now(), ended: now() });
       return r;
     },
     hasKey: () => key,

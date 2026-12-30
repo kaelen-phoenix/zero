@@ -1,12 +1,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answerAnywhere, confirmRemoteAction, createProject, decideProposal, projectPlan, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, setKeepAwake, stop, trace, mergePullRequest, type FactoryContext, type FactoryJob, type MergeApiFactory, type ProjectCreator, type ProjectInput, type RequestResult, type RequestSent } from "../app.js";
+import { actAnywhere, actionProblem, addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, confirmRemoteAction, createProject, decideProposal, projectPlan, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, setKeepAwake, stop, trace, mergePullRequest, type FactoryContext, type FactoryJob, type JobAction, type MergeApiFactory, type ProjectCreator, type ProjectInput, type RequestResult, type RequestSent } from "../app.js";
 import { onSubscription } from "../budget.js";
-import { formatArchive, formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
+import { formatArchive, formatMerge, formatProposalDecision, jobName } from "../format.js";
 import { archiveLine, archiveRefusal } from "../line/archive.js";
 import { readMergeState, type MergeState } from "../line/automerge.js";
-import { discardJob } from "../line/discard.js";
 import { pauseLine, resumeLine } from "../line-pause.js";
 import { log } from "../log.js";
 import { createRemoteMcp, isRemoteMcpPath } from "../mcp/http.js";
@@ -161,13 +160,22 @@ function requestUrl(req: IncomingMessage): URL {
 
 /** The pages with every machine's jobs or proposals, served with a state just asked for. */
 const SHOWS_FACTORY = /^\/(?:requests|proposals|job\/[0-9a-f]{8})?$/;
-/** The answers to what those pages show, which may be something only that state tells yet. */
-const DECIDES_ANYWHERE = /^\/(?:(?:job|requests)\/[0-9a-f]{8}\/answer|proposals\/[0-9a-f]{8}\/(?:approve|reject))$/;
+/** What acts on something of those pages, which may be told only by that state yet. */
+const ACTS_ANYWHERE = /^\/(?:(?:job|requests)\/[0-9a-f]{8}\/(?:answer|retry|discard|stop)|proposals\/[0-9a-f]{8}\/(?:approve|reject))$/;
 
 /** Another machine's job as it just told it; an answer sent from here is still told while its question is the same. */
 function withDetail(away: FactoryJob, { job }: PeerJob): FactoryJob {
   const same = away.note !== undefined && job.question?.askedAt === away.question?.askedAt;
   return { ...job, machine: away.machine, ...(same && { note: away.note }) };
+}
+
+/** What a job's form asks for. Its answer is for the question the page showed. */
+function jobActionOf(action: string, form: URLSearchParams): JobAction {
+  if (action === "retry" || action === "stop") return { action };
+  if (action === "discard") return { action, reason: form.get("motivo") || undefined };
+  const askedAt = form.get("askedAt") || undefined;
+  if (askedAt && !Number.isFinite(Date.parse(askedAt))) throw new Error("La respuesta no dice a qué pregunta: abrí el trabajo de nuevo.");
+  return { action: "answer", decision: form.get("decision") === "approve" ? "approve" : "reject", note: form.get("note") || undefined, askedAt };
 }
 
 /** Whose session a request comes with: the person in charge's, a guest's or nobody's. */
@@ -226,7 +234,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     if (!factory || now() - factory.at > KEY_TTL_MS) factory = { key: factoryKey(ctx.secrets), at: now() };
     return factory.key;
   };
-  const peer = createPeerHandler(ctx, { key: currentFactoryKey, now });
+  const peer = createPeerHandler(ctx, { key: currentFactoryKey, now, merges: opts.merges });
   const live = (ctx.live = createLiveFactory(ctx, createPeerClient(ctx, { key: currentFactoryKey, now, dial: opts.dial }), { key: currentFactoryKey, now }));
 
   // formTargets: other origins a page's forms may end up at, as the remote chat's approval redirects to the chat.
@@ -342,7 +350,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
   };
   const remoteMcp = createRemoteMcp(ctx, { merges: opts.merges });
   const back = (res: ServerResponse, to: string, msg?: string) => {
-    res.writeHead(303, { Location: msg ? `${to}${to.includes("?") ? "&" : "?"}msg=${encodeURIComponent(msg)}` : to, "Cache-Control": "no-store" });
+    res.writeHead(303, { Location: msg ? `${to}${to.includes("?") ? "&" : "?"}msg=${encodeURIComponent(msg.replace(/\p{Surrogate}/gu, "\ufffd"))}` : to, "Cache-Control": "no-store" });
     res.end();
   };
 
@@ -567,7 +575,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     // Before readForm: a file is far larger than a form, so this route has its own limit, the station's.
     if (path === "/packages/upload") return upload(req, res, url, nonce);
     const form = await readForm(req);
-    if (DECIDES_ANYWHERE.test(path)) await live.refresh();
+    if (ACTS_ANYWHERE.test(path)) await live.refresh();
 
     if (path === "/logout") return endSession(res);
     if (path === "/request") {
@@ -592,15 +600,15 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     const requestAction = /^\/requests\/([0-9a-f]{8})\/(answer|stop)$/.exec(path);
     if (requestAction) {
       const [, id, action] = requestAction as unknown as [string, string, string];
-      if (action === "stop") {
-        // Stopping cannot be undone, so the first press only asks for confirmation.
-        if (form.get("confirm") !== "1") return send(res, 200, confirmStopPage(getJob(ctx, id), nonce), nonce);
-        await stop(ctx, id);
-        return back(res, "/requests", `Frenando el trabajo ${id}.`);
+      // Stopping cannot be undone, so the first press only asks for confirmation, unless it cannot be done.
+      if (action === "stop" && form.get("confirm") !== "1") {
+        const away = jobElsewhere(ctx, id);
+        const problem = away && actionProblem(away);
+        if (problem) throw new Error(problem);
+        const job = away ?? getJob(ctx, id);
+        return send(res, 200, confirmStopPage({ id, line: job.line, title: "machine" in job ? job.title : jobName(job) }, nonce), nonce);
       }
-      const decision = form.get("decision") === "approve" ? "approve" : "reject";
-      const r = await answerAnywhere(ctx, id, decision, form.get("note") || undefined);
-      return back(res, "/requests", "sent" in r ? r.sent : decision === "approve" ? `Aprobado: el trabajo ${id} sigue.` : `Rechazado: el trabajo ${id} se detuvo.`);
+      return back(res, "/requests", await actAnywhere(ctx, id, jobActionOf(action, form), { merges: opts.merges }));
     }
     if (path === "/andon") {
       if (form.get("state") === "off") resume(ctx);
@@ -631,7 +639,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       const r = requestInvestigation(ctx, topic, form.get("line") || undefined, ctx.now?.());
       return back(res, "/research", r.ok ? r.text : r.reason);
     }
-    const jobAction = /^\/job\/([0-9a-f]{8})\/(answer|stop|merge|discard)$/.exec(path);
+    const jobAction = /^\/job\/([0-9a-f]{8})\/(answer|retry|stop|merge|discard)$/.exec(path);
     if (jobAction) {
       const [, id, action] = jobAction as unknown as [string, string, string];
       if (action === "merge") {
@@ -640,17 +648,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
         const r = await mergePullRequest(ctx, id, { via: "panel", ...(opts.merges && { api: opts.merges }) });
         return back(res, `/job/${id}`, formatMerge(r));
       }
-      if (action === "discard") {
-        const r = await discardJob(ctx, id, { reason: form.get("motivo") || undefined, via: "panel", ...(opts.merges && { api: opts.merges }) });
-        return back(res, `/job/${id}`, formatDiscard(r));
-      }
-      if (action === "stop") {
-        await stop(ctx, id);
-        return back(res, `/job/${id}`, "Deteniendo el trabajo.");
-      }
-      const decision = form.get("decision") === "approve" ? "approve" : "reject";
-      const r = await answerAnywhere(ctx, id, decision, form.get("note") || undefined);
-      return back(res, `/job/${id}`, "sent" in r ? r.sent : decision === "approve" ? "Aprobado: el trabajo sigue." : "Rechazado: el trabajo se detuvo.");
+      return back(res, `/job/${id}`, await actAnywhere(ctx, id, jobActionOf(action, form), { merges: opts.merges }));
     }
     const proposalAction = /^\/proposals\/([0-9a-f]{8})\/(approve|reject)$/.exec(path);
     if (proposalAction) {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { REQUEST_TYPES, RESEARCH_TOPIC_CHARS, type AgentGuide, type EgressReport, type FactoryGuide, type FactoryJob, type FactoryMachine, type FactoryProposal, type FactoryStatus, type JobMachine, type LineRow, type LineStation, type MonitorPeriod, type MonitorView, type PackageList, type PackageTabLink, type PackageTabView, type ProductionLine, type ProposalLine, type ProposalStage, type ProposalView, type RemoteChatView, type RequestFilter, type RequestsView, type ResearchLine, type ResearchOnDemand, type StationState, type StationView } from "../app.js";
+import { actionProblem, REQUEST_TYPES, RESEARCH_TOPIC_CHARS, type AgentGuide, type EgressReport, type FactoryGuide, type FactoryJob, type FactoryMachine, type FactoryProposal, type FactoryStatus, type JobMachine, type LineRow, type LineStation, type MonitorPeriod, type MonitorView, type PackageList, type PackageTabLink, type PackageTabView, type ProductionLine, type ProposalLine, type ProposalStage, type ProposalView, type RemoteChatView, type RequestFilter, type RequestsView, type ResearchLine, type ResearchOnDemand, type StationState, type StationView } from "../app.js";
 import type { CatalogAddPlan, ProjectPlan, ProjectResult } from "../app.js";
 import type { CatalogEntry } from "../catalog.js";
 import type { Autonomy, StationName } from "../config.js";
@@ -72,6 +72,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:var(--code-bg); bo
 form { margin:8px 0 0; } form.inline { display:inline; }
 button { font:inherit; font-weight:500; padding:8px 14px; border-radius:8px; border:1px solid var(--rule); background:var(--surface); color:var(--fg); cursor:pointer; margin:4px 6px 0 0; }
 button:hover { border-color:var(--muted); }
+button:disabled { opacity:.5; cursor:not-allowed; }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); } button.danger { border-color:var(--bad); color:var(--bad); }
 textarea, input, select { font:inherit; width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--rule); background:var(--bg); color:var(--fg); }
 textarea { min-height:90px; } input.check { width:auto; } label { display:block; margin:8px 0 4px; font-size:.92rem; color:var(--muted); }
@@ -362,8 +363,11 @@ const awayQuestion = (j: FactoryJob) =>
 const jobLine = (j: Job, machine?: JobMachine) =>
   `<li><div class="top"><a class="job" href="/job/${esc(j.id)}"><b>${esc(jobName(j))}</b></a>${chip(j.status)}</div><span class="muted">${esc(j.id)} · ${esc(j.line)}${jobOrigin(j) ? ` · ${esc(jobOrigin(j))}` : ""} · ${esc(describeJobStatus(j))}${j.delivery ? ` · ${esc(describeDelivery(j.delivery))}` : ""}${onMachine(machine)}</span></li>`;
 
-const answerForms = (j: Pick<Job, "id">) =>
-  `<form method="post" action="/job/${esc(j.id)}/answer"><label for="n-${esc(j.id)}">Nota (opcional)</label><input id="n-${esc(j.id)}" type="text" name="note">
+/** Ties an answer to the question the page shows, in case it changes before the button is pressed. */
+const askedField = (question?: { askedAt: string } | null) => (question ? `<input type="hidden" name="askedAt" value="${esc(question.askedAt)}">` : "");
+
+const answerForms = (j: Pick<FactoryJob | Job, "id" | "question">) =>
+  `<form method="post" action="/job/${esc(j.id)}/answer">${askedField(j.question)}<label for="n-${esc(j.id)}">Nota (opcional)</label><input id="n-${esc(j.id)}" type="text" name="note">
 <button class="primary" name="decision" value="approve">Aprobar</button><button class="danger" name="decision" value="reject">Rechazar</button></form>`;
 
 /** The budget tile: the most used subscription window, or the day's spend against its cap. */
@@ -509,7 +513,7 @@ function noTrace({ machine }: FactoryJob, detail?: PeerResult<PeerJob>): string 
   return `La traza está en la máquina ${name}.`;
 }
 
-/** The page of a job another machine has: what that machine tells, in full when it gave the `detail`, and the answer to its question. */
+/** The page of a job another machine has: what that machine tells, in full when it gave the `detail`, the answer to its question and what else can be asked of it. */
 export function factoryJobPage(job: FactoryJob, nonce: string, flash?: string, detail?: PeerResult<PeerJob>): string {
   const full = detail?.ok ? detail.result : undefined;
   return page(
@@ -520,6 +524,7 @@ export function factoryJobPage(job: FactoryJob, nonce: string, flash?: string, d
 ${full?.delivery ? `<p class="ok">Entrega: ${esc(full.delivery)}</p>` : ""}
 ${job.reason ? `<h2>Motivo</h2><pre>${esc(job.reason)}</pre>` : ""}
 ${job.question ? `<h2>Pregunta para vos</h2>${awayQuestion(job)}` : ""}
+${awayActions(job)}
 ${job.note && !job.question ? `<p class="muted">Pedido desde esta máquina: ${esc(job.note)}.</p>` : full ? "" : `<p class="muted">${noTrace(job, detail)}</p>`}${full ? `
 <h2>Pedido</h2><pre>${esc(full.request)}</pre></div>
 <div class="card"><h2>Traza</h2><pre>${esc(full.trace)}</pre>` : ""}</div>`,
@@ -538,8 +543,26 @@ function discardable(job: Job, mergeStatus?: MergeState["status"]): boolean {
   return !discardRefusal(job) && (job.status !== "delivered" || (mergeable(job, mergeStatus) && !job.delivery?.commit));
 }
 
+const retryForm = (id: string) => `<form method="post" action="/job/${esc(id)}/retry"><button class="primary">Reintentar</button></form>`;
+const stopForm = (id: string) => `<form method="post" action="/job/${esc(id)}/stop"><button class="danger">Detener este trabajo</button></form>`;
+/** A button for what cannot be done now: with no form, there is nothing to send. */
+const offButton = (label: string) => `<button class="danger" disabled>${label}</button>`;
+
+/** What can be asked of the machine that has the job, which has the last word; disabled, saying why, while it is not connected. */
+function awayActions(job: FactoryJob): string {
+  const problem = actionProblem(job);
+  const discards = job.status === "failed" || job.status === "queued" || job.status === "waiting" || (job.status === "delivered" && job.pullRequest !== undefined);
+  const offered = [
+    ...(job.status === "failed" ? [{ label: "Reintentar", form: retryForm(job.id) }] : []),
+    ...(FINAL_STATUSES.includes(job.status) ? [] : [{ label: "Detener este trabajo", form: stopForm(job.id) }]),
+    ...(discards ? [{ label: "Descartar", form: discardForm(job) }] : []),
+  ];
+  if (!problem || !offered.length) return offered.map((o) => o.form).join("");
+  return `<p class="muted">${esc(problem)}</p>${offered.map((o) => offButton(o.label)).join("")}`;
+}
+
 /** Behind `<details>`, so a stray press on the page never discards a job. */
-const discardForm = (j: Job) =>
+const discardForm = (j: Pick<Job, "id">) =>
   `<details class="ins"><summary>Descartar este trabajo</summary><p class="muted">Queda detenido, se cierra su pull request abierto y se borra su rama. No se puede deshacer.</p>
 <form method="post" action="/job/${esc(j.id)}/discard"><label for="d-${esc(j.id)}">Motivo (opcional)</label><input id="d-${esc(j.id)}" type="text" name="motivo">
 <button class="danger">Descartar</button></form></details>`;
@@ -554,7 +577,8 @@ export function jobPage(job: Job, traceText: string, nonce: string, flash?: stri
 ${job.delivery ? `<p class="ok">Entrega: ${job.delivery.url ? `<a href="${esc(job.delivery.url)}">${esc(describeDelivery(job.delivery))}</a>` : esc(describeDelivery(job.delivery))}</p>` : ""}
 ${job.reason ? `<p>Motivo:</p><pre>${esc(job.reason)}</pre>` : ""}
 ${job.question ? `<h2>Pregunta para vos</h2><pre>${esc(job.question.text)}</pre>${answerForms(job)}` : ""}
-${!final ? `<form method="post" action="/job/${esc(job.id)}/stop"><button class="danger">Detener este trabajo</button></form>` : ""}
+${!final ? stopForm(job.id) : ""}
+${job.status === "failed" ? retryForm(job.id) : ""}
 ${mergeable(job, mergeStatus) ? `<form method="post" action="/job/${esc(job.id)}/merge"><button class="primary">Fundir</button></form>` : ""}
 ${discardable(job, mergeStatus) ? discardForm(job) : ""}
 <h2>Pedido</h2><pre>${esc(job.request)}</pre></div>
@@ -797,7 +821,7 @@ function requestRow({ job: j, machine, age }: RequestsView["rows"][number]): str
   const id = esc(j.id);
   const question =
     j.status === "waiting" && j.question
-      ? `<pre>${esc(j.question.text)}</pre><form method="post" action="/requests/${id}/answer"><label for="rn-${id}">Nota (opcional)</label><input id="rn-${id}" type="text" name="note">
+      ? `<pre>${esc(j.question.text)}</pre><form method="post" action="/requests/${id}/answer">${askedField(j.question)}<label for="rn-${id}">Nota (opcional)</label><input id="rn-${id}" type="text" name="note">
 <button class="primary" name="decision" value="approve">Aprobar</button><button class="danger" name="decision" value="reject">Rechazar</button></form>`
       : "";
   const halt = FINAL_STATUSES.includes(j.status) ? "" : `<form method="post" action="/requests/${id}/stop"><button class="danger">Frenar</button></form>`;
@@ -809,9 +833,11 @@ function requestRow({ job: j, machine, age }: RequestsView["rows"][number]): str
 /** One job of the list that another machine has. */
 function awayRow({ job: j, age }: RequestsView["away"][number]): string {
   const id = esc(j.id);
+  const problem = actionProblem(j);
+  const halt = FINAL_STATUSES.includes(j.status) ? "" : problem ? `<p class="muted">${esc(problem)}</p>${offButton("Frenar")}` : `<form method="post" action="/requests/${id}/stop"><button class="danger">Frenar</button></form>`;
   return `<div class="card" id="request-${id}"><h3><a class="job" href="/job/${id}">${esc(j.title)}</a></h3>
 <p class="muted">${id} · ${esc(j.line)} · ${esc(describeFactoryJob(j))} · ${esc(age)}${onMachine(j.machine)}</p>
-<p><a href="/job/${id}">Ver detalle</a></p>${awayQuestion(j)}</div>`;
+<p><a href="/job/${id}">Ver detalle</a></p>${awayQuestion(j)}${halt}</div>`;
 }
 
 /** The "Pedidos" section: a typed request form, then every request with filters and per-request actions. */
@@ -890,10 +916,10 @@ export function projectResultPage(r: ProjectResult, nonce: string): string {
 }
 
 /** The step before stopping a job from the list: the owner confirms it. */
-export function confirmStopPage(j: Job, nonce: string): string {
+export function confirmStopPage(j: { id: string; line: string; title: string }, nonce: string): string {
   return page(
     "Confirmar",
-    `<div class="card"><h1>¿Frenar «${esc(jobName(j))}»?</h1><p>El trabajo ${esc(j.id)} de la línea ${esc(j.line)} se detiene y no sigue.</p>
+    `<div class="card"><h1>¿Frenar «${esc(j.title)}»?</h1><p>El trabajo ${esc(j.id)} de la línea ${esc(j.line)} se detiene y no sigue.</p>
 <form method="post" action="/requests/${esc(j.id)}/stop"><input type="hidden" name="confirm" value="1"><button class="danger">Sí, frenarlo</button></form>
 <p><a href="/requests">Cancelar</a></p></div>`,
     { nonce, active: "/requests" },
