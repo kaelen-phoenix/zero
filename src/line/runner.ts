@@ -16,11 +16,13 @@ import type { Job, Store } from "../state/store.js";
 import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
 import type { PullRequestsFactory } from "../tracker.js";
+import { applyAdoption, makeBranches, onlyUpdate, readAdoption, type Adoption } from "./adopt.js";
 import type { MergeApi } from "./automerge.js";
 import { jobRefsBlock, loadJobRefs, readJobRefs, saveJobRefs } from "./job-refs.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
 import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
+import { lineRepository } from "../intake/github.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
@@ -227,6 +229,9 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
   job = store.updateJob(jobId, { status: "running" });
   let opened: WorkCopy | undefined;
   try {
+    const refused = await updateInstead(deps, job, line);
+    if (refused) return await fail(refused);
+    job = reload();
     const named = await namedRefs(deps, job, line);
     if (typeof named === "string") return await fail(named);
     const copy = (opened = await prepareWorkCopy(deps, job, line, isolation, shell, named));
@@ -507,6 +512,39 @@ function judgeResolution(copy: WorkCopy, merge: { paths: string[] }, run: AgentR
   const left = conflictMarkers(copy.cwd, merge.paths);
   if (left.length) return { outcome: "invalid", resolved, returned: 0, reason: `quedaron marcadores de conflicto en ${left.join(", ")}` };
   return { outcome: "resolved", resolved, returned: 0, reason: "" };
+}
+
+/**
+ * A request of the person in charge that only asks to update or unblock one pull request becomes, on the same
+ * job, the update `zero actualizar-pr` makes. Returns why it cannot go on when that would refuse the pull request.
+ */
+async function updateInstead(deps: RunnerDeps, job: Job, line: LineConfig): Promise<string | undefined> {
+  if (job.source || job.kind !== "request" || job.checkpoint !== "none" || job.worktree) return undefined;
+  const repository = lineRepository(line);
+  const mention = repository && onlyUpdate(job.request, { repository, remote: line.remote, baseBranch: line.baseBranch });
+  if (!mention) return undefined;
+  const api = (name: string) => deps.mergeApi?.(name, line);
+  // A lone `#N` may be an issue: it counts only when GitHub answers that it is a pull request.
+  if (!mention.explicit) {
+    try {
+      if (!(await api(repository)?.pullRequest(mention.number))) return undefined;
+    } catch (err) {
+      if (isTransientNetworkError(err)) throw err;
+      return undefined;
+    }
+  }
+  let plan: Adoption;
+  try {
+    plan = await readAdoption(deps.store, line, mention.number, api);
+  } catch (err) {
+    if (isTransientNetworkError(err)) throw err;
+    const why = err instanceof Error ? err.message : String(err);
+    return why.includes(`#${mention.number}`) ? why : `${mention.text}: ${why}`;
+  }
+  makeBranches(line, plan);
+  deps.store.transaction(() => applyAdoption(deps.store, line, plan, job.id));
+  log.info("request turned into the update of a pull request", { job: job.id, pull: plan.url });
+  return undefined;
 }
 
 /** The origins whose request a person wrote: what it names and is not there fails the job. */

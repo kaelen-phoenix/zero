@@ -18,7 +18,7 @@
 
 ## 3. Etapa 3: Camino de actualizar-pr y documentación
 
-- [ ] 3.1 Extraer de `adoptPullRequest` (`src/app.ts`) las comprobaciones y la preparación (rama local, respaldo, spec, marca `prRefreshKey`, entrega) a un módulo de `src/line/`, aplicable a un trabajo existente; `actualizar-pr` y `zero tren` se comportan igual que hoy.
-- [ ] 3.2 En `runJob`, antes de crear la copia, convertir los pedidos sin origen que solo piden actualizar o destrabar un PR; permitir en el store cambiar `source` si hace falta; los rechazos hacen fallar el trabajo.
-- [ ] 3.3 Tests de la conversión, del pedido con algo más y del rechazo.
-- [ ] 3.4 Documentar en `README.md`, `README.es.md` (misma estructura y bloques de código) y `docs/agents/production-line.md`; correr typecheck, tests y `npx openspec validate --all`.
+- [x] 3.1 Extraer de `adoptPullRequest` (`src/app.ts`) las comprobaciones y la preparación (rama local, respaldo, spec, marca `prRefreshKey`, entrega) a un módulo de `src/line/`, aplicable a un trabajo existente; `actualizar-pr` y `zero tren` se comportan igual que hoy.
+- [x] 3.2 En `runJob`, antes de crear la copia, convertir los pedidos sin origen que solo piden actualizar o destrabar un PR; permitir en el store cambiar `source` si hace falta; los rechazos hacen fallar el trabajo.
+- [x] 3.3 Tests de la conversión, del pedido con algo más y del rechazo.
+- [x] 3.4 Documentar en `README.md`, `README.es.md` (misma estructura y bloques de código) y `docs/agents/production-line.md`; correr typecheck, tests y `npx openspec validate --all`.
