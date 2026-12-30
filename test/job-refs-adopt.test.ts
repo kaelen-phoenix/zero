@@ -129,4 +129,13 @@ describe("a request that only asks to unblock a pull request", () => {
     expect(f.ctx.store.getKv(networkRetryKey(job.id))).toBe("1");
     expect(f.agents.calls).toEqual([]);
   });
+
+  it("goes back to the queue when git cannot fetch the branch because of the network", async () => {
+    const f = factory();
+    gitIn(f.repo, "config", "remote.origin.uploadpack", "echo 'fatal: unable to access: Could not resolve host: github.com' >&2; false");
+    const job = f.request("destrabar el PR 613");
+    expect((await runJob(job.id, f.deps)).status).toBe("queued");
+    expect(f.ctx.store.getKv(networkRetryKey(job.id))).toBe("1");
+    expect(f.agents.calls).toEqual([]);
+  });
 });

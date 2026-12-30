@@ -10,7 +10,7 @@ import { FINAL_STATUSES, type Job, type Store } from "../state/store.js";
 import { checkedOutAt } from "../workspace.js";
 import type { MergeApi, PullRequestState } from "./automerge.js";
 import { prRefreshKey, type PrRefresh } from "./finish.js";
-import { detectMentions, type PrMention } from "./job-refs.js";
+import { detectMentions, gitCause, type PrMention } from "./job-refs.js";
 import type { Spec } from "./spec.js";
 
 const COURTESY = /(?<!\p{L})(?:por favor|porfa(?:vor)?|please|gracias|thanks|hola|che)(?!\p{L})/giu;
@@ -94,7 +94,7 @@ export async function readAdoption(store: Pick<Store, "listJobs">, line: LineCon
   if (local && local !== head) throw new Error(`Ya hay una rama local ${branch} en otro commit (${local.slice(0, 8)}): no la piso.`);
   const fetched = spawnGit(["fetch", "-q", line.remote, `refs/heads/${branch}`, line.baseBranch], line.repo, { timeout: 120_000 });
   if (fetched.status !== 0 || tryGit(["cat-file", "-e", `${head}^{commit}`], line.repo) === undefined) {
-    throw new Error(`No pude traer la rama ${branch} del pull request #${number} en ${head.slice(0, 8)}: ${(fetched.stderr || String(fetched.error ?? "el commit no llegó")).trim().slice(0, 300)}`);
+    throw new Error(`No pude traer la rama ${branch} del pull request #${number} en ${head.slice(0, 8)}: ${gitCause(fetched, "el commit no llegó")}`);
   }
   return { repository, number, url: `https://github.com/${repository}/pull/${number}`, branch, head, base: `${line.remote}/${line.baseBranch}` };
 }

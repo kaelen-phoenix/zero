@@ -165,12 +165,25 @@ export interface ResolveOptions {
 
 const NETWORK_TIMEOUT_MS = 120_000;
 
-/** git against the remote: never asks for a password, and says why it failed (with the error code, so a passing cut is told apart). */
+/** git reports a network cut in prose: the code it stands for, so the job is retried. */
+const GIT_CUTS: [RegExp, string][] = [
+  [/could not resolve host/i, "EAI_AGAIN"],
+  [/connection reset|recv failure/i, "ECONNRESET"],
+  [/connection refused|couldn't connect to server/i, "ECONNREFUSED"],
+  [/timed out/i, "ETIMEDOUT"],
+];
+
+/** Why a git command against the remote failed, led by the error code of the spawn or of the network cut it reports. */
+export function gitCause(r: { stderr?: string; error?: Error }, fallback = ""): string {
+  const said = (r.stderr || String(r.error ?? fallback)).trim();
+  const code = (r.error as NodeJS.ErrnoException | undefined)?.code ?? GIT_CUTS.find(([message]) => message.test(said))?.[1];
+  return [code, said.slice(0, 300)].filter(Boolean).join(": ");
+}
+
+/** git against the remote: never asks for a password, and says why it failed. */
 function remoteGit(args: string[], repo: string): { ok: true; out: string } | { ok: false; cause: string } {
   const r = spawnGit(args, repo, { timeout: NETWORK_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-  if (r.status === 0) return { ok: true, out: r.stdout };
-  const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
-  return { ok: false, cause: [code, (r.stderr || String(r.error ?? "")).trim().slice(0, 300)].filter(Boolean).join(": ") };
+  return r.status === 0 ? { ok: true, out: r.stdout } : { ok: false, cause: gitCause(r) };
 }
 
 const headNames = (out: string) => out.split("\n").map((l) => l.slice(l.indexOf("refs/heads/") + 11).trim()).filter(Boolean);

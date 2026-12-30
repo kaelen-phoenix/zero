@@ -168,9 +168,14 @@ describe("a job's named references on the line", () => {
     expect(agents.calls).toEqual([]);
   });
 
-  it("puts the job back in the queue after a passing cut", async () => {
+  it.each([
+    "fatal: unable to access: Could not resolve host: github.com",
+    "fatal: unable to access: Recv failure: Connection reset by peer",
+    "fatal: unable to access: Failed to connect to github.com port 443: Connection timed out",
+    "ssh: connect to host github.com port 22: Connection refused",
+  ])("puts the job back in the queue after git says %s", async (message) => {
     const f = factory();
-    gitIn(f.repo, "config", "remote.origin.uploadpack", "echo ECONNRESET >&2; false");
+    gitIn(f.repo, "config", "remote.origin.uploadpack", `echo '${message}' >&2; false`);
     const agents = fakeAgents({});
     const job = f.request("partir de la rama preparado/x");
     expect((await runJob(job.id, deps(f, agents.runner))).status).toBe("queued");
