@@ -100,9 +100,11 @@ export async function openWorkCopy(repo: string, base: string, branch: string, p
 /**
  * The work copy for the isolation box: an independent clone that shares no
  * files with the owner's repository (`--no-hardlinks`), so nothing done in the
- * box can reach it. The branch is fetched back when the job is ready.
+ * box can reach it. The branch is fetched back when the job is ready. `refs`
+ * are references of the line's repository the clone gets under the same names
+ * (the job's read-only references): the box cannot fetch them itself.
  */
-export async function openCloneCopy(repo: string, base: string, branch: string, path: string, exclude: string[] = [], author: CommitAuthor = "zero"): Promise<WorkCopy> {
+export async function openCloneCopy(repo: string, base: string, branch: string, path: string, exclude: string[] = [], author: CommitAuthor = "zero", refs: string[] = []): Promise<WorkCopy> {
   if (!existsSync(path)) {
     await mkdir(dirname(path), { recursive: true });
     const branchExists = tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo) !== undefined;
@@ -114,6 +116,7 @@ export async function openCloneCopy(repo: string, base: string, branch: string, 
       git(["fetch", "-q", "--update-head-ok", repo, `+refs/heads/${branch}:refs/heads/${branch}`], path);
       git(["checkout", "-q", branch], path);
     } else git(["checkout", "-q", "-b", branch, base], path);
+    if (refs.length) git(["fetch", "-q", "--no-tags", repo, ...refs.map((ref) => `+${ref}:${ref}`)], path);
   }
   // The owner's identity comes from the line's repository, not from the clone.
   const copy = workCopyAt(path, base, branch, exclude, { author, repo });

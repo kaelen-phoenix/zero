@@ -48,6 +48,7 @@ export interface PullRequestState {
   base?: string;
   /** The name of its branch. */
   headRef?: string;
+  title?: string;
   /** owner/repo of the repository its branch lives in: another one for a fork. */
   headRepository?: string;
   /** The login of whoever opened it. */
@@ -104,7 +105,7 @@ export function githubMerges(token: string, repository: string, client?: Octokit
   return {
     async pullRequest(number) {
       const { data } = await gh.pulls.get({ owner, repo, pull_number: number });
-      return { open: data.state === "open", merged: data.merged, mergeable: data.mergeable, headSha: data.head.sha, draft: data.draft, mergeCommitSha: data.merged ? (data.merge_commit_sha ?? undefined) : undefined, base: (data.base as { ref?: string } | undefined)?.ref, headRef: data.head.ref, headRepository: data.head.repo?.full_name, author: (data.user as { login?: string } | null | undefined)?.login };
+      return { open: data.state === "open", merged: data.merged, mergeable: data.mergeable, headSha: data.head.sha, draft: data.draft, mergeCommitSha: data.merged ? (data.merge_commit_sha ?? undefined) : undefined, base: (data.base as { ref?: string } | undefined)?.ref, headRef: data.head.ref, title: data.title, headRepository: data.head.repo?.full_name, author: (data.user as { login?: string } | null | undefined)?.login };
     },
     async checks(sha) {
       const runs = await gh.paginate(gh.checks.listForRef, { owner, repo, ref: sha, per_page: 100 });
