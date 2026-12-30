@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { inspectBox, saveBoxStatus, setupBox } from "./box/index.js";
 import { installedRuntimes, responds } from "./box/runtime.js";
 import { SecretStore } from "./keychain.js";
-import { addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, createProject, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answerAnywhere, briefing, decideProposal, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, reviveDaemon, removeAgent, requestStationRun, requestUnjam, requestPerformanceAudit, requestUpdate, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, waitPerformanceAudit, waitUpdate, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, githubJoin, jobText, joinFactory, openFactory, panelLinks, proposalsElsewhere, remoteSessionText, requestAnywhere, resume, retryJob, guestList, guestLog, inviteGuest, revokeGuest, setEgressMode, setEgressRule, setIssueIntake, setAutostart, setPriority, setRemoteSession, setRemotePanel, shutdownFactory, releaseVersion, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
+import { addAgent, addFromCatalog, agentCatalog, rejectCatalogEntry, adoptPullRequests, startTrain, confirmRemoteAction, createProject, pendingRemoteActions, remoteChatView, revokeRemoteChatClient, setRemoteMcp, packageAdd, packageList, packageRemove, packageUpdate, addSkill, agentList, answerAnywhere, briefing, decideProposal, daemonInfo, daemonProcesses, listProposals, listResearchNotes, mergePullRequest, monthlyReport, regenerationDrill, requestFromResearchNote, requestInvestigation, reviveDaemon, removeAgent, requestStationRun, requestUnjam, requestPerformanceAudit, requestUpdate, uploadToStation, waitResearchEnd, waitResearchStart, waitStationStart, waitUnjamStart, waitPerformanceAudit, waitUpdate, removeSkill, skillList, egressReport, ensureDaemon, factoryStatus, githubJoin, jobText, joinFactory, openFactory, panelLinks, proposalsElsewhere, remoteSessionText, requestAnywhere, resume, retryJob, guestList, guestLog, inviteGuest, revokeGuest, setEgressMode, setEgressRule, setProtectedApproval, setIssueIntake, setAutostart, setPriority, setRemoteSession, setRemotePanel, shutdownFactory, releaseVersion, saveReport, stop, trace, type FactoryContext, type PanelLinks } from "./app.js";
 import { syncAutostart } from "./autostart.js";
 import { onSubscription } from "./budget.js";
 import { findLine } from "./config.js";
@@ -117,6 +117,7 @@ Fábrica:
   zero line add [ruta]           Agrega un repositorio como línea   [--name <nombre>]
   zero line pause <línea>        Pausa una línea: no empieza trabajos nuevos en ella
   zero line resume <línea>       Reanuda una línea en pausa
+  zero line protegidas <línea> add|remove <patrón>  Aprueba de antemano rutas protegidas de la línea (solo desde acá o el archivo)
   zero line archive <línea>      Archiva la línea: deja de tomar trabajo, detiene lo que tenía en cola y cierra sus propuestas
                                  pendientes; su historial queda guardado
   zero line restore <línea>      Vuelve a poner a trabajar una línea archivada, tal como estaba
@@ -362,6 +363,12 @@ async function main(argv: string[]): Promise<number> {
         return code;
       }
       case "line": {
+        if (rest[0] === "protegidas") {
+          const [, name, action, glob] = rest;
+          if (!name || (action !== "add" && action !== "remove") || !glob) throw new Error("Uso: zero line protegidas <línea> add|remove <patrón>");
+          console.log(await setProtectedApproval(ctx, name, glob, action));
+          return 0;
+        }
         if (!rest[1]) break;
         if (rest[0] === "pause" || rest[0] === "resume") {
           console.log((rest[0] === "pause" ? pauseLine(ctx, rest[1]) : resumeLine(ctx, rest[1])).text);

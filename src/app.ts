@@ -2397,6 +2397,27 @@ export async function setEgressRule(ctx: FactoryContext, input: string, action: 
   return listed ? `${site} ya no está en tus listas: vale la regla general (modo ${ctx.config.egress.mode}).` : `${site} no estaba en tus listas.`;
 }
 
+/**
+ * Adds a glob to a line's `protectedApprovals` or takes it out. Terminal only: no chat or MCP tool calls it,
+ * and answering a protected-path question never adds to it.
+ */
+export async function setProtectedApproval(ctx: FactoryContext, lineName: string, glob: string, action: "add" | "remove"): Promise<string> {
+  const line = findLine(ctx.config, lineName).name;
+  if (typeof glob !== "string" || !glob.trim()) throw new Error("Indicá un patrón de rutas no vacío, por ejemplo '.github/workflows/**'.");
+  const pattern = glob.trim();
+  ctx.config = await editConfig(ctx, (doc) => {
+    const lines = doc.get("lines") as { items: { get(k: string): unknown }[] } | undefined;
+    const index = ctx.config.lines.findIndex((l) => l.name === line);
+    if (!lines || index < 0) throw new Error(`No encontré la línea ${line} en el archivo de la fábrica.`);
+    const current = ctx.config.lines[index]!.protectedApprovals.filter((g) => g !== pattern);
+    if (action === "add") current.push(pattern);
+    doc.setIn(["lines", index, "protectedApprovals"], doc.createNode(current));
+  });
+  return action === "add"
+    ? `Línea ${line}: las rutas ${pattern} se aprueban solas desde ahora (queda en la traza y en el informe de cada trabajo).`
+    : `Línea ${line}: ${pattern} ya no se aprueba sola; vuelve a preguntarse.`;
+}
+
 export async function setEgressMode(ctx: FactoryContext, mode: string): Promise<string> {
   if (mode !== "blocklist" && mode !== "allowlist") throw new Error('El modo es "blocklist" (sale todo salvo lo sospechoso y lo bloqueado) o "allowlist" (solo lo permitido).');
   ctx.config = await editConfig(ctx, (doc) => doc.setIn(["egress", "mode"], mode));

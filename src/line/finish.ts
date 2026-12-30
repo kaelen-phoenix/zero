@@ -57,6 +57,32 @@ export function describeDelivery(d: Delivery): string {
   return `rama ${d.branch} lista`;
 }
 
+export const STANDING_APPROVAL_SPAN = "zero.protected.standing";
+export interface StandingApproval {
+  glob: string;
+  paths: string[];
+}
+const standingApprovalsKey = (jobId: string) => `protected-standing:${jobId}`;
+
+/** Protected paths a line's `protectedApprovals` let through for this job so far, for its report. */
+export function standingApprovalsOf(store: Pick<Store, "getKv">, jobId: string): StandingApproval[] {
+  try {
+    return JSON.parse(store.getKv(standingApprovalsKey(jobId)) ?? "[]") as StandingApproval[];
+  } catch {
+    return [];
+  }
+}
+
+export function recordStandingApprovals(store: Pick<Store, "getKv" | "setKv">, jobId: string, approved: StandingApproval[]): void {
+  const kept = standingApprovalsOf(store, jobId);
+  for (const a of approved) {
+    const known = kept.find((k) => k.glob === a.glob);
+    if (known) known.paths = [...new Set([...known.paths, ...a.paths])];
+    else kept.push({ glob: a.glob, paths: [...a.paths] });
+  }
+  store.setKv(standingApprovalsKey(jobId), JSON.stringify(kept));
+}
+
 /** The stored reason of a job the person stopped; it speaks to them, so anything other people read goes through `reasonForOthers`. */
 export const STOPPED_BY_YOU = "Lo detuviste vos.";
 
@@ -165,6 +191,10 @@ export async function finalizeJob(
   if (refresh) deps.store.deleteKv(prRefreshKey(job.id));
   deps.store.deleteKv(performanceFindingsKey(job.id));
 
+  const standing = standingApprovalsOf(deps.store, job.id);
+  deps.store.deleteKv(standingApprovalsKey(job.id));
+  const standingNote = standing.length ? `Rutas protegidas aprobadas de antemano (línea ${done.line}): ${standing.map((a) => `${a.glob} → ${a.paths.join(", ")}`).join("; ")}.` : "";
+
   const topic = done.title ?? done.request.slice(0, 80);
   const posts: NewPost[] = [
     {
@@ -173,7 +203,7 @@ export async function finalizeJob(
       job: done.id,
       source: "zero",
       topic,
-      body: outcome === "delivered" && delivery ? describeDelivery(delivery) : reasonForOthers(opts.reason ?? status).slice(0, 500),
+      body: [outcome === "delivered" && delivery ? describeDelivery(delivery) : reasonForOthers(opts.reason ?? status).slice(0, 500), standingNote].filter(Boolean).join("\n"),
       data: {
         status: outcome,
         attempts: done.attempt,
@@ -181,6 +211,7 @@ export async function finalizeJob(
         durationMs: Date.parse(done.finishedAt!) - Date.parse(done.createdAt),
         engines: engineSummary(deps.config),
         delivery: delivery && describeDelivery(delivery),
+        ...(standing.length && { protectedApprovals: standing }),
       },
     },
   ];

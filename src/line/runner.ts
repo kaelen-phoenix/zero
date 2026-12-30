@@ -17,7 +17,7 @@ import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
 import type { PullRequestsFactory } from "../tracker.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
-import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
+import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
@@ -1154,6 +1154,11 @@ async function buildLoop(
         commands: line.verify,
         protectedPaths: config.limits.protectedPaths,
         allowedProtected: job.approvals.protectedPaths,
+        standingApprovals: line.protectedApprovals,
+        onStandingApproval: (approved) => {
+          recordStandingApprovals(store, jobId, approved);
+          tracer.start(STANDING_APPROVAL_SPAN, { jobId, parentId: span.id, attrs: { "zero.line": line.name, "zero.protected.approved": JSON.stringify(approved) } }).end("ok");
+        },
         allowedArtifacts: line.allowedArtifacts,
         ownSpecDir: specFiles,
         tracer,
