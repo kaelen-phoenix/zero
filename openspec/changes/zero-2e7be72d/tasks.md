@@ -14,9 +14,9 @@
 
 ## 3. Etapa 3: Espera, confirmación y segundo pull request
 
-- [ ] 3.1 Agregar la pasada que sigue el primer pull request: fusión con autoMerge y head fijado, actualización cuando está atrasado, workflows sobre el commit de la fusión, plazos y preguntas ante fallas, respetando la cuota de GitHub y el aviso al issue
-- [ ] 3.2 Conectar la pasada en src/daemon.ts aunque ninguna línea tenga autoMerge, con un test del daemon
-- [ ] 3.3 Al liberar el trabajo, traer la base a la rama, retomar en verify y revisiones y abrir el segundo pull request sin volver a separar; con tests
+- [x] 3.1 Agregar la pasada que sigue el primer pull request: fusión con autoMerge y head fijado, actualización cuando está atrasado, workflows sobre el commit de la fusión, plazos y preguntas ante fallas, respetando la cuota de GitHub y el aviso al issue
+- [x] 3.2 Conectar la pasada en src/daemon.ts aunque ninguna línea tenga autoMerge, con un test del daemon
+- [x] 3.3 Al liberar el trabajo, traer la base a la rama, retomar en verify y revisiones y abrir el segundo pull request sin volver a separar; con tests
 
 ## 4. Etapa 4: Diagnóstico de un pull request ya abierto
 

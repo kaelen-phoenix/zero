@@ -34,7 +34,7 @@ export type Checkpoint = "none" | "spec" | "review" | "delivered";
 /** A fixed station, or the name of a line's custom agent while it runs (see lineAgents). */
 export type Station = "spec" | "build" | "verify" | "review" | "security" | "integrate" | (string & {});
 
-export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious" | "migration-split";
+export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious" | "migration-split" | "migration-wait";
 
 export interface Question {
   kind: QuestionKind;

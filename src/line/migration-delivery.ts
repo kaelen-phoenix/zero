@@ -1,5 +1,6 @@
 import type { LineConfig } from "../config.js";
 import { readKvJson } from "../state/kv.js";
+import type { PrRefresh } from "./finish.js";
 import type { Job, Store } from "../state/store.js";
 import { git, tryGit } from "../shell.js";
 import type { ChangedFile, WorkCopy } from "../workspace.js";
@@ -19,6 +20,23 @@ export interface MigrationHold {
   openedAt: string;
   /** The migration is confirmed: the job goes on with the rest and is never split again. */
   released?: boolean;
+  /** What the last look saw, as the status shows it. */
+  why?: string;
+  /** The pull request is behind its base: the job runs once to bring the base into it. */
+  update?: boolean;
+  updates?: number;
+  /** When zero last pushed to it. */
+  pushedAt?: string;
+  /** Migrations an update renumbered, to be renamed the same way on the job's branch. */
+  renamed?: { from: string; to: string }[];
+  /** Cancelled runs run again so far. */
+  reruns?: number;
+  /** When zero first saw it merged, or the person last asked to look again, and the commit that merged it. */
+  merged?: { commit: string; at: string };
+  /** The person in charge was asked: approving starts the terms again. */
+  asked?: boolean;
+  /** The base merged into the job's branch once released; the same as a pull request update's mark. */
+  merge?: PrRefresh;
 }
 
 const HOLD = "migration-hold:";
@@ -26,18 +44,22 @@ export const migrationHoldKey = (jobId: string) => `${HOLD}${jobId}`;
 
 export const migrationRecord = (store: Pick<Store, "getKv">, jobId: string) => readKvJson<MigrationHold>(store, migrationHoldKey(jobId));
 
+export const saveMigrationRecord = (store: Pick<Store, "setKv">, jobId: string, record: MigrationHold) => store.setKv(migrationHoldKey(jobId), JSON.stringify(record));
+
 /** The record while the job waits for its first pull request. */
 export function migrationHold(store: Pick<Store, "getKv">, jobId: string): MigrationHold | undefined {
   const record = migrationRecord(store, jobId);
-  return record && !record.released ? record : undefined;
+  return record && waits(record) ? record : undefined;
 }
+
+const waits = (record: MigrationHold) => !record.released && !record.update;
 
 /** Every waiting job's record by job id, in one query. */
 export function migrationHolds(store: Pick<Store, "kvWithPrefix">): Map<string, MigrationHold> {
   const holds = new Map<string, MigrationHold>();
   for (const [key, value] of store.kvWithPrefix(HOLD)) {
     const record = readKvJson<MigrationHold>({ getKv: () => value }, key);
-    if (record && !record.released) holds.set(key.slice(HOLD.length), record);
+    if (record && waits(record)) holds.set(key.slice(HOLD.length), record);
   }
   return holds;
 }

@@ -704,7 +704,7 @@ export interface FactoryStatus {
   today: Metrics;
   running: Job[];
   /** Queued jobs held until their migration's first pull request is in and applied. */
-  migrationHolds?: { job: string; url: string }[];
+  migrationHolds?: { job: string; url: string; why?: string }[];
   queued: Job[];
   waiting: Job[];
   recent: Job[];
@@ -1164,7 +1164,7 @@ function migrationViews(ctx: FactoryContext): Pick<FactoryStatus, "migrationHold
   if (!holds.size) return {};
   const waiting = ctx.store.listJobs({ status: ["queued"] }).flatMap((j) => {
     const hold = holds.get(j.id);
-    return hold ? [{ job: j.id, url: hold.url }] : [];
+    return hold ? [{ job: j.id, url: hold.url, ...(hold.why && { why: hold.why }) }] : [];
   });
   return waiting.length ? { migrationHolds: waiting } : {};
 }
@@ -2317,7 +2317,7 @@ export interface ProductionLine {
 }
 
 /** Where a parked job waits, by the question it asked. */
-const WAITING_AT: Partial<Record<QuestionKind, LineStation>> = { "spec-ready": "spec", "before-integrate": "integrate", "integration-blocked": "integrate", "protected-path": "verify", "migration-split": "integrate" };
+const WAITING_AT: Partial<Record<QuestionKind, LineStation>> = { "spec-ready": "spec", "before-integrate": "integrate", "integration-blocked": "integrate", "protected-path": "verify", "migration-split": "integrate", "migration-wait": "integrate" };
 const ATTEMPT_STATIONS: readonly LineStation[] = ["build", "verify", "review", "security"];
 
 /** One line, at most `max` characters, for a reason shown inside a station. */
