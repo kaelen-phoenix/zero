@@ -402,6 +402,65 @@ describe("verification", () => {
   });
 });
 
+describe("verify feedback without escape sequences", () => {
+  const ESC = "\x1b";
+
+  /** verifyChange on one command whose result is made up; `runs` counts how many times it ran. */
+  async function failing(output: string, result: { timedOut?: boolean } = {}) {
+    const copy = await copyOf(gitRepo());
+    let runs = 0;
+    const r = await verifyChange(copy, {
+      commands: ["npm test"],
+      protectedPaths: [],
+      tracer: tracer(),
+      jobId: "j1",
+      parentId: "p",
+      run: async () => {
+        runs++;
+        return { code: 1, output, timedOut: false, ...result };
+      },
+    });
+    expect(r).toMatchObject({ ok: false, kind: "failed" });
+    return { feedback: r.ok === false && r.kind === "failed" ? r.feedback : "", runs };
+  }
+
+  it("drops colour codes and keeps the text", async () => {
+    const { feedback } = await failing(`${ESC}[90mstdout ${ESC}[2m\n${ESC}[32m✓${ESC}[39m ok\n${ESC}[31m3 failed${ESC}[39m\n`);
+    expect(feedback).not.toContain(ESC);
+    expect(feedback).not.toMatch(/\[\d+m/);
+    expect(feedback).toContain("stdout \n✓ ok\n3 failed\n");
+  });
+
+  it("drops OSC links and window titles", async () => {
+    const { feedback } = await failing(`see ${ESC}]8;;https://example.test/x${ESC}\\the report${ESC}]8;;${ESC}\\ now\nbefore ${ESC}]0;a window title${"\x07"}after\n`);
+    expect(feedback).toContain("see the report now\nbefore after\n");
+    expect(feedback).not.toContain(ESC);
+    expect(feedback).not.toMatch(/example\.test|window title/);
+  });
+
+  it("cleans the partial output of a command over its time limit", async () => {
+    const { feedback } = await failing(`${ESC}[33mrunning${ESC}[39m\n`, { timedOut: true });
+    expect(feedback).toMatch(/superó el tiempo límite[\s\S]*running/);
+    expect(feedback).not.toContain(ESC);
+  });
+
+  it("cuts the clean text, so colour codes take no room", async () => {
+    const { feedback } = await failing(`test-en-rojo\n${`${ESC}[32m.${ESC}[39m`.repeat(7_000)}\n`);
+    expect(feedback).toContain("test-en-rojo");
+  });
+
+  it("finds trouble of the machine split by colour codes", async () => {
+    const { runs } = await failing(`Test timed out in ${ESC}[33m5000ms ${ESC}[39m\n`);
+    expect(runs).toBe(2);
+  });
+
+  it("drops a coloured Node warning", async () => {
+    const { feedback } = await failing(`${ESC}[33m(node:1) Warning: x${ESC}[39m\nboom\n`);
+    expect(feedback).not.toContain("Warning: x");
+    expect(feedback).toContain("boom");
+  });
+});
+
 describe("operation output", () => {
   const added = (...paths: string[]) => paths.map((path) => ({ status: "A", path }));
   const flagged = (paths: string[], opts: { allowed?: string[]; ownSpecDir?: string; referenced?: boolean } = {}) =>
