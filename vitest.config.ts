@@ -12,6 +12,8 @@ export default defineConfig({
     // Line and daemon tests drive real git repositories end to end; on Windows under parallel load they can exceed the 5 s default;
     // the conflict tests take 17–31 s alone and went past 60 s in a whole run.
     testTimeout: 120_000,
+    // zero's verify keeps only the tail of the output, and the logs of passing tests pushed the names of failed tests out of it.
+    silent: "passed-only",
     // Capped by CPUs, free memory and total memory, or fixed by ZERO_TEST_WORKERS: see test/workers.ts for why.
     maxWorkers: testWorkers({
       cpus: availableParallelism(),
