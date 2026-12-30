@@ -570,6 +570,68 @@ describe("several machines and a Linux machine in the cloud", () => {
   });
 });
 
+describe("one panel for the whole factory", () => {
+  const HEADINGS = [["### Several machines", "#### One panel for the whole factory (Tailscale)"], ["### Varias máquinas", "#### Un solo panel para toda la fábrica (Tailscale)"]] as const;
+  const guides = [en, es].map((text, i) => {
+    const [, after] = subsection(text, HEADINGS[i]![0]).split(`${HEADINGS[i]![1]}\n`);
+    expect(after, HEADINGS[i]![1]).toBeDefined();
+    return after!;
+  });
+
+  it("goes step by step, in the same order and with the same blocks in both", () => {
+    for (const text of guides) {
+      expect(text.split("\n").flatMap((l) => /^(\d+)\. /.exec(l)?.[1] ?? [])).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+      const code = blocks(text).map((b) => b.body).join("\n");
+      const steps = [
+        "tailscale up", "tailscale serve --bg --http=4848 http://127.0.0.1:4848", "panelUrl: http://pc-vieja.mi-red.ts.net:4848",
+        "zero panel fabrica clave", "zero secret set ZERO_FACTORY_KEY", "zero shutdown", "zero start", "zero panel fabrica  ", "zero panel remote on",
+      ].map((piece) => {
+        expect(code, piece).toContain(piece);
+        return code.indexOf(piece);
+      });
+      expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+      // The key is asked for, never an argument.
+      expect(code).not.toMatch(/ZERO_FACTORY_KEY[ =]+[^\s#]/);
+      for (const piece of ["https://tailscale.com/download", "MagicDNS", "tailscale funnel", "0011-panel-entre-maquinas.md"]) expect(text, piece).toContain(piece);
+    }
+    expect(blocks(guides[0]!).map((b) => normalize(b.body))).toEqual(blocks(guides[1]!).map((b) => normalize(b.body)));
+  });
+
+  it("has an address that the factory file accepts", () => {
+    for (const text of guides) {
+      const file = FactorySchema.parse(parse(blocks(text).find((b) => b.info === "yaml")!.body));
+      expect(file.distributed!.panelUrl).toBe("http://pc-vieja.mi-red.ts.net:4848");
+    }
+  });
+
+  it("says that zero does not install Tailscale, what the key gives and what happens while a machine is not connected", () => {
+    for (const [text, words] of [
+      [guides[0]!, ["zero does not install Tailscale", "only on one machine", "`sin conexión`", "does not expire", "disabled", "5 minutes", "does not hide", "can act on every machine"]],
+      [guides[1]!, ["zero no instala Tailscale", "en una sola máquina", "`sin conexión`", "no vence", "deshabilitados", "5 minutos", "no oculta", "puede actuar en todas las máquinas"]],
+    ] as const) for (const word of words) expect(text, word).toContain(word);
+  });
+
+  it("leaves no claim that the machines never connect, nor the private network as a next step", () => {
+    expect(en).not.toMatch(/machines never connect|and its trace, are still for the machine/i);
+    expect(es).not.toMatch(/nunca se conectan entre sí|y su traza, siguen siendo/i);
+    expect(section(en, "## Next steps")).not.toMatch(/Tailscale|private network/i);
+    expect(section(es, "## Próximas etapas")).not.toMatch(/Tailscale|red privada/i);
+    expect(guide()).not.toContain("merging and the trace stay with the machine that has it");
+  });
+
+  it("is in the guide for agents and in an ADR", () => {
+    for (const [file, pieces] of [
+      ["docs/agents/distributed.md", ["panelUrl", "0011-panel-entre-maquinas.md", "One panel for the whole factory"]],
+      ["docs/agents/panel.md", ["ZERO_FACTORY_KEY", "POST /peer", "0011-panel-entre-maquinas.md", "tailscale serve"]],
+      ["docs/adr/0011-panel-entre-maquinas.md", ["# ADR 0011", "HMAC-SHA256", "ZERO_FACTORY_KEY", "ZERO_PANEL_KEY", "zero-coord", "ADR 0007", "sin conexión", "tailscale serve"]],
+      ["docs/adr/0007-fabrica-distribuida.md", ["0011-panel-entre-maquinas.md"]],
+    ] as const) {
+      const text = read(file);
+      for (const piece of pieces) expect(text, `${file}: ${piece}`).toContain(piece);
+    }
+  });
+});
+
 describe("agent packages", () => {
   afterEach(cleanup);
   const HEADINGS = [[en, "## Agent packages"], [es, "## Paquetes de agentes"]] as const;

@@ -45,8 +45,8 @@
 
 ## 6. Etapa 6: Documentación y guía de Tailscale
 
-- [ ] 6.1 Escribir docs/adr/0011-panel-entre-maquinas.md con la decisión: conexión directa firmada, clave que no viaja, zero-coord como respaldo, y qué cambia respecto del ADR 0007.
-- [ ] 6.2 Actualizar docs/agents/distributed.md y docs/agents/panel.md, corrigiendo que detener, descartar y la traza quedan solo en la máquina dueña.
-- [ ] 6.3 Agregar en README.md y README.es.md, dentro de Several machines / Varias máquinas, la guía paso a paso: instalar Tailscale por cuenta propia, iniciar sesión, activar MagicDNS, publicar el puerto local con `tailscale serve`, escribir `panelUrl`, crear y copiar la clave, reiniciar, comprobar con `zero panel fabrica` y dejar `zero panel remote on` en una sola máquina.
-- [ ] 6.4 Corregir en ambos README los párrafos que dicen que las máquinas nunca se conectan entre sí y el punto de la hoja de ruta sobre red privada; verificar los comandos contra la documentación oficial de Tailscale si hay acceso.
-- [ ] 6.5 Extender test/docs.test.ts con las piezas de la guía, y correr typecheck, las pruebas, la compilación y la validación de OpenSpec.
+- [x] 6.1 Escribir docs/adr/0011-panel-entre-maquinas.md con la decisión: conexión directa firmada, clave que no viaja, zero-coord como respaldo, y qué cambia respecto del ADR 0007.
+- [x] 6.2 Actualizar docs/agents/distributed.md y docs/agents/panel.md, corrigiendo que detener, descartar y la traza quedan solo en la máquina dueña.
+- [x] 6.3 Agregar en README.md y README.es.md, dentro de Several machines / Varias máquinas, la guía paso a paso: instalar Tailscale por cuenta propia, iniciar sesión, activar MagicDNS, publicar el puerto local con `tailscale serve`, escribir `panelUrl`, crear y copiar la clave, reiniciar, comprobar con `zero panel fabrica` y dejar `zero panel remote on` en una sola máquina.
+- [x] 6.4 Corregir en ambos README los párrafos que dicen que las máquinas nunca se conectan entre sí y el punto de la hoja de ruta sobre red privada; verificar los comandos contra la documentación oficial de Tailscale si hay acceso.
+- [x] 6.5 Extender test/docs.test.ts con las piezas de la guía, y correr typecheck, las pruebas, la compilación y la validación de OpenSpec.
