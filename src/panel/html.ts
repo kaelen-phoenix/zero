@@ -969,12 +969,12 @@ const STATION_LABEL: Record<LineStation, string> = {
 const STATE_TEXT: Record<StationState, string> = { pending: "pendiente", active: "activa", done: "lista", error: "error", waiting: "te espera" };
 const STATE_MARK: Record<StationState, string> = { pending: "○", active: "●", done: "✓", error: "✗", waiting: "⏸" };
 
-/** One station of a job card: an icon in the compact progress, with its time, cost, engine and error behind `<details>`. */
+/** One station of a job card: an icon in the compact progress, with its time, cost, engine, denied tools and error behind `<details>`. */
 function station(st: StationView): string {
   const d = st.detail;
   const label = STATION_LABEL[st.name];
   const detail = d
-    ? `Duración: ${esc(d.time)}<br>Costo: ${esc(d.cost ?? "sin costo")}${d.engines.length ? `<br>Motor: ${esc(d.engines.join(", "))}` : ""}${d.error ? `<br>Error: ${esc(d.error)}` : ""}`
+    ? `Duración: ${esc(d.time)}<br>Costo: ${esc(d.cost ?? "sin costo")}${d.engines.length ? `<br>Motor: ${esc(d.engines.join(", "))}` : ""}${d.denied ? `<br>${esc(d.denied)}` : ""}${d.error ? `<br>Error: ${esc(d.error)}` : ""}`
     : "Todavía no pasó por acá.";
   return `<li class="st" data-station="${st.name}" data-state="${st.state}"><details><summary title="${label}: ${STATE_TEXT[st.state]}"><span class="ic">${icon(ICONS[st.name])}</span><span class="nm">${label}</span><span class="mk" aria-hidden="true">${STATE_MARK[st.state]}</span><span class="tx">${STATE_TEXT[st.state]}</span></summary><div class="dt"><b>${label}</b> · ${STATE_TEXT[st.state]}${
     st.reason ? `<span class="why">${esc(st.reason)}</span>` : ""

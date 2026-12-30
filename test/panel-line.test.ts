@@ -277,6 +277,42 @@ describe("production line view", () => {
     expect(detail).toContain("claude");
   });
 
+  describe("denied tools in the station detail", () => {
+    /** A job with one agent span below its spec station per entry of `denials`, and a build agent without any. */
+    const render = (...denials: [count?: number, tools?: string][]) => {
+      const ctx = factory();
+      const j = job(ctx, "x", { status: "running", station: "build", attempt: 1 });
+      const spec = span(ctx, j.id, "zero.station.spec", { status: "ok" });
+      for (const [count, tools] of denials) {
+        span(ctx, j.id, "gen_ai.invoke_agent", { parent: spec, status: "ok", attrs: { "zero.engine": "claude", ...(count && { "zero.engine.denied.count": count, "zero.engine.denied.tools": tools }) } });
+      }
+      const attempt = span(ctx, j.id, "zero.attempt", { from: 2, attrs: { "zero.attempt": 1 } });
+      const build = span(ctx, j.id, "zero.station.build", { from: 2, parent: attempt });
+      span(ctx, j.id, "gen_ai.invoke_agent", { from: 2, parent: build, status: "ok", attrs: { "zero.engine": "claude" } });
+      const html = lineView(productionLine(ctx));
+      const row = rowOf(html, j.id);
+      const detail = (station: string) => new RegExp(`data-station="${station}".*?</details>`, "s").exec(row)![0];
+      return { html, row, detail };
+    };
+
+    it("adds up a station's calls and leaves the other stations alone", () => {
+      const { detail } = render([2, "Bash, WebFetch"], [1, "Bash"]);
+      expect(detail("spec")).toContain("<br>3 herramientas negadas: Bash, WebFetch");
+      expect(detail("build")).toContain("Motor: claude");
+      expect(detail("build")).not.toContain("negada");
+    });
+
+    it("says nothing without denials", () => {
+      expect(render([]).row).not.toContain("negada");
+    });
+
+    it("escapes the names", () => {
+      const { html } = render([1, "<img src=x>"]);
+      expect(html).toContain("1 herramienta negada: &lt;img src=x&gt;");
+      expect(html).not.toContain("<img src=x>");
+    });
+  });
+
   it("counts like factoryStatus and says when the factory is free", () => {
     const ctx = factory();
     const empty = lineView(productionLine(ctx));
