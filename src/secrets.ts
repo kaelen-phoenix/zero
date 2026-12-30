@@ -22,9 +22,12 @@ const MIN_VALUE_LENGTH = 8;
  * `password: hunter2`, `GITHUB_TOKEN=...`, `"password": "..."`, `token=\"...\"`: only the
  * value is a secret. A key prefix stays outside the match, which keeps it as
  * written and the search linear. A quoted key needs a quoted value: hiding a
- * bare one (`{"token":12345678}`) would take the closing brace with it.
+ * bare one (`{"token":12345678}`) would take the closing brace with it. The
+ * match is the key and separator (with the opening quote, if any); `redact`
+ * reads the value.
  */
-const ASSIGNMENT = /(password|passwd|secret|token|api[_-]?key)(\\*["']\s*[:=]\s*\\*["']|\s*[:=]\s*(?:\\*["'])?)([^\s"']{8,})/gi;
+const ASSIGNMENT = /(password|passwd|secret|token|api[_-]?key)(\\*["']\s*[:=]\s*\\*["']|\s*[:=]\s*(?:\\*["'])?)/gi;
+const BARE_VALUE = /[^\s"']{8,}/y;
 
 export const REDACTED = "[REDACTED]";
 
@@ -36,14 +39,74 @@ export function findSecret(text: string): string | undefined {
   return undefined;
 }
 
+/** Index where the value ends: the closing quote with the same escape level, on the same line, or -1. */
+function closingQuote(text: string, from: number, quote: string, level: number, lineEnd: number): number {
+  let run = 0;
+  for (let i = from; i < lineEnd; i++) {
+    const ch = text[i];
+    if (ch === "\\") run++;
+    else {
+      if (ch === quote && run === level) return i - level;
+      run = 0;
+    }
+  }
+  return -1;
+}
+
 export function redact(text: string): string {
   let out = text;
   for (const pattern of PATTERNS) out = out.replace(pattern, REDACTED);
-  return out.replace(ASSIGNMENT, (match: string, key: string, sep: string, value: string, offset: number, whole: string) => {
+  const parts: string[] = [];
+  let copied = 0;
+  // A failed search up to a line end rules out every later opening of the same kind before it.
+  let lineEnd = -1;
+  const unclosedUntil = new Map<string, number>();
+  ASSIGNMENT.lastIndex = 0;
+  for (let m = ASSIGNMENT.exec(out); m; m = ASSIGNMENT.exec(out)) {
+    const start = m.index + m[0].length;
+    const opener = m[2] ?? "";
+    const last = opener[opener.length - 1];
+    const quote = last === '"' || last === "'" ? last : undefined;
+    if (quote) {
+      let level = 0;
+      while (opener[opener.length - 2 - level] === "\\") level++;
+      if (start > lineEnd) {
+        lineEnd = out.length;
+        for (let i = start; i < out.length; i++) {
+          if (out[i] === "\n" || out[i] === "\r") {
+            lineEnd = i;
+            break;
+          }
+        }
+      }
+      const kind = `${quote}${level}`;
+      if (start >= (unclosedUntil.get(kind) ?? -1)) {
+        const close = closingQuote(out, start, quote, level, lineEnd);
+        if (close >= 0) {
+          if (close - start >= MIN_VALUE_LENGTH) {
+            parts.push(out.slice(copied, start), REDACTED);
+            copied = close;
+          }
+          ASSIGNMENT.lastIndex = close;
+          continue;
+        }
+        unclosedUntil.set(kind, lineEnd);
+      }
+    }
+    BARE_VALUE.lastIndex = start;
+    const bare = BARE_VALUE.exec(out);
+    if (!bare) continue;
     // Backslashes right before a quote escape it: they are not part of the value.
-    const next = whole[offset + match.length];
+    const value = bare[0];
+    const next = out[start + value.length];
     let end = value.length;
     if (next === '"' || next === "'") while (end > 0 && value[end - 1] === "\\") end--;
-    return end < MIN_VALUE_LENGTH ? match : `${key}${sep}${REDACTED}${value.slice(end)}`;
-  });
+    if (end >= MIN_VALUE_LENGTH) {
+      parts.push(out.slice(copied, start), REDACTED);
+      copied = start + end;
+    }
+    ASSIGNMENT.lastIndex = start + value.length;
+  }
+  parts.push(out.slice(copied));
+  return parts.join("");
 }

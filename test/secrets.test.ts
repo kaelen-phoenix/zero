@@ -157,3 +157,44 @@ it.each([
 it("this file holds no literal that looks like a credential", () => {
   expect(findSecret(readFileSync(new URL(import.meta.url), "utf8"))).toBeUndefined();
 });
+
+describe("quoted values redacted whole", () => {
+  const phrase = "una frase larga";
+  it.each([
+    [`use password="${phrase}" now`, `use password="${REDACTED}" now`],
+    [`api_key: '${phrase}'`, `api_key: '${REDACTED}'`],
+    [`token=\\"${phrase}\\" fin`, `token=\\"${REDACTED}\\" fin`],
+    [`password="frase con d'espacios aqui"`, `password="${REDACTED}"`],
+    [`{"password": "${REDACTED} muy larga"}`, `{"password": "${REDACTED}"}`],
+    [`"password": "${phrase}"`, `"password": "${REDACTED}"`],
+    [`password="${phrase}" token='otra ${phrase}'`, `password="${REDACTED}" token='${REDACTED}'`],
+    [`password="a b c d"`, `password="a b c d"`],
+    [`token: abcdefgh ijk`, `token: ${REDACTED} ijk`],
+    [`password="abcdefghij klm`, `password="${REDACTED} klm`],
+    [`password="abcdefghij klm\nx "`, `password="${REDACTED} klm\nx "`],
+  ])("redacts %j", (input, expected) => {
+    expect(redact(input)).toBe(expected);
+  });
+
+  it("keeps serialised JSON valid, once and twice", () => {
+    const once = JSON.stringify({ password: phrase, name: "harmless value" });
+    expect(redact(once)).toBe(JSON.stringify({ password: REDACTED, name: "harmless value" }));
+    const twice = JSON.stringify(JSON.stringify({ password: phrase }));
+    const result = redact(twice);
+    expect(result).toBe(JSON.stringify(JSON.stringify({ password: REDACTED })));
+    expect(JSON.parse(JSON.parse(result))).toEqual({ password: REDACTED });
+  });
+
+  it("stays linear with unclosed quotes", () => {
+    for (const unit of ['token="', "password=\"a "]) {
+      const text = unit.repeat(Math.ceil(200_000 / unit.length));
+      const started = Date.now();
+      redact(text);
+      expect(Date.now() - started).toBeLessThan(1000);
+    }
+  });
+
+  it("findSecret does not reject a quoted phrase", () => {
+    expect(findSecret(`password="${phrase}"`)).toBeUndefined();
+  });
+});
