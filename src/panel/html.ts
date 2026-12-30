@@ -335,9 +335,17 @@ const chip = (status: JobStatus) => `<span class="chip" data-status="${status}">
 /** Where a job is, only with other machines in the factory. */
 const onMachine = (m?: JobMachine) => (m ? (m.alive ? esc(machineNote(m)) : `<span class="bad">${esc(machineNote(m))}</span>`) : "");
 
+/** The pull request and the cost another machine tells of its job, when it does. */
+const awayFacts = (j: FactoryJob) =>
+  `${j.pullRequest ? ` · <a href="${esc(j.pullRequest)}">${esc(j.pullRequest)}</a>` : ""}${j.costUsd === undefined ? "" : ` · costo ${usd(j.costUsd)}`}`;
+
+/** How much of a reason a list shows; the job's page has all of it. */
+const AWAY_REASON = 200;
+const awayReason = (reason: string) => (reason.length > AWAY_REASON ? `${reason.slice(0, AWAY_REASON)}…` : reason);
+
 /** A job another machine has: its texts come from that machine. */
 const awayLine = (j: FactoryJob) =>
-  `<li><div class="top"><a class="job" href="/job/${esc(j.id)}"><b>${esc(j.title)}</b></a>${chip(j.status)}</div><span class="muted">${esc(j.id)} · ${esc(j.line)} · ${esc(describeFactoryJob(j))}${onMachine(j.machine)}</span></li>`;
+  `<li><div class="top"><a class="job" href="/job/${esc(j.id)}"><b>${esc(j.title)}</b></a>${chip(j.status)}</div><span class="muted">${esc(j.id)} · ${esc(j.line)} · ${esc(describeFactoryJob(j))}${awayFacts(j)}${onMachine(j.machine)}</span>${j.reason ? `<br><span class="muted">Motivo: ${esc(awayReason(j.reason))}</span>` : ""}</li>`;
 
 /** Where an answer goes, or what was already sent from here. */
 const awayNote = (m: JobMachine, note?: string) => `<p class="muted">${note ? `Desde esta máquina: ${esc(note)}.` : `Tu respuesta se entrega en la máquina ${esc(m.name)}${m.alive ? "" : " cuando vuelva"}.`}</p>`;
@@ -480,10 +488,11 @@ export function factoryJobPage(job: FactoryJob, nonce: string, flash?: string): 
   return page(
     job.title,
     `<div class="card"><h1>${esc(job.title)}</h1>
-<p class="muted">${esc(job.id)} · línea ${esc(job.line)} · prioridad ${esc(job.priority)}${onMachine(job.machine)}</p>
+<p class="muted">${esc(job.id)} · línea ${esc(job.line)} · prioridad ${esc(job.priority)}${awayFacts(job)}${onMachine(job.machine)}</p>
 <p>${chip(job.status)} <b>${esc(describeFactoryJob(job))}</b></p>
+${job.reason ? `<h2>Motivo</h2><pre>${esc(job.reason)}</pre>` : ""}
 ${job.question ? `<h2>Pregunta para vos</h2>${awayQuestion(job)}` : ""}
-${job.note && !job.question ? `<p class="muted">Pedido desde esta máquina: ${esc(job.note)}.</p>` : `<p class="muted">La traza y la entrega están en la máquina ${esc(job.machine.name)}.</p>`}</div>`,
+${job.note && !job.question ? `<p class="muted">Pedido desde esta máquina: ${esc(job.note)}.</p>` : `<p class="muted">La traza está en la máquina ${esc(job.machine.name)}.</p>`}</div>`,
     { nonce, flash, refresh: !FINAL_STATUSES.includes(job.status) },
   );
 }

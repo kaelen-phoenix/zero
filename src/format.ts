@@ -345,6 +345,9 @@ export function formatFactoryJob(job: FactoryJob, told: string[] = []): string {
     `Prioridad: ${job.priority}`,
     `Máquina: ${job.machine.name}${job.machine.alive ? "" : " (máquina caída)"}`,
   ];
+  if (job.costUsd !== undefined) lines.push(`Costo: ${usd(job.costUsd)}`);
+  if (job.pullRequest) lines.push(`Pull request: ${job.pullRequest}`);
+  if (job.reason) lines.push(`Motivo: ${job.reason}`);
   if (job.question) {
     lines.push("", "Pregunta para vos:", job.question.text, "", `Vence ${job.question.expiresAt}; si nadie responde: ${job.question.onTimeout === "approve" ? "se aprueba" : "se rechaza"}.`);
   }

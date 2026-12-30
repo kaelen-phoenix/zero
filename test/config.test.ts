@@ -401,3 +401,57 @@ describe("legacy night shift keys", () => {
     expect(readFileSync(path, "utf8")).toBe(text);
   });
 });
+
+describe("distributed.panelUrl", () => {
+  const load = (url: string) => parseFactory(`distributed:\n  repository: me/zero-coord\n  panelUrl: ${JSON.stringify(url)}\n`).distributed?.panelUrl;
+
+  it("keeps a private address as written, and is optional", () => {
+    for (const url of [
+      "http://pc-vieja.mi-red.ts.net:4848",
+      "https://pc-vieja.mi-red.ts.net",
+      "http://pc:4848",
+      "http://pc.local:4848",
+      "http://pc.internal",
+      "http://10.1.2.3:4848",
+      "http://172.16.0.1",
+      "http://172.31.255.254",
+      "http://192.168.1.5:4848",
+      "http://100.64.0.1:4848",
+      "http://100.127.255.254",
+      "http://[fd7a:115c:a1e0::1]:4848",
+    ]) expect(load(url), url).toBe(url);
+    expect(parseFactory("distributed:\n  repository: me/zero-coord\n").distributed?.panelUrl).toBeUndefined();
+  });
+
+  it("refuses any other address, naming the field and not the address", () => {
+    for (const url of [
+      "https://example.com",
+      "http://127.0.0.1:4848",
+      "http://localhost:4848",
+      "http://2130706433",
+      "http://[::1]:4848",
+      "http://[::ffff:10.0.0.1]",
+      "http://[fc::1]",
+      "http://169.254.169.254",
+      "http://172.32.0.1",
+      "http://100.128.0.1",
+      "http://8.8.8.8",
+      "http://u:p@pc:4848",
+      "http://@pc:4848",
+      "http://pc:4848/ruta",
+      "http://pc:4848/",
+      "http://pc:4848?x=1",
+      "http://pc:4848#k",
+      "http://pc:4848\\ruta",
+      "http://ts.net",
+      "http://.ts.net",
+      "http://pc.ts.net.example.com",
+      "ftp://pc:4848",
+      "pc:4848",
+      "",
+    ]) {
+      expect(() => load(url), url).toThrow(/distributed\.panelUrl: .*privada/);
+    }
+    expect(() => load("http://quien:clave-mia@pc")).not.toThrow(/clave-mia/);
+  });
+});

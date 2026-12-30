@@ -170,6 +170,28 @@ describe("heartbeat", () => {
     expect(machines.find((m) => m.id === A.id)?.jobs).toEqual(["abc12345"]);
   });
 
+  it("tells how to reach the machine's panel, only when it says so", async () => {
+    const api = memoryCoord();
+    const panelUrl = "http://pc-vieja.mi-red.ts.net:4848";
+    await heartbeat(api, A, caps, [], t0, undefined, panelUrl);
+    await heartbeat(api, B, caps, [], t0);
+    expect(JSON.parse(api.refs.get(machineRef(A.id))!.data).panelUrl).toBe(panelUrl);
+    expect(api.refs.get(machineRef(B.id))!.data).not.toContain("panelUrl");
+    const machines = await listMachines(api, t0);
+    expect(machines.find((m) => m.id === A.id)?.panelUrl).toBe(panelUrl);
+    expect(machines.find((m) => m.id === B.id)).not.toHaveProperty("panelUrl");
+  });
+
+  it("drops an address that is not private, and keeps the rest of the heartbeat", async () => {
+    for (const panelUrl of ["http://169.254.169.254", "https://example.com", "javascript:alert(1)", 7, null, { href: "http://pc" }]) {
+      const api = memoryCoord();
+      await heartbeat(api, A, caps, ["abc12345"], t0);
+      const beat = JSON.parse(api.refs.get(machineRef(A.id))!.data) as object;
+      await api.write(machineRef(A.id), JSON.stringify({ ...beat, panelUrl }));
+      expect(await listMachines(api, t0)).toEqual([{ ...beat, alive: true }]);
+    }
+  });
+
   it("skips records that are not machines", async () => {
     const api = memoryCoord();
     await api.write("machines/broken", "not json");

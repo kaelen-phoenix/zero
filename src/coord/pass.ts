@@ -78,7 +78,7 @@ export async function coordPass(
   const machine = machineIdentity(ctx.store, ctx.config);
   await probeOnce(ctx, api, distributed.repository, machine.id, now);
   const jobs = ctx.store.listJobs({ status: ["running"] }).map((j) => j.id);
-  await heartbeat(api, machine, machineCapabilities(ctx.config, box), jobs, now, stationReadiness(ctx));
+  await heartbeat(api, machine, machineCapabilities(ctx.config, box), jobs, now, stationReadiness(ctx), distributed.panelUrl);
   const machines = await listMachines(api, now, distributed.leaseMinutes);
   ctx.store.setKv(MACHINES_KEY, JSON.stringify(machines));
   if (coordReady(ctx)) {

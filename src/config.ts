@@ -8,6 +8,7 @@ import { BUILT_IN_ENGINES } from "./engines/index.js";
 import { SECRET_NAME } from "./keychain.js";
 import { log } from "./log.js";
 import { parseGitSource, stableChannelProblem } from "./package-source.js";
+import { isPrivateUrl, PRIVATE_URL_HELP } from "./private-url.js";
 import { findSecret } from "./secrets.js";
 import type { Skill } from "./skills.js";
 
@@ -619,6 +620,8 @@ export const FactorySchema = z
         leaseMinutes: z.number().int().min(2).default(10),
         /** Absent: the host name. */
         machine: z.string().min(1).optional(),
+        /** How the other machines reach this one's panel, announced in the heartbeat; absent: they do not. */
+        panelUrl: z.string().refine(isPrivateUrl, PRIVATE_URL_HELP).optional(),
       })
       .strict()
       .refine((d) => d.leaseMinutes * 60 >= d.heartbeatSeconds * 3, {

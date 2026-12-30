@@ -1,5 +1,6 @@
 import type { FactoryConfig } from "../config.js";
 import { jobName } from "../format.js";
+import { pullRequestOf } from "../line/automerge.js";
 import { endedElsewhere } from "../line/finish.js";
 import { scrubLocal } from "../line/research.js";
 import { jobStage } from "../line/spec.js";
@@ -7,7 +8,7 @@ import type { MachineIdentity } from "../machine.js";
 import { storedPriority } from "../priority.js";
 import { FINAL_STATUSES, type Job, type Store } from "../state/store.js";
 import { outbox } from "./outbox.js";
-import { CONTROL, MAX_STATUS_ITEMS, MAX_STATUS_TEXT, MAX_STATUS_TITLE, readStatusRecord, statusJob, statusProposal, statusRef, TEXT_CONTROL, type ClaimRecord, type CoordApi, type StatusJob, type StatusRecord } from "./protocol.js";
+import { CONTROL, MAX_STATUS_ITEMS, MAX_STATUS_REASON, MAX_STATUS_TEXT, MAX_STATUS_TITLE, readStatusRecord, STATUS_PULL_REQUEST, statusJob, statusProposal, statusRef, TEXT_CONTROL, type ClaimRecord, type CoordApi, type StatusJob, type StatusRecord } from "./protocol.js";
 
 /** What the other machines said of their jobs, and who holds them, as the last coordination pass read it. */
 export const STATUS_KEY = "coord:status";
@@ -30,10 +31,19 @@ interface StatusCtx {
 
 const order = (a: { id: string }, b: { id: string }): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+/** The address of a job's GitHub pull request, without whatever follows its number. */
+function deliveredPullRequest(job: Job): string | undefined {
+  const pr = job.delivery?.url ? pullRequestOf(job.delivery.url) : undefined;
+  const url = pr && `https://github.com/${pr.repository}/pull/${pr.number}`;
+  return url && STATUS_PULL_REQUEST.test(url) ? url : undefined;
+}
+
 /** A job as this machine shows it, with its texts as they are. */
 export function ownStatusJob(job: Job): StatusJob {
   const stage = FINAL_STATUSES.includes(job.status) ? undefined : jobStage(job);
   const question = job.status === "waiting" ? job.question : undefined;
+  const pullRequest = deliveredPullRequest(job);
+  const costUsd = Math.round(job.costUsd * 100) / 100;
   return {
     id: job.id,
     line: job.line,
@@ -46,6 +56,9 @@ export function ownStatusJob(job: Job): StatusJob {
     createdAt: job.createdAt,
     ...(job.finishedAt && { finishedAt: job.finishedAt }),
     ...(question && { question }),
+    ...(job.reason && { reason: job.reason }),
+    ...(pullRequest && { pullRequest }),
+    ...(costUsd > 0 && { costUsd }),
   };
 }
 
@@ -61,12 +74,14 @@ export function ownStatus(ctx: StatusCtx, id: string, now: Date): StatusRecord {
   const title = (line: string, value: string) => text(line, value, CONTROL, MAX_STATUS_TITLE);
   const told = (job: Job): StatusJob | undefined => {
     const clean = ownStatusJob({ ...job, request: title(job.line, job.request), title: job.title && title(job.line, job.title) });
-    const { stage, question } = clean;
+    const { stage, question, reason: why, ...rest } = clean;
+    const reason = why && text(job.line, why, TEXT_CONTROL, MAX_STATUS_REASON);
     return statusJob({
-      ...clean,
+      ...rest,
       title: clean.title || job.id,
       ...(stage && { stage: { ...stage, title: title(job.line, stage.title) } }),
       ...(question && { question: { ...question, text: text(job.line, question.text) } }),
+      ...(reason && { reason }),
     });
   };
   const listed = (status: Job["status"]) => store.listJobs({ status: [status], limit: -1 });

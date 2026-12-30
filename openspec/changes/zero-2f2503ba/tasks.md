@@ -2,12 +2,12 @@
 
 ## 1. Etapa 1: Dirección, clave y resumen publicado
 
-- [ ] 1.1 En src/config.ts agregar `distributed.panelUrl` opcional, con un validador de direcciones privadas en un módulo sin dependencias de app.ts, para que lo use también src/coord/protocol.ts.
-- [ ] 1.2 Agregar el campo opcional de dirección a `MachineRecord`, escribirlo en `heartbeat` desde `coordPass` y validarlo en `readMachine`, descartando solo ese campo si es inválido.
-- [ ] 1.3 Agregar a `StatusJob` los campos opcionales `reason`, `pullRequest` y `costUsd`; completarlos en `ownStatusJob` y `ownStatus` (limpiar el texto entero antes de cortarlo) y validarlos en `statusJob`, usando el patrón de `pullRequestOf` para la dirección.
-- [ ] 1.4 Mostrar esos campos, escapados, en `factoryJobPage`, `awayLine` y `formatFactoryJob`.
-- [ ] 1.5 En src/panel/key.ts agregar la lectura y creación de `ZERO_FACTORY_KEY` (mínimo 32 caracteres), y en src/cli.ts el comando `zero panel fabrica clave` con su ayuda.
-- [ ] 1.6 Pruebas en test/config.test.ts, test/coord-protocol.test.ts y test/coord-status.test.ts, incluidos registros sin los campos nuevos.
+- [x] 1.1 En src/config.ts agregar `distributed.panelUrl` opcional, con un validador de direcciones privadas en un módulo sin dependencias de app.ts, para que lo use también src/coord/protocol.ts.
+- [x] 1.2 Agregar el campo opcional de dirección a `MachineRecord`, escribirlo en `heartbeat` desde `coordPass` y validarlo en `readMachine`, descartando solo ese campo si es inválido.
+- [x] 1.3 Agregar a `StatusJob` los campos opcionales `reason`, `pullRequest` y `costUsd`; completarlos en `ownStatusJob` y `ownStatus` (limpiar el texto entero antes de cortarlo) y validarlos en `statusJob`, usando el patrón de `pullRequestOf` para la dirección.
+- [x] 1.4 Mostrar esos campos, escapados, en `factoryJobPage`, `awayLine` y `formatFactoryJob`.
+- [x] 1.5 En src/panel/key.ts agregar la lectura y creación de `ZERO_FACTORY_KEY` (mínimo 32 caracteres), y en src/cli.ts el comando `zero panel fabrica clave` con su ayuda.
+- [x] 1.6 Pruebas en test/config.test.ts, test/coord-protocol.test.ts y test/coord-status.test.ts, incluidos registros sin los campos nuevos.
 
 ## 2. Etapa 2: Conexión autenticada entre paneles
 
