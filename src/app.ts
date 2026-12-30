@@ -2013,13 +2013,14 @@ function deliveredPullRequest(ctx: FactoryContext, target: string): Job | { line
  * Merges a pull request the factory delivered because the person in charge asked for it (CLI, chat or panel),
  * with or without `autoMerge` on its line, only when GitHub says it is ready. An open pull request of a line's
  * repository that the factory did not deliver is merged the same way, pinned to the head read, writing no job.
+ * A delivered one behind its base is updated first and merged later (`MergeOutcome.pending`).
  */
 export async function mergePullRequest(ctx: FactoryContext, target: string, opts: { via: MergeVia; api?: MergeApiFactory }): Promise<MergeOutcome> {
   const found = deliveredPullRequest(ctx, target);
   if (!("id" in found)) {
     const gh = (opts.api ?? directMerges(ctx))(pullRequestOf(found.url)!.repository, found.line);
     if (!gh) return { url: found.url, merged: false, why: "sin acceso a GitHub: iniciá sesión con `gh auth login` o definí GH_TOKEN" };
-    return mergeForeignRequested(ctx, found.url, gh, opts.via);
+    return mergeForeignRequested(ctx, found.url, found.line.name, gh, opts.via);
   }
   const job = found;
   const url = job.delivery!.url!;
@@ -3039,8 +3040,11 @@ export async function confirmRemoteAction(ctx: FactoryContext, id: string, opts:
   if (Date.parse(held.expiresAt) <= now.getTime()) return { ok: false, text: `La acción pendiente ${held.id} (${held.text}) venció sin confirmarse: no se hizo nada.` };
   const subscription = () => onSubscription(ctx.store, ctx.config.engine);
   switch (held.tool) {
-    case "zero_merge":
-      return { ok: true, text: formatMerge(await mergePullRequest(ctx, held.args.target, { via: "chat", ...(opts.merges && { api: opts.merges }) })) };
+    case "zero_merge": {
+      const r = await mergePullRequest(ctx, held.args.target, { via: "chat", ...(opts.merges && { api: opts.merges }) });
+      // With a job the caller starts the factory, which has to go on with a pending merge.
+      return { ok: true, text: formatMerge(r), ...(r.pending && { job: r.job }) };
+    }
     case "zero_stop": {
       const r = await stop(ctx, held.args.job);
       return { ok: true, text: r.factory ? "Fábrica detenida: nada nuevo empieza hasta que la reanudes." : formatJob(r.job!, { subscription: subscription() }) };

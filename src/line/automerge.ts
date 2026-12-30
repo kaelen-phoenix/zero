@@ -29,7 +29,9 @@ import { checkedOutAt } from "../workspace.js";
  * back the same way to fix them on its own branch (`fixChecks`), with what the
  * checks said as feedback, at most `MAX_CHECK_FIXES` times and once per tip.
  * Nothing is merged behind its base: the job goes back the same way to merge it
- * in, renumbering migrations, and its new checks are waited for.
+ * in, renumbering migrations, and its new checks are waited for. One the person
+ * in charge asked to merge while behind (`MergeState.requested`) is watched the
+ * same way on any line until it is merged, or forgotten once it is blocked.
  */
 
 export interface PullRequestState {
@@ -280,6 +282,8 @@ export interface MergeState {
   train?: string;
   /** Given back, once, what conflicts and refreshes spent on it when it became the head of its line's train (see `advanceTrains`). */
   trainHead?: true;
+  /** The person in charge asked, from here, to merge it while it was not ready to: watched until merged or blocked. */
+  requested?: MergeVia;
   /** When it was first seen blocked, kept while it stays blocked and gone in any other state (see `urgentUnjamPass`). */
   blockedSince?: string;
 }
@@ -309,19 +313,26 @@ export function recordMergeCommit(ctx: FactoryContext, job: Job, commit: string 
   return ctx.store.updateJob(job.id, { delivery: { ...job.delivery, commit } });
 }
 
-/** Delivered jobs whose pull request the factory still has to merge: on lines with `autoMerge`, or in a train. */
+/** Delivered jobs whose pull request the factory still has to merge: on lines with `autoMerge`, in a train, or asked for. */
 export function watchedJobs(ctx: FactoryContext): Job[] {
   const trains = new Map<string, Set<string>>();
   const inTrain = (job: Job) => {
     if (!trains.has(job.line)) trains.set(job.line, new Set(readTrain(ctx, job.line)?.entries.map((e) => e.job) ?? []));
     return trains.get(job.line)!.has(job.id);
   };
+  // Every state in one read: any delivered pull request may have been asked for.
+  const states = new Map(ctx.store.kvWithPrefix(mergeKey("")));
+  const saved = { getKv: (key: string) => states.get(key) };
   return ctx.store.listJobs({ status: ["delivered"], limit: -1 }).filter((job) => {
-    if (!job.delivery?.url || !(job.delivery.autoMerge || inTrain(job))) return false;
-    const state = readMergeState(ctx.store, job.id);
-    return !state || !FINAL.has(state.status);
+    if (!job.delivery?.url) return false;
+    const state = readMergeState(saved, job.id);
+    if (state && FINAL.has(state.status)) return false;
+    return Boolean(job.delivery.autoMerge || state?.requested || inTrain(job));
   });
 }
+
+/** Whether a merge the person in charge asked for is still to be made, which the daemon polls for on any line. */
+export const mergeAsked = (ctx: FactoryContext) => watchedJobs(ctx).some((job) => readMergeState(ctx.store, job.id)?.requested);
 
 const EXPIRED = "pasaron 14 días sin poder fundirlo";
 
@@ -721,7 +732,7 @@ function localAtHead(ctx: FactoryContext, job: Job, line: LineConfig, head: stri
  */
 function takeBack(ctx: FactoryContext, job: Job, head: string, state: MergeState, save: (next: MergeState) => void, inTrain = false, refresh = false): true | { why?: string } {
   const line = ctx.config.lines.find((l) => l.name === job.line);
-  if (!line || !(line.autoMerge || inTrain) || !job.spec) return {};
+  if (!line || !(line.autoMerge || inTrain || state.requested) || !job.spec) return {};
   const resolutions = state.resolutions ?? 0;
   const refreshes = state.refreshes ?? 0;
   if (!refresh && resolutions >= MAX_RESOLUTIONS) {
@@ -848,6 +859,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     ...(state.billingRerun && { billingRerun: state.billingRerun }),
     ...(state.cancelledReruns && { cancelledReruns: state.cancelledReruns }),
     ...(state.trainHead && { trainHead: state.trainHead }),
+    ...(state.requested && { requested: state.requested }),
   });
   // What the checks of this look left queued: saved with whatever comes next, until a look that reads none.
   let queued: string[] = [];
@@ -883,6 +895,8 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     trainHead = headOf(ctx, train, job.id)!;
     if (trainHead.job !== job.id) return behindHead();
   }
+  // Watched only because it was asked for: merged or updated, but never commented on, rerun or fixed.
+  const onlyRequested = Boolean(state.requested) && !job.delivery!.autoMerge && !train;
   // A pull request the factory did not open is acted on only at the head zero verified: a later push is unchecked.
   const pinned = train ? trainHead!.head : undefined;
   // One whose job never passed verify and the reviews (it gave up, or was stopped, back at the head adopted) has
@@ -917,7 +931,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
   if (state.conflict && state.conflict !== pr.headSha) delete state.conflict;
   const conflicted = pr.open && !pr.merged && (pr.mergeable === false || state.conflict === pr.headSha);
   let refused: string | undefined;
-  if (conflicted && since <= WATCH_MS) {
+  if (conflicted && since <= WATCH_MS && !onlyRequested) {
     const taken = takeBack(ctx, job, pr.headSha, state, save, Boolean(train));
     if (taken === true) return;
     refused = taken.why;
@@ -933,7 +947,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
   if (decision.kind === "gone") return save({ status: decision.merged ? "merged" : "closed", why: decision.merged ? "fundido por otra persona" : "cerrado sin fundir" });
   if (since > WATCH_MS) return save({ status: "expired", why: EXPIRED });
   // Failed checks on a tip GitHub has not called mergeable may hide a conflict, which comes first: no update, rerun or fix gets it merged.
-  if (decision.kind === "blocked" && decision.failed && !conflicted && pr.mergeable !== true && conflictsLocally(ctx, job, pr.headSha)) {
+  if (decision.kind === "blocked" && decision.failed && !onlyRequested && !conflicted && pr.mergeable !== true && conflictsLocally(ctx, job, pr.headSha)) {
     state.conflict = pr.headSha;
     const taken = takeBack(ctx, job, pr.headSha, state, save, Boolean(train));
     if (taken === true) return;
@@ -950,6 +964,12 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     delete state.refreshing;
     if (!refreshedElsewhere(ctx, job, repository, now)) refreshing.delete(repository);
   }
+  // What was asked for failed: the request is over, and nothing is done about it on its own.
+  const forget = (why: string) => {
+    delete state.requested;
+    return save({ status: "blocked", why, reported: state.reported });
+  };
+  if (onlyRequested && (decision.kind === "blocked" || decision.kind === "cancelled")) return forget(decision.why);
   if (decision.kind === "cancelled") {
     const busy = (refreshing.has(repository) && !state.refreshing) || firstChecksElsewhere(ctx, job, repository, now);
     return rerunCancelled(job, gh, pr, decision, state, save, refreshing, repository, busy, unchanged, now);
@@ -1055,6 +1075,8 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     }
   }
   if (decision.kind === "blocked") {
+    // An update that cannot be made is only known after looking at the base.
+    if (onlyRequested) return forget(decision.why);
     if (state.reported !== decision.key) {
       await gh.comment(number, `La fábrica no funde este pull request: ${decision.why}. Queda abierto; si se arregla, lo funde en la próxima revisión.`);
     }
@@ -1067,9 +1089,11 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     });
   }
 
-  recordMergeCommit(ctx, job, await gh.merge(number, pr.headSha));
-  save({ status: "merged", why: "fundido por la fábrica" });
+  const commit = await gh.merge(number, pr.headSha);
+  recordMergeCommit(ctx, job, commit);
+  save({ status: "merged", why: state.requested ? ON_REQUEST : "fundido por la fábrica" });
   log.info("pull request merged", { job: job.id, url: job.delivery!.url });
+  if (state.requested) await recordRequestedMerge(ctx, job, commit, state.requested);
   await gh.deleteBranch(job.delivery!.branch).catch((err) => log.warn("could not delete merged branch", { job: job.id, error: String(err) }));
   if (job.source?.kind === "github-issue" && !deploysAfterMerge(ctx, job)) {
     await gh.comment(job.source.number, `La fábrica fundió ${job.delivery!.url}: el cambio ya está en la rama base.`);
@@ -1124,6 +1148,8 @@ export interface MergeOutcome {
   commit?: string;
   /** Why it was not merged. */
   why?: string;
+  /** Not merged yet, but asked for: the factory goes on and merges it on its own once it is ready. */
+  pending?: true;
   /** The line declares `deploy`: the issue stays open until the deployment is confirmed. */
   deploy?: true;
 }
@@ -1133,7 +1159,9 @@ const ON_REQUEST = "fundido a pedido de quien está a cargo";
 /**
  * Merges a delivered pull request because the person in charge asked for it, whether or not its line has
  * `autoMerge`, but only when `mergeDecision` says it is ready: otherwise it says why and touches nothing on
- * GitHub. A refusal of the merge itself comes back as not merged. What follows a merge (branch, issue,
+ * GitHub. Ready but behind its base, or waiting for another of its repository to be updated, it comes back
+ * `pending`: saved as asked for (`MergeState.requested`), updated through its job (`takeBack`) and merged by
+ * `pollMerges`. A refusal of the merge itself comes back as not merged. What follows a merge (branch, issue,
  * townhall) is best effort and never turns it into a failure.
  */
 export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi, via: MergeVia): Promise<MergeOutcome> {
@@ -1156,6 +1184,45 @@ export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi
   }
   if (decision.kind !== "merge") return not(decision.why);
 
+  const repository = pullRequestOf(url)!.repository;
+  const later = (why: string): MergeOutcome => {
+    const { turn: _turn, train: _train, queued: _queued, ...rest } = state;
+    ctx.store.setKv(key, JSON.stringify(stampBlocked(state, { ...rest, status: "waiting", why, requested: via }, iso(now))));
+    return { ...not(why), pending: true };
+  };
+  const holder = updateHolder(ctx, repository, job.id, now);
+  if (holder) return later(`espera a que se actualice ${holder.delivery!.url}; lo fundo después`);
+  let behind: boolean;
+  try {
+    behind = Boolean(pr.base && gh.behind && (await gh.behind(pr.base, pr.headSha)));
+  } catch (err) {
+    if (err instanceof GithubHalted || isRateLimit(err)) throw err;
+    return not(`no pude saber si está ${BEHIND}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (behind) {
+    // Nothing left to try: blocked, and no longer asked for.
+    const stuck = (cause: string) => {
+      const why = `está ${BEHIND} ${cause}`;
+      delete state.requested;
+      save("blocked", why);
+      return not(why);
+    };
+    if (state.updating === pr.headSha) return stuck("y falló la actualización de este head: falta actualizarlo a mano");
+    if ((state.refreshes ?? 0) >= MAX_REFRESHES) return stuck(`y ya se usaron las ${MAX_REFRESHES} actualizaciones automáticas: falta actualizarlo a mano`);
+    const line = ctx.config.lines.find((l) => l.name === job.line);
+    if (!line || !job.spec) return stuck("y su trabajo no tiene línea o especificación: falta actualizarlo a mano");
+    const train = trainOf(ctx, job);
+    const head = train && headOf(ctx, train);
+    if (head && head.job !== job.id) return later(`está ${BEHIND}; en el tren: espera a ${head.url} y después lo actualizo y lo fundo`);
+    if (linePaused(ctx.store, job.line)) return later(`está ${BEHIND} y su línea está en pausa: lo actualizo y lo fundo cuando se reanude`);
+    if (elsewhere(ctx, job, repository).some((other) => holds(other.state, now))) return later(`está ${BEHIND}; espera su turno para actualizarse y después lo fundo`);
+    const store = (next: MergeState) => ctx.store.setKv(key, JSON.stringify(stampBlocked(state, { ...state, requested: via, ...next }, iso(now))));
+    const taken = takeBack(ctx, job, pr.headSha, { ...state, requested: via }, store, Boolean(train), true);
+    if (taken !== true && taken.why) return not(`está ${BEHIND} y ${taken.why}`);
+    if (taken !== true) return later(`está ${BEHIND}; espera actualizarse y después lo fundo`);
+    return { ...not(`está ${BEHIND}: lo estoy actualizando y lo fundo cuando sus checks nuevos estén en verde`), pending: true };
+  }
+
   let commit: string | undefined;
   try {
     commit = await gh.merge(number, pr.headSha);
@@ -1165,27 +1232,34 @@ export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi
   }
   recordMergeCommit(ctx, job, commit);
   save("merged", ON_REQUEST);
-  ctx.tracer.start("zero.merge", { jobId: job.id, parentId: ctx.tracer.jobSpanId(job.id), attrs: { "zero.merge.via": via, "zero.merge.commit": commit, "zero.merge.url": url } }).end("ok");
   log.info("pull request merged on request", { job: job.id, url, via });
   await gh.deleteBranch(job.delivery!.branch).catch((err) => log.warn("could not delete merged branch", { job: job.id, error: String(err) }));
   const deploy = deploysAfterMerge(ctx, job);
   if (job.source?.kind === "github-issue" && !deploy) {
     await gh.comment(job.source.number, `La fábrica fundió ${url}: el cambio ya está en la rama base.`).catch((err) => log.warn("could not tell the issue about the merge", { job: job.id, error: String(err) }));
   }
+  await recordRequestedMerge(ctx, job, commit, via);
+  return { job: job.id, url, merged: true, ...(commit && { commit }), ...(deploy && { deploy: true as const }) };
+}
+
+/** What a merge the person in charge asked for leaves in the job's trace and the line's townhall. Never throws over the townhall. */
+async function recordRequestedMerge(ctx: FactoryContext, job: Job, commit: string | undefined, via: MergeVia) {
+  const url = job.delivery!.url!;
+  ctx.tracer.start("zero.merge", { jobId: job.id, parentId: ctx.tracer.jobSpanId(job.id), attrs: { "zero.merge.via": via, "zero.merge.commit": commit, "zero.merge.url": url } }).end("ok");
   try {
     await ctx.townhall.publish([{ kind: "lesson", line: job.line, job: job.id, topic: "fundido a pedido", source: "", body: `${url} fundido a pedido de quien está a cargo${commit ? ` (commit ${commit})` : ""}.` }]);
   } catch (err) {
     log.warn("cannot record the merge in the townhall", { job: job.id, error: String(err) });
   }
-  return { job: job.id, url, merged: true, ...(commit && { commit }), ...(deploy && { deploy: true as const }) };
 }
 
 /**
  * Merges, because the person in charge asked for it, an open pull request of a line's repository that the
- * factory did not deliver: pinned to the head it read, and only when `mergeDecision` says it is ready. No job
+ * factory did not deliver: pinned to the head it read, and only when `mergeDecision` says it is ready and it is
+ * not behind its base (`zero actualizar-pr` brings the base in). No job
  * or merge state is written; the merge leaves a `zero.merge` span with no job.
  */
-export async function mergeForeignRequested(ctx: FactoryContext, url: string, gh: MergeApi, via: MergeVia): Promise<MergeOutcome> {
+export async function mergeForeignRequested(ctx: FactoryContext, url: string, line: string, gh: MergeApi, via: MergeVia): Promise<MergeOutcome> {
   const number = pullRequestOf(url)!.number;
   const not = (why: string): MergeOutcome => ({ url, merged: false, why });
   const pr = await gh.pullRequest(number);
@@ -1195,6 +1269,12 @@ export async function mergeForeignRequested(ctx: FactoryContext, url: string, gh
   // Nothing was delivered, so no grace for checks to appear: what is there now is what is judged.
   const decision = mergeDecision(pr, checks, Number.POSITIVE_INFINITY);
   if (decision.kind !== "merge") return not(decision.kind === "gone" ? "ya no está abierto" : decision.why);
+  try {
+    if (pr.base && gh.behind && (await gh.behind(pr.base, pr.headSha))) return not(`está ${BEHIND}: actualizalo con \`zero actualizar-pr ${line} ${number}\` y fundilo cuando quede listo`);
+  } catch (err) {
+    if (err instanceof GithubHalted || isRateLimit(err)) throw err;
+    return not(`no pude saber si está ${BEHIND}: ${err instanceof Error ? err.message : String(err)}`);
+  }
   let commit: string | undefined;
   try {
     commit = await gh.merge(number, pr.headSha);

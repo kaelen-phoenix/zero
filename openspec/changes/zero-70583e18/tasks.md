@@ -18,7 +18,7 @@
 
 ## 3. Etapa 3: zero fusionar y demonio
 
-- [ ] 3.1 MergeState.requested en mergeRequested, watchedJobs y takeBack
-- [ ] 3.2 Rechazo de un pull request ajeno atrasado
-- [ ] 3.3 El demonio corre pollMerges con pedidos o trenes pendientes y zero fusionar lo enciende
-- [ ] 3.4 Tests y documentación; correr typecheck, tests y openspec validate
+- [x] 3.1 MergeState.requested en mergeRequested, watchedJobs y takeBack
+- [x] 3.2 Rechazo de un pull request ajeno atrasado
+- [x] 3.3 El demonio corre pollMerges con pedidos o trenes pendientes y zero fusionar lo enciende
+- [x] 3.4 Tests y documentación; correr typecheck, tests y openspec validate

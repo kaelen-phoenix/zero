@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answer, requestWork, retryJob, stop } from "../src/app.js";
+import { answer, mergePullRequest, requestWork, retryJob, stop } from "../src/app.js";
 import type { AgentRequest, AgentRun } from "../src/agent.js";
 import type { QuotaReport } from "../src/engines/index.js";
 import { failedTests, MAX_CHECK_FIXES, MAX_FAILED_TESTS, MAX_REFRESHES, mergeKey, pollMerges, watchedJobs, type Check, type MergeApi, type MergeState, type PullRequestState } from "../src/line/automerge.js";
@@ -1414,5 +1414,98 @@ describe("a ready pull request behind its base", () => {
     const second = await another(f, false);
     await second.pass();
     expect(f.did).toEqual(["merge eleven"]);
+  });
+});
+
+describe("zero fusionar on a pull request behind its base", () => {
+  const running: Check[] = [{ name: "check", done: false, ok: false }];
+  const red: Check[] = [{ name: "check", done: true, ok: false, run: 7 }];
+
+  /** A delivered pull request of a line without autoMerge, green and behind exactly when its tip lacks the remote's base. */
+  async function requested(opts: { behind?: boolean } = {}) {
+    const f = await delivered({ change: { "job.txt": "job\n" } });
+    f.ctx.config.lines[0]!.autoMerge = false;
+    const { autoMerge: _auto, ...delivery } = f.job.delivery ?? f.ctx.store.getJob(f.job.id)!.delivery!;
+    f.ctx.store.updateJob(f.job.id, { delivery });
+    f.state.pr = { ...f.state.pr, mergeable: true, base: "main" };
+    f.gh.behind = async (_base, sha) => spawnSync("git", ["merge-base", "--is-ancestor", "refs/heads/main", sha], { cwd: f.bare }).status !== 0;
+    f.gh.rerun = async (run) => void f.did.push(`rerun ${run}`);
+    if (opts.behind !== false) f.moveBase("other.txt", "new\n");
+    const ask = () => mergePullRequest(f.ctx, f.job.id, { via: "cli", api: () => f.gh });
+    const status = () => f.ctx.store.getJob(f.job.id)!.status;
+    /** The update runs and GitHub shows the new tip. */
+    const updated = async (checks: Check[]) => {
+      await f.again();
+      f.state.pr = { ...f.state.pr, headSha: f.remoteTip() };
+      f.state.checks = checks;
+    };
+    return { ...f, ask, status, updated };
+  }
+
+  it("updates it first and merges it later, without being asked again, on a line without autoMerge", async () => {
+    const f = await requested();
+    expect(watchedJobs(f.ctx)).toEqual([]);
+    const r = await f.ask();
+    expect(r).toMatchObject({ merged: false, pending: true, why: expect.stringContaining("actualizando") });
+    expect(f.did).toEqual([]);
+    expect(f.status()).toBe("queued");
+    expect(f.merge()).toMatchObject({ status: "waiting", requested: "cli", refreshes: 1, updating: f.head });
+
+    await f.updated(running);
+    await f.pass();
+    expect(f.did).toEqual([]);
+    f.state.checks = green;
+    await f.pass();
+    expect(f.did).toEqual([`merge ${f.remoteTip()}`]);
+    expect(f.merge()).toMatchObject({ status: "merged", why: "fundido a pedido de quien está a cargo" });
+    expect(f.ctx.store.spansForJob(f.job.id).find((s) => s.name === "zero.merge")!.attrs["zero.merge.via"]).toBe("cli");
+  });
+
+  it("is blocked and forgotten when the new checks fail: no comment, rerun or fix", async () => {
+    const f = await requested();
+    await f.ask();
+    await f.updated(red);
+    await f.pass();
+    await f.pass();
+    expect(f.merge()).toMatchObject({ status: "blocked", why: "fallaron los checks check" });
+    expect(f.merge().requested).toBeUndefined();
+    expect(watchedJobs(f.ctx)).toEqual([]);
+    expect(f.status()).toBe("delivered");
+    expect(f.did).toEqual([]);
+  });
+
+  it("is forgotten without a comment when the update of its tip failed", async () => {
+    const f = await requested();
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "waiting", requested: "cli", refreshes: 1, updating: f.head } satisfies MergeState));
+    await f.pass();
+    expect(f.merge()).toMatchObject({ status: "blocked", why: expect.stringContaining("falló la actualización") });
+    expect(f.merge().requested).toBeUndefined();
+    expect(f.did).toEqual([]);
+  });
+
+  it("says why when its updates are used up", async () => {
+    const f = await requested();
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "waiting", refreshes: MAX_REFRESHES } satisfies MergeState));
+    const r = await f.ask();
+    expect(r).toMatchObject({ merged: false, why: expect.stringContaining("ya se usaron las 3") });
+    expect(r.pending).toBeUndefined();
+    expect(f.merge().status).toBe("blocked");
+    expect(f.status()).toBe("delivered");
+    expect(f.did).toEqual([]);
+  });
+
+  it("waits its turn while another pull request of the repository is updated", async () => {
+    const f = await requested();
+    const other = f.ctx.store.createJob({ line: "demo", kind: "request", request: "otro", budgetUsd: 3 });
+    await finalizeJob(f.ctx, other, "delivered", { delivery: { mode: "pull-request", branch: `zero/${other.id}`, url: "https://github.com/kaelen/demo/pull/11" } });
+    f.ctx.store.setKv("update-hold:kaelen/demo", JSON.stringify({ job: other.id, at: new Date().toISOString() }));
+    const r = await f.ask();
+    expect(r).toMatchObject({ merged: false, pending: true, why: expect.stringContaining("pull/11") });
+    expect(f.status()).toBe("delivered");
+    expect(watchedJobs(f.ctx).map((j) => j.id)).toEqual([f.job.id]);
+
+    f.ctx.store.deleteKv("update-hold:kaelen/demo");
+    await f.pass();
+    expect(f.status()).toBe("queued");
   });
 });

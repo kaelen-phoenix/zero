@@ -205,10 +205,17 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
     "zero_merge",
     {
       title: "Fundir un pull request entregado",
-      description: "Merge a pull request the factory delivered, even on lines without autoMerge, only if GitHub says it is ready (checks green, no conflicts); otherwise it says why and forces nothing. Only when the owner asks for it.",
+      description: "Merge a pull request the factory delivered, even on lines without autoMerge, only if GitHub says it is ready (checks green, no conflicts); otherwise it says why and forces nothing. A ready one behind its base is updated first and merged later on its own. Only when the owner asks for it.",
       inputSchema: { target: z.string().describe("The job id or the GitHub pull request URL.") },
     },
-    ({ target }) => withFactory(home, (ctx) => delicate(ctx, { tool: "zero_merge", args: { target } }, async () => formatMerge(await mergePullRequest(ctx, target, { via: "chat", api: opts.merges })))),
+    ({ target }) =>
+      withFactory(home, (ctx) =>
+        delicate(ctx, { tool: "zero_merge", args: { target } }, async () => {
+          const r = await mergePullRequest(ctx, target, { via: "chat", api: opts.merges });
+          const started = r.pending && autoStart && (await ensureDaemon(ctx));
+          return `${formatMerge(r)}${started ? "\nLa fábrica estaba apagada: la encendí." : ""}`;
+        }),
+      ),
   );
 
   tool(

@@ -134,6 +134,24 @@ describe("a pull request the factory did not deliver", () => {
     expect(span.attrs).toMatchObject({ "zero.merge.via": "cli", "zero.merge.url": "https://github.com/kaelen/demo/pull/475", "zero.merge.commit": "merged-sha" });
   });
 
+  it("is not merged behind its base: it says how to update it and writes nothing", async () => {
+    const ctx = foreign();
+    const gh = fakeGitHub(green, { base: "main" });
+    const r = await mergePullRequest(ctx, "https://github.com/kaelen/demo/pull/475", { via: "cli", api: () => gh.api });
+    expect(r).toMatchObject({ merged: false, why: expect.stringContaining("zero actualizar-pr demo 475") });
+    expect(gh.did).toEqual([]);
+  });
+
+  it("is not merged when GitHub cannot say whether it is behind", async () => {
+    const ctx = foreign();
+    const gh = fakeGitHub(green, { base: "main" });
+    gh.api.behind = async () => {
+      throw new Error("boom");
+    };
+    expect(await mergePullRequest(ctx, "https://github.com/kaelen/demo/pull/475", { via: "cli", api: () => gh.api })).toMatchObject({ merged: false, why: expect.stringContaining("boom") });
+    expect(gh.did).toEqual([]);
+  });
+
   it("is not merged in red, and nothing is written to GitHub", async () => {
     const ctx = foreign();
     const gh = fakeGitHub([{ name: "e2e", done: true, ok: false }]);
