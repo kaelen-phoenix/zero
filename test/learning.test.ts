@@ -32,7 +32,7 @@ const explanation = (over: Partial<LearningOutput> = {}): LearningOutput => ({
 
 const change = (entries: Record<string, [number, number][]> = { "src/limit.ts": [[1, 4]] }): CitableChange =>
   new Map(Object.entries(entries).map(([file, ranges]) => [file, ranges.map(([from, to]) => ({ from, to }))]));
-const draw = (output: LearningOutput, on = change(), source = SOURCE) => renderLearning(checkLearning(output, on, () => source), []);
+const draw = (output: LearningOutput, on = change(), source = SOURCE) => renderLearning(checkLearning(output, on, () => source, []), []);
 const count = (text: string, part: string) => text.split(part).length - 1;
 const snippet = (text: string) => /^(`{3,})\w*\n([\s\S]*?)\n\1$/m.exec(text)?.[2];
 
@@ -80,6 +80,7 @@ describe("the section", () => {
       }),
       change(),
       () => SOURCE,
+      [],
     );
     expect(checked.files.map((f) => f.file)).toEqual(["src/limit.ts"]);
     expect(checked.parts).toHaveLength(1);
@@ -87,9 +88,28 @@ describe("the section", () => {
   });
 
   it("refuses a concept that leaves the added lines or whose lines are too long to publish", () => {
-    const wide = checkLearning(explanation(), change({ "src/limit.ts": [[1, 2]] }), () => SOURCE);
+    const wide = checkLearning(explanation(), change({ "src/limit.ts": [[1, 2]] }), () => SOURCE, []);
     expect(wide.concept).toBeUndefined();
-    expect(checkLearning(explanation(), change(), () => "x".repeat(5000)).concept).toBeUndefined();
+    expect(checkLearning(explanation(), change(), () => "x".repeat(5000), []).concept).toBeUndefined();
+  });
+
+  it("never shows a cut line as the example: code the public filter would change is refused, with the reason", () => {
+    const one = explanation({ concept: { ...explanation().concept!, from: 1, to: 2 } });
+    for (const line of ['import { x } from "@/lib/foo";', 'const r = await fetch("/api/users");', 'const password = "hunter2hunter2";', "// Generated with Claude Code"]) {
+      const source = `const a = 1;\n${line}\n`;
+      const checked = checkLearning(one, change(), () => source, []);
+      expect(checked.concept, line).toBeUndefined();
+      expect(checked.problems, line).toEqual([expect.stringContaining("src/limit.ts:1-2 (the concept)")]);
+      const text = renderLearning(checked, []);
+      expect(text, line).toContain(PARTS[1]);
+      expect(text, line).not.toContain(PARTS[2]);
+      expect(text, line).not.toContain("(ruta local)");
+    }
+  });
+
+  it("publishes whole the code that only has relative paths and web addresses", () => {
+    const source = 'import { x } from "./lib/foo.js";\nconst url = "https://example.com/api/users";\nconst half = a / b;\n';
+    expect(snippet(draw(explanation(), change(), source))).toBe(source.trimEnd());
   });
 
   it("shows a deleted file without a line, and no concept", () => {
@@ -267,6 +287,19 @@ describe("a pull request zero opens", () => {
     expect(s.bodies[0]).toContain("`src/limit.ts:1`");
     expect(s.bodies[0]).not.toContain("archivo ajeno");
     expect(s.bodies[0]).not.toContain("línea ajena");
+  });
+
+  it("asks for another example when the code of the first has a path, and publishes the second whole", async () => {
+    const source = 'import { x } from "@/lib/foo";\nexport const LIMIT = 400;\n';
+    const s = setup({
+      build: (req) => void writeTree(req.cwd, { "src/limit.ts": source }),
+      learning: (_req, n) => ({ output: explanation({ concept: { ...explanation().concept!, from: n === 1 ? 1 : 2, to: 2 } }) }),
+    });
+    expect(await s.go()).toMatchObject({ status: "delivered", attempt: 1 });
+    const calls = learningCalls(s);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain("src/limit.ts:1-2 (the concept)");
+    expect(snippet(s.bodies[0]!)).toBe("export const LIMIT = 400;");
   });
 
   it("explains a change that only deletes", async () => {

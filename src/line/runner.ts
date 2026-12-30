@@ -820,8 +820,9 @@ async function learningSection(deps: RunnerDeps, job: Job, line: LineConfig, cop
           why = run.ok ? "the answer does not follow the schema" : run.text.slice(0, 300);
           continue;
         }
-        const checked = checkLearning(parsed.data, change, fileAtHead(copy.cwd));
-        section = renderLearning(checked, config.lines.map((l) => l.repo)) || section;
+        const repos = config.lines.map((l) => l.repo);
+        const checked = checkLearning(parsed.data, change, fileAtHead(copy.cwd), repos);
+        section = renderLearning(checked, repos) || section;
         why = checked.problems.join("; ").slice(0, 2000) || (section ? "" : "it has no file or no part of the change");
         span.set({ "zero.citations.invalid": checked.problems.length });
         if (!why) break;
@@ -839,6 +840,7 @@ async function learningSection(deps: RunnerDeps, job: Job, line: LineConfig, cop
   }
   if (signal.aborted) throw new Interrupted(reasonOf(signal));
   if (!section) log.warn("the pull request goes without its explanation", { job: job.id, reason: why });
+  else if (why) log.warn("part of the pull request's explanation was left out", { job: job.id, reason: why });
   if (section || settled) store.setKv(learningKey(job.id), JSON.stringify({ head, section }));
   return section;
 }

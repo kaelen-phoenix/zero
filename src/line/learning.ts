@@ -1,6 +1,6 @@
 import { extname } from "node:path";
 import { z } from "zod";
-import { stripAttribution } from "../attribution.js";
+import { isAttributionLine, stripAttribution } from "../attribution.js";
 import { publicText } from "../public-text.js";
 import { spawnGit } from "../shell.js";
 import type { WorkCopy } from "../workspace.js";
@@ -75,8 +75,8 @@ export interface CheckedLearning {
   problems: string[];
 }
 
-/** Keeps only what points at the change. `read` gives a file at HEAD. */
-export function checkLearning(output: LearningOutput, change: CitableChange, read: (file: string) => string): CheckedLearning {
+/** Keeps only what points at the change. `read` gives a file at HEAD; `repos` are the local folders `publicText` hides. */
+export function checkLearning(output: LearningOutput, change: CitableChange, read: (file: string) => string, repos: string[]): CheckedLearning {
   const problems: string[] = [];
   const known = (cited: string) => {
     const file = change.has(cited) ? cited : cited.trim().replace(/\\/g, "/").replace(/^\.\//, "");
@@ -101,10 +101,10 @@ export function checkLearning(output: LearningOutput, change: CitableChange, rea
     problems.push(`${file}:${line} is not a line this change added`);
     return [];
   });
-  return { files, parts, concept: output.concept ? checkConcept(output.concept, known, change, read, problems) : undefined, tryIt: output.tryIt, problems };
+  return { files, parts, concept: output.concept ? checkConcept(output.concept, known, change, read, repos, problems) : undefined, tryIt: output.tryIt, problems };
 }
 
-function checkConcept(concept: NonNullable<LearningOutput["concept"]>, known: (cited: string) => string | undefined, change: CitableChange, read: (file: string) => string, problems: string[]): CheckedLearning["concept"] {
+function checkConcept(concept: NonNullable<LearningOutput["concept"]>, known: (cited: string) => string | undefined, change: CitableChange, read: (file: string) => string, repos: string[], problems: string[]): CheckedLearning["concept"] {
   const file = known(concept.file);
   if (file === undefined) return undefined;
   const { from } = concept;
@@ -117,6 +117,11 @@ function checkConcept(concept: NonNullable<LearningOutput["concept"]>, known: (c
   const code = read(file).split("\n").slice(from - 1, to).map((l) => l.replace(/\r$/, ""));
   if (!code.some((l) => l.trim()) || code.some((l) => l.length > MAX_SNIPPET_LINE)) {
     problems.push(`${where} (the concept) is empty or has lines too long to show`);
+    return undefined;
+  }
+  // The public filter cuts a line at anything like a path, web routes included: a cut line is no example, so another one is asked for.
+  if (publicText(code.join("\n"), repos).removed || code.some(isAttributionLine)) {
+    problems.push(`${where} (the concept) has code that cannot be published whole (a path such as /api/users or @/lib/x, something like a secret, or an AI credit): choose other lines`);
     return undefined;
   }
   return { name: concept.name, explanation: concept.explanation, file, from, to, code };
@@ -163,17 +168,20 @@ export function renderLearning(learning: CheckedLearning, repos: string[]): stri
   const files = list(learning.files.map((f) => ({ where: cite(f.file), text: clean(f.purpose) })));
   const parts = list(learning.parts.map((p) => ({ where: cite(p.file, p.line === undefined ? "" : `:${p.line}`), text: clean(p.explanation) })));
   if (!files.length || !parts.length) return "";
-  const out = [`## Para aprender\n\n### Los archivos que importan\n\n${files.join("\n")}`, `### Qué hace cada parte\n\n${parts.join("\n")}`];
+  const publish = (text: string) => publicText(text, repos).text;
+  const out = [`## Para aprender\n\n### Los archivos que importan\n\n${files.join("\n")}`, `### Qué hace cada parte\n\n${parts.join("\n")}`].map(publish);
   const { concept } = learning;
   const name = concept && clean(concept.name);
   const idea = concept && clean(concept.explanation);
   if (concept && name && idea) {
     const lines = concept.from === concept.to ? `:${concept.from}` : `:${concept.from}-${concept.to}`;
-    out.push(`### Una cosa nueva de programación\n\n**${name}**: ${idea}\n\nEl ejemplo está en ${cite(concept.file, lines)}:\n\n${fenced(concept.file, concept.code)}`);
+    // The code goes through the filter alone, as `checkConcept` did, so the text around it cannot make it lose anything.
+    const code = publish(concept.code.join("\n")).split("\n");
+    out.push(`${publish(`### Una cosa nueva de programación\n\n**${name}**: ${idea}\n\nEl ejemplo está en ${cite(concept.file, lines)}:`)}\n\n${fenced(concept.file, code)}`);
   }
   const tryIt = clean(learning.tryIt);
-  if (tryIt) out.push(`### Para probar o mirar\n\n- ${tryIt}`);
-  return stripAttribution(publicText(out.join("\n\n"), repos).text);
+  if (tryIt) out.push(publish(`### Para probar o mirar\n\n- ${tryIt}`));
+  return stripAttribution(out.join("\n\n"));
 }
 
 /** Files, and line ranges of each, the prompt lists; the agent reads the rest in the diff. */

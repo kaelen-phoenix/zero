@@ -12,7 +12,7 @@ How to write:
 What to answer:
 - `files`: the files that matter in this change and what each one is for, most important first, at most 6. Leave out generated files and lockfiles unless they are the change.
 - `parts`: what each part of the change does, at most 6. Relate each part to what was asked, for example: "El límite de 400 caracteres que pediste está acá". Give the `file` and the `line`, an added line of the change. Use `line: null` only for a file without added lines, such as a deleted one.
-- `concept`: a single new programming idea that appears in this change, explained with this same code as the example. Choose the most basic and useful one. Give its `name`, the `explanation`, the `file` and the added lines `from`-`to` that show it, 8 at most and all in one block. Do not paste the code: zero copies it from the file. Use null only when the change adds no lines.
+- `concept`: a single new programming idea that appears in this change, explained with this same code as the example. Choose the most basic and useful one. Give its `name`, the `explanation`, the `file` and the added lines `from`-`to` that show it, 8 at most and all in one block. Do not paste the code: zero copies it from the file. Choose lines without absolute-looking paths (`/api/users`, `@/lib/x`), secrets or AI credits: zero cannot publish those whole and drops the example. Use null only when the change adds no lines.
 - `tryIt`: one suggestion of what to try or look at to understand the change, safe and doable without programming.
 
 Rules:
