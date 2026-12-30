@@ -418,6 +418,31 @@ describe("line options", () => {
   });
 });
 
+describe("mutation testing (checkMutation)", () => {
+  const SECTIONS = [[en, "### Mutation testing of the change (`checkMutation`)"], [es, "### Prueba de mutación del cambio (`checkMutation`)"]] as const;
+
+  it("has the same valid example for the zero line in both", () => {
+    const examples = SECTIONS.map(([text, heading]) => blocks(subsection(text, heading)).filter((b) => b.info === "yaml").map((b) => b.body));
+    // Compared raw: normalize would drop the command.
+    expect(examples[0]).toEqual(examples[1]);
+    expect(examples[0]).toHaveLength(1);
+    const { lines } = parse(examples[0]![0]!) as { lines: { name: string; checkMutation: unknown }[] };
+    const line = lines.find((l) => l.name === "zero")!;
+    expect(LineSchema.shape.checkMutation.parse(line.checkMutation)!.command).toBe("npx stryker run --mutate {mutate}");
+  });
+
+  it("says how to run it by hand, what it needs and that it is off", () => {
+    for (const [[text, heading], words] of [
+      [SECTIONS[0], ["does not turn it on", "`npm ci`", "without quotes", "single quotes"]],
+      [SECTIONS[1], ["no la activa", "`npm ci`", "sin comillas", "comillas simples"]],
+    ] as const) {
+      const part = subsection(text, heading);
+      expect(blocks(part).some((b) => b.info === "sh" && b.body.includes("npm run mutation -- --mutate")), heading).toBe(true);
+      for (const word of words) expect(part, word).toContain(word);
+    }
+  });
+});
+
 describe("interface review (stations.ui)", () => {
   const SECTIONS = [[en, "### Interface review (`stations.ui`)"], [es, "### Revisión de interfaz (`stations.ui`)"]] as const;
 

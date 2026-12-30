@@ -520,12 +520,30 @@ Con `checkCode: { rules: "<carpeta>" }` en una línea, después de la verificaci
 
 ### Prueba de mutación del cambio (`checkMutation`)
 
-Con `checkMutation: { command: "npx stryker run --mutate {mutate}" }` en una línea, después de la verificación y del análisis estático y antes de los revisores, zero calcula qué líneas de código agregó el intento (con el diff contra la base, sin tests ni la especificación del trabajo), reemplaza `{mutate}` por esos rangos `ruta:inicio-fin`, separados por comas, en un solo argumento entre comillas, y corre el comando por el mismo shell que la verificación (dentro de la caja de aislamiento si el trabajo la usa) con su propio tiempo límite. Después lee el informe JSON que escribe la herramienta. Viene apagado.
+Con `checkMutation: { command: "npx stryker run --mutate {mutate}" }` en una línea, después de la verificación y del análisis estático y antes de los revisores, zero calcula qué líneas de código agregó el intento (con el diff contra la base, sin tests ni la especificación del trabajo), reemplaza `{mutate}` por esos rangos `ruta:inicio-fin`, separados por comas, como un solo argumento, y corre el comando por el mismo shell que la verificación (dentro de la caja de aislamiento si el trabajo la usa) con su propio tiempo límite. Después lee el informe JSON que escribe la herramienta. Viene apagado.
 
 - **La herramienta.** zero no instala Stryker ni ninguna herramienta de mutación: quien está a cargo elige el comando y fija su versión en cada repositorio. El informe tiene que seguir el esquema mutation-testing-elements que escribe el reporter `json` de Stryker; otras herramientas necesitan un conversor. Con Vitest, usá `@stryker-mutator/vitest-runner` 10.1.1 o posterior: las versiones anteriores dejan sobrevivir todos los mutantes dentro de bloques `describe`.
 - **Ajustes.** `report` (por defecto `reports/mutation/mutation.json`, relativo dentro del repositorio), `globs` (qué archivos se mutan; por defecto fuentes JavaScript y TypeScript) y `timeoutMinutes` (de 1 a 120, por defecto 10).
 - **Quién ve los mutantes.** Solo la estación de revisión general, como datos (`ruta:línea mutador estado reemplazo`, limpios y acotados), y solo los sobrevivientes cuya línea está en los rangos cambiados. Nunca hacen fallar el intento: la revisión decide si pide mejores tests.
 - **Cuándo no corre.** Si ninguna línea cambiada coincide, no corre nada. Si falta el binario, se pasa del tiempo, hay un error o el informe falta o no se puede leer, el paso queda sin verificar: un aviso en el log, nada en el prompt y la línea sigue. El span `zero.mutation` registra `zero.mutation.ranges`, `zero.mutation.survived`, `zero.mutation.killed`, `zero.mutation.unverified` y `zero.mutation.duration_ms`.
+- **Comillas.** Los rangos van sin comillas cuando solo tienen letras ASCII, dígitos y `_ . / : , @ -`, así el comando funciona igual en el cmd.exe de Windows y en un shell POSIX. Cualquier otra ruta, por ejemplo una con espacios, va entre comillas simples, que cmd.exe no entiende: ahí el paso puede quedar sin verificar.
+
+**En el repositorio de zero.** Ya trae Stryker con versión fija y un `stryker.config.json` pensado para una máquina de 4 núcleos y 16 GB (dos procesos de tests a la vez), pero el repositorio no la activa: eso lo decide quien está a cargo, en el archivo de la fábrica:
+
+```yaml
+lines:
+  - name: zero
+    repo: ~/code/zero
+    checkMutation: { command: "npx stryker run --mutate {mutate}", timeoutMinutes: 30 }
+```
+
+La copia de trabajo necesita sus dependencias instaladas (`npm ci`, por ejemplo en el `setup` de la línea); sin ellas el paso queda sin verificar. Antes de mutar, Stryker corre todos los tests que llegan a los archivos cambiados, de a un archivo por vez. A pocos archivos de `src/` los alcanza un puñado de tests; a la mayoría los alcanza buena parte de la suite, y esa primera corrida sola puede pasar los 15 minutos de `dryRunTimeoutMinutes` (con `src/line/mutation.ts` no había terminado a los 29), lo que deja el paso sin verificar. Para cubrir esos cambios, subí `dryRunTimeoutMinutes` en `stryker.config.json` y `timeoutMinutes` en la línea, a costa de intentos más largos. A mano, `--testFiles` la limita a los tests que elijas:
+
+```sh
+npm run mutation -- --mutate src/line/mutation.ts:98-113 --testFiles test/mutation.test.ts
+```
+
+El informe queda en `reports/mutation/mutation.json`, que git ignora.
 
 ### Revisión de interfaz (`stations.ui`)
 

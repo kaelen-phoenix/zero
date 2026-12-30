@@ -40,6 +40,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "mutation": "stryker run",
     "dev": "tsx src/cli.ts",
     "zero": "node dist/cli.js",
     "prepack": "npm run build"
@@ -57,6 +58,8 @@
   },
   "devDependencies": {
     "@fission-ai/openspec": "^1.15.0",
+    "@stryker-mutator/core": "10.3.0",
+    "@stryker-mutator/vitest-runner": "10.3.0",
     "@types/node": "^26.6.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
