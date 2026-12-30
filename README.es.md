@@ -687,6 +687,24 @@ Con `accessibility: true` en una línea:
 
 En una línea con la opción prendida (o en los globales, si alguna línea la tiene prendida), ningún otro agente puede llamarse `accessibility`.
 
+### Aprender de cada cambio (`learning`)
+
+Cada solicitud de cambio que abre la fábrica termina con una sección `## Para aprender`, para quien está a cargo, no programa y quiere aprender a leer el código. Es corta, en castellano y sin jerga sin explicar, y tiene cuatro partes: qué archivos importan y para qué sirve cada uno; qué hace cada parte del cambio, con su `archivo:línea` y su relación con lo que pediste; una sola cosa nueva de programación, con ese mismo código como ejemplo; y algo para probar o mirar. Va después del resto de la descripción, que no cambia, y antes del pie con el costo y la firma.
+
+- **Atada al cambio.** zero comprueba contra el diff cada archivo y cada línea que cita, descarta los que el cambio no tocó y copia el código del ejemplo del propio commit. No puede comprobar que cada frase sea correcta: eso depende del motor.
+- **Viene activa y suma una llamada.** Agrega una llamada corta a un agente en solo lectura por cada solicitud de cambio (una segunda si la primera respuesta cita algo mal), y su costo cuenta en el del trabajo. Solo la recibe una solicitud nueva: al actualizarla queda la explicación original, y las líneas que integran con `merge` o `branch` no hacen ninguna llamada.
+- **Nunca frena la entrega.** Si la explicación falla, no hay un motor disponible o queda muy poco presupuesto del trabajo, la solicitud se abre sin la sección.
+
+Para apagarla en una línea, poné `learning: false`:
+
+```yaml
+lines:
+  - name: web
+    repo: /path/to/web
+    integrate: pull-request
+    learning: false
+```
+
 ## Panel en el navegador
 
 Con la fábrica en marcha, el panel muestra:
@@ -896,6 +914,7 @@ lines:
     # checkMutation: { command: "npx stryker run --mutate {mutate}" }  # opcional: prueba de mutación de las líneas cambiadas; los sobrevivientes van a revisión como datos
     performance: false        # opcional: el revisor de rendimiento de zero después de seguridad, y su lista de controles para build
     accessibility: false      # opcional: el revisor de accesibilidad de zero después de seguridad, y su lista de controles para build
+    learning: true            # opcional: una sección "Para aprender" en cada solicitud de cambio que abre; suma una llamada a un agente por cada una, false la apaga
 ```
 
 zero escribe `package` en las líneas que crea un paquete, con el nombre de ese paquete; no se completa a mano.

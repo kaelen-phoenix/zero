@@ -5,13 +5,14 @@ import { dirname, join, posix } from "node:path";
 import { deniedTools, type AgentRequest, type AgentRun, type AgentRunner, type AgentStation, type CustomAgentRun } from "../agent.js";
 import type { BoxExecutor } from "../box/executor.js";
 import { jobBilledUsd, pickAgentEngine, pickEngine, type EngineChoice } from "../budget.js";
-import { agentInstructionsPath, commitAuthor, customAgentChain, effectiveLevel, findLine, lineAgents, lineAutonomy, lineSignature, stationChain, type Autonomy, type BoxAvailability, type Level, type LineAgent, type LineConfig, type Signature } from "../config.js";
+import { agentInstructionsPath, commitAuthor, customAgentChain, effectiveLevel, findLine, learningAgent, lineAgents, lineAutonomy, lineSignature, stationChain, type Autonomy, type BoxAvailability, type Level, type LineAgent, type LineConfig, type Signature } from "../config.js";
 import type { FactoryHome } from "../home.js";
 import { log } from "../log.js";
 import { scrubBranch } from "../attribution.js";
 import { signText, withTrailer } from "../signature.js";
 import { git, sh, spawnGit, tryGit, type ShellResult } from "../shell.js";
 import { pushedKey } from "../coord/progress.js";
+import { readKvJson } from "../state/kv.js";
 import type { Job, Store } from "../state/store.js";
 import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
@@ -20,7 +21,7 @@ import { applyAdoption, makeBranches, onlyUpdate, readAdoption, type Adoption } 
 import type { MergeApi } from "./automerge.js";
 import { jobRefsBlock, loadJobRefs, readJobRefs, saveJobRefs } from "./job-refs.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
-import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, pinRequest, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
+import { askOwner, describeDelivery, finalizeJob, learningKey, LOST_TO_ANOTHER, performanceFindingsKey, pinRequest, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
 import { lineRepository } from "../intake/github.js";
 import { recordCleanup } from "./cleanup.js";
@@ -48,6 +49,7 @@ import { baseCommits, conflictBlocks, ConflictSchema, diff3Markers, resolveSimpl
 import { pinTrainHead } from "./train.js";
 import { codeBlock, runCodeScan } from "./code-scan.js";
 import { mutationBlock, runMutation } from "./mutation.js";
+import { checkLearning, citableChange, fileAtHead, learningRequest, LearningSchema, renderLearning } from "./learning.js";
 import { checkDependencies, dependencyBlock, newNpmDependencies } from "./dependencies.js";
 import { localCommands, slowestPassMs, verifyTimeoutMs } from "./pace.js";
 import { artifactFeedback, changeArtifacts, verifyChange } from "./verify.js";
@@ -297,6 +299,8 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     }
 
     await ensureHolds(deps);
+    // Before the egress check, so what this call reached is checked too.
+    const learning = line.integrate === "pull-request" && line.learning && !prRefresh(store, jobId) ? await learningSection(lineDeps, job, line, copy, spec, signal, addCost) : "";
     const flaggedBeforeIntegrate = await egressStop(deps, jobId, level);
     if (flaggedBeforeIntegrate) return flaggedBeforeIntegrate;
     // Verify ran before the reviews and may have been long ago: an approval or a restart resumes here, and an agent's commit leaves nothing uncommitted to notice.
@@ -328,7 +332,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
       return integrate(line, copy, {
         jobId,
         title: spec.title,
-        body: deliveryBody(spec, job!, store, lineSignature(config, line), line.deploy !== undefined, config.lines.map((l) => l.repo)),
+        body: deliveryBody(spec, job!, store, lineSignature(config, line), line.deploy !== undefined, config.lines.map((l) => l.repo), learning),
         signature: lineSignature(config, line),
         scratchDir: join(deps.home.worktrees, line.name),
         author: commitAuthor(config, line),
@@ -820,11 +824,12 @@ export function closingIssue(job: Job, store?: Pick<Store, "getProposal">): numb
 /**
  * What the pull request says: the plain spec, what the performance reviewer noted without blocking, the issue it closes (its own, or its proposal's), and what the job cost.
  * On a line with `deploy` the issue is only referenced: zero closes it once the deployment is confirmed.
+ * `learning` is the section `renderLearning` drew, already clean: it goes last, right before the footer.
  */
-export function deliveryBody(spec: Spec, job: Job, store?: Pick<Store, "getProposal" | "getKv">, signature?: Signature, deploy = false, repos: string[] = []): string {
+export function deliveryBody(spec: Spec, job: Job, store?: Pick<Store, "getProposal" | "getKv">, signature?: Signature, deploy = false, repos: string[] = [], learning = ""): string {
   const issue = closingIssue(job, store);
   const closes = issue !== undefined ? `\n\n${deploy ? "Refs" : "Closes"} #${issue}` : "";
-  return signText(`${plainSpec(spec)}${performanceSection(store, job.id, repos)}${closes}\n\n---\nGenerado por zero · trabajo ${job.id} · costo estimado $${job.costUsd.toFixed(2)}`, signature);
+  return signText(`${plainSpec(spec)}${performanceSection(store, job.id, repos)}${closes}${learning && `\n\n${learning}`}\n\n---\nGenerado por zero · trabajo ${job.id} · costo estimado $${job.costUsd.toFixed(2)}`, signature);
 }
 
 /** The performance reviewer's non-blocking findings as a section of the pull request, cleaned like any published text; empty without any. */
@@ -842,6 +847,91 @@ function performanceSection(store: Pick<Store, "getKv"> | undefined, jobId: stri
   const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
   const items = findings.map((f) => `- [${f.severity}] \`${f.file}:${f.line}\`: ${oneLine(f.problem)} → ${oneLine(f.fix)}`);
   return `\n\n${publicText(`## Rendimiento\nEl revisor de rendimiento no frenó el cambio por esto, pero conviene mirarlo:\n${items.join("\n")}`, repos).text}`;
+}
+
+/**
+ * The `## Para aprender` section of the pull request about to be opened, or an empty text: a failure is only
+ * logged and never holds the delivery. What it made of a commit is kept, so resuming the integration does not ask again.
+ */
+async function learningSection(deps: RunnerDeps, job: Job, line: LineConfig, copy: WorkCopy, spec: Spec, signal: AbortSignal, addCost: (usd: number) => Job): Promise<string> {
+  const { store, tracer, config } = deps;
+  const head = git(["rev-parse", "HEAD"], copy.cwd);
+  const saved = readKvJson<{ head?: unknown; section?: unknown }>(store, learningKey(job.id));
+  if (saved?.head === head && typeof saved.section === "string") return saved.section;
+  const agent = learningAgent();
+  let section = "";
+  let why = "";
+  // Asked everything there was to ask: the outcome is final for this commit, even without a section.
+  let settled = false;
+  let calls = 0;
+  try {
+    const change = citableChange(copy, ownSpecDir(job.id));
+    if (!change.size) return "";
+    const loaded = await customInstructions(deps, line, agent);
+    if (!loaded.ok) throw new Error(`instructions missing: ${loaded.path}`);
+    await tracer.within("zero.station.learning", { jobId: job.id, parentId: tracer.jobSpanId(job.id), attrs: { "zero.station": agent.name } }, async (span) => {
+      let switched = 0;
+      const skip = (reason: string) => {
+        why = reason;
+        if (calls === 0) span.set({ "zero.skipped": true });
+      };
+      for (let tryNo = 1; tryNo <= 2; tryNo++) {
+        const now = store.getJob(job.id)!;
+        const cap = now.budgetUsd + (now.approvals.extraBudgetUsd ?? 0);
+        const choice = choose(deps, agent);
+        if (!choice.available) return skip("no engine available");
+        if (choice.billing !== "subscription" && cap - jobBilledUsd(store, config, job.id, nowOf(deps)) < cap * MIN_ATTEMPT_SHARE) return skip("too little of the job's budget left");
+        calls++;
+        const run = await deps.runAgent({
+          station: "review",
+          custom: customRun(agent, loaded.text),
+          line: line.name,
+          cwd: copy.cwd,
+          schema: LearningSchema,
+          signal,
+          engine: engineOf(choice),
+          maxBudgetUsd: callCap(deps, now, choice),
+          trace: { tracer, jobId: job.id, parentId: span.id },
+          prompt: [requestBlock(job), `## Specification\n${renderSpecDelta(spec, false)}`, learningRequest(copy.base, change), why && `Your previous answer was rejected: ${why}. Fix it.`].filter(Boolean).join("\n\n"),
+        });
+        addCost(run.costUsd);
+        if (signal.aborted) return;
+        if (goesOn(deps, run, agent, switched)) {
+          // Cut short by the plan: the same try goes on with a replacement.
+          switched++;
+          tryNo--;
+          continue;
+        }
+        if (engineOut(run)) return void (why = "engine quota or credit used up");
+        // Checked here too: nothing but the schema says the answer has the shape.
+        const parsed = LearningSchema.safeParse(run.output);
+        if (!run.ok || !parsed.success) {
+          why = run.ok ? "the answer does not follow the schema" : run.text.slice(0, 300);
+          continue;
+        }
+        const repos = config.lines.map((l) => l.repo);
+        const checked = checkLearning(parsed.data, change, fileAtHead(copy.cwd), repos);
+        section = renderLearning(checked, repos) || section;
+        why = checked.problems.join("; ").slice(0, 2000) || (section ? "" : "it has no file or no part of the change");
+        span.set({ "zero.citations.invalid": checked.problems.length });
+        if (!why) break;
+      }
+      settled = true;
+    });
+  } catch (err) {
+    why = err instanceof Error ? err.message : String(err);
+  }
+  // Outside the catch: a work copy that cannot go back to the reviewed commit must not be integrated.
+  if (git(["rev-parse", "HEAD"], copy.cwd) !== head) git(["reset", "-q", "--hard", head], copy.cwd);
+  if (copy.hasChanges()) {
+    log.warn("learning modified the work copy; discarding", { job: job.id });
+    copy.discardChanges();
+  }
+  if (signal.aborted) throw new Interrupted(reasonOf(signal));
+  if (!section) log.warn("the pull request goes without its explanation", { job: job.id, reason: why });
+  else if (why) log.warn("part of the pull request's explanation was left out", { job: job.id, reason: why });
+  if (section || settled) store.setKv(learningKey(job.id), JSON.stringify({ head, section }));
+  return section;
 }
 
 /**

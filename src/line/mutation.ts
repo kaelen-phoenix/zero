@@ -54,25 +54,37 @@ function newSidePath(header: string): string | undefined {
   return path.startsWith("b/") ? path.slice(2) : path;
 }
 
-/** The new-side ranges of added lines of a `git diff -U0`, as `path:start-end`, for the files the check mutates. */
-export function changedRanges(diff: string, o: { globs: readonly string[]; exclude?: string }): string[] {
-  const ranges: string[] = [];
+/** The new-side ranges of added lines of a `git diff -U0`, for every file it touches. */
+export function addedRanges(diff: string): { file: string; from: number; to: number }[] {
+  const ranges: { file: string; from: number; to: number }[] = [];
   let file: string | undefined;
+  // Lines left of the current hunk: an added line that starts with "++ " is not a header.
+  let left = 0;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) file = undefined;
-    else if (line.startsWith("+++ ")) {
-      const path = newSidePath(line);
-      const wanted = path !== undefined && !isTestFile(path) && !(o.exclude && path.startsWith(o.exclude)) && o.globs.some((g) => posix.matchesGlob(path, g));
-      file = wanted ? posixPath(path) : undefined;
-    } else if (file && line.startsWith("@@")) {
-      const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (left > 0 && /^[+-]/.test(line)) {
+      left--;
+      continue;
+    }
+    if (line.startsWith("diff --git ")) {
+      file = undefined;
+      left = 0;
+    } else if (line.startsWith("+++ ")) file = newSidePath(line);
+    else if (file && line.startsWith("@@")) {
+      const m = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (!m) continue;
-      const start = Number(m[1]);
-      const count = m[2] === undefined ? 1 : Number(m[2]);
-      if (count > 0) ranges.push(`${file}:${start}-${start + count - 1}`);
+      const from = Number(m[2]);
+      const count = Number(m[3] ?? 1);
+      left = Number(m[1] ?? 1) + count;
+      if (count > 0) ranges.push({ file, from, to: from + count - 1 });
     }
   }
   return ranges;
+}
+
+/** The added ranges as `path:start-end`, for the files the check mutates. */
+export function changedRanges(diff: string, o: { globs: readonly string[]; exclude?: string }): string[] {
+  const wanted = (path: string) => !isTestFile(path) && !(o.exclude && path.startsWith(o.exclude)) && o.globs.some((g) => posix.matchesGlob(path, g));
+  return addedRanges(diff).filter((r) => wanted(r.file)).map((r) => `${posixPath(r.file)}:${r.from}-${r.to}`);
 }
 
 /** Text that no shell interprets, cmd.exe included. */

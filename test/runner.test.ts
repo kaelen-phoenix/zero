@@ -734,7 +734,7 @@ describe("a pull request that may already exist", () => {
   }
 
   it("ends in the integration-blocked question after a cut, and approving retries only the integration", async () => {
-    const { ctx, job } = pullRequestLine();
+    const { ctx, job } = pullRequestLine({ learning: false });
     const agents = fakeAgents({ build: writeHealth() });
     const url = "https://github.com/kaelen/demo/pull/7";
     const { created, pullRequests } = adapter(new Error("read ECONNRESET"), collision(), url);

@@ -484,6 +484,37 @@ describe("interface review (stations.ui)", () => {
   });
 });
 
+describe("learning from each change (learning)", () => {
+  const SECTIONS = [[en, "### Learning from each change (`learning`)"], [es, "### Aprender de cada cambio (`learning`)"]] as const;
+
+  it("sits right after accessibility in both, with the same example", () => {
+    for (const [text] of SECTIONS) {
+      const headings = prose(text).split("\n").filter((l) => /^###? /.test(l));
+      expect(headings[headings.findIndex((h) => h.includes("(`learning`)")) - 1]).toContain("(`accessibility`)");
+    }
+    const examples = SECTIONS.map(([text, heading]) => blocks(subsection(text, heading)).map((b) => b.body));
+    expect(examples[0]).toEqual(examples[1]);
+    const { lines } = parse(examples[0]![0]!) as { lines: { learning: unknown }[] };
+    expect(LineSchema.shape.learning.parse(lines[0]!.learning)).toBe(false);
+  });
+
+  it("shows the option in the line's example of the factory file", () => {
+    for (const [text, heading] of [[en, "## The factory"], [es, "## La fábrica"]] as const) expect(blocks(section(text, heading)).some((b) => /^    learning: true +# /m.test(b.body)), heading).toBe(true);
+  });
+
+  it("says it is on, how to turn it off, that it adds a call and that a failure does not hold the delivery", () => {
+    for (const [[text, heading], words] of [
+      [SECTIONS[0], ["On by default", "one more call", "never holds the delivery"]],
+      [SECTIONS[1], ["Viene activa", "suma una llamada", "Nunca frena la entrega"]],
+    ] as const) {
+      const part = subsection(text, heading);
+      for (const word of ["`## Para aprender`", "`learning: false`", ...words]) expect(part, word).toContain(word);
+    }
+    const entry = read("docs/agents/production-line.md").split("\n").find((l) => l.startsWith("- `src/line/learning.ts`"))!;
+    for (const word of ["`learning: false`", "`## Para aprender`", "on unless", "one call per pull request", "does not hold the delivery"]) expect(entry, word).toContain(word);
+  });
+});
+
 describe("install with Docker", () => {
   it("documents it right after Getting started, with the same pieces in the code blocks of both", () => {
     for (const [text, heading, previous] of [[en, "## Install with Docker", "## Getting started"], [es, "## Instalar con Docker", "## Empezar"]] as const) {
