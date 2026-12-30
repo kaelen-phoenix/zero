@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { factoryStatus, joinFactory } from "../src/app.js";
-import { MACHINES_KEY, PROBE_KEY, coordPass, coordReady, readMachines, readProbe } from "../src/coord/pass.js";
-import { machineRef, memoryCoord, type MachineView } from "../src/coord/protocol.js";
-import { runDaemon } from "../src/daemon.js";
+import { ANDON_KEY, factoryStatus, joinFactory } from "../src/app.js";
+import { DECISIONS_READ_KEY, MACHINES_KEY, PROBE_KEY, coordPass, coordReady, readMachines, readProbe } from "../src/coord/pass.js";
+import { decisionRef, machineRef, memoryCoord, type MachineView } from "../src/coord/protocol.js";
+import { OVERDUE_KEY, runDaemon } from "../src/daemon.js";
 import { formatStatus } from "../src/format.js";
 import { HALT_KEY } from "../src/github-quota.js";
-import { MACHINE_ID_KEY } from "../src/machine.js";
+import { askOwner } from "../src/line/finish.js";
+import { MACHINE_ID_KEY, machineIdentity } from "../src/machine.js";
 import { overviewPage } from "../src/panel/html.js";
 import { cleanup, gitRepo, testFactory } from "./helpers.js";
 
@@ -53,6 +54,92 @@ describe("coordination pass in the daemon", () => {
     await runDaemon(ctx, { once: true, pollMs: 10, coord: () => api });
     expect(api.calls).toEqual([]);
     expect(ctx.store.getKv(MACHINES_KEY)).toBeUndefined();
+  });
+});
+
+describe("questions of a machine that was away", () => {
+  const asked = new Date("2026-11-15T10:00:00Z");
+
+  /** A job waiting for an answer that defaults to a rejection; the andon keeps an approved one in the queue. */
+  function waiting(distributed: Record<string, unknown> | null = DISTRIBUTED) {
+    const clock = { now: asked };
+    const ctx = testFactory({ level: "L2", isolation: "worktree", approvals: { timeoutHours: 1, onTimeout: "reject" }, ...(distributed && { distributed }), lines: [{ name: "demo", repo: gitRepo() }] }, () => clock.now);
+    if (distributed) ctx.store.setKv(PROBE_KEY, JSON.stringify({ repository: "me/zero-coord", at: asked.toISOString(), ok: true }));
+    ctx.store.setKv(ANDON_KEY, "on");
+    const { id } = askOwner(ctx, ctx.store.createJob({ line: "demo", kind: "request", request: "Un buscador", budgetUsd: 5 }), { kind: "spec-ready", text: "¿Apruebo la especificación?" });
+    const api = memoryCoord();
+    return {
+      ctx,
+      api,
+      id,
+      job: () => ctx.store.getJob(id)!,
+      /** One turn of the daemon, that many minutes after the question expired. */
+      turn: (minutes: number, coord: typeof api | null = api) => {
+        clock.now = new Date(asked.getTime() + (60 + minutes) * 60_000);
+        return runDaemon(ctx, { once: true, pollMs: 10, ...(coord && { coord: () => coord }) });
+      },
+    };
+  }
+  const unreachable = () => {
+    const api = memoryCoord();
+    api.list = async () => {
+      throw new Error("sin red");
+    };
+    return api;
+  };
+  const DEFAULT = { status: "stopped", reason: expect.stringContaining("venció sin respuesta") };
+
+  it("applies the approval that was waiting in zero-coord, not the default answer", async () => {
+    const { ctx, api, id, job, turn } = waiting();
+    const target = { job: id, askedAt: job().question!.askedAt };
+    await api.create(decisionRef(target), JSON.stringify({ target, to: machineIdentity(ctx.store, ctx.config).id, machine: "pc-b", name: "pc-b", at: asked.toISOString(), decision: "approve" }));
+    // The first look, with nothing read yet, never settles it.
+    await turn(10, unreachable());
+    expect(job().status).toBe("waiting");
+    await turn(20);
+    await turn(21);
+    expect(job()).toMatchObject({ status: "queued", approvals: { spec: true } });
+    expect(ctx.store.getKv(OVERDUE_KEY)).toBeUndefined();
+  });
+
+  it("applies the default answer after a pass begun once it had expired", async () => {
+    const { ctx, job, turn } = waiting();
+    await turn(-1);
+    expect(ctx.store.getKv(DECISIONS_READ_KEY)).toBe("2026-11-15T10:59:00.000Z");
+    // Neither the pass of before nor one that cannot read the decisions counts.
+    await turn(5, unreachable());
+    expect(job().status).toBe("waiting");
+    expect(ctx.store.getKv(DECISIONS_READ_KEY)).toBe("2026-11-15T10:59:00.000Z");
+    await turn(6);
+    await turn(7);
+    expect(job()).toMatchObject(DEFAULT);
+  });
+
+  it("gives up 60 minutes after first seeing it expired, restarts included", async () => {
+    const { ctx, job, turn } = waiting();
+    // Away for a day: the time counts from when the daemon saw it.
+    await turn(24 * 60, unreachable());
+    await turn(24 * 60 + 59, unreachable());
+    expect(job().status).toBe("waiting");
+    await turn(24 * 60 + 60, unreachable());
+    expect(job()).toMatchObject(DEFAULT);
+    expect(ctx.store.getKv(OVERDUE_KEY)).toBeUndefined();
+  });
+
+  it("counts each question on its own", async () => {
+    const { ctx, job, turn } = waiting();
+    await turn(1, unreachable());
+    askOwner(ctx, job(), { kind: "spec-ready", text: "¿Y ahora?" });
+    await turn(62, unreachable());
+    expect(job().status).toBe("waiting");
+  });
+
+  it("expires it at once without distributed, or in a one-shot run without coordination", async () => {
+    for (const { ctx, job, turn } of [waiting(null), waiting()]) {
+      if (!ctx.config.distributed) expect(coordKeys(ctx)).toEqual([]);
+      await turn(1, null);
+      expect(job()).toMatchObject(DEFAULT);
+    }
   });
 });
 

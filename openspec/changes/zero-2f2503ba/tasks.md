@@ -38,10 +38,10 @@
 
 ## 5. Etapa 5: Preguntas que no vencen por la desconexión
 
-- [ ] 5.1 Guardar en kv el comienzo del último pase en el que `decisionsPass` terminó de leer y aplicar las decisiones (src/coord/pass.ts).
-- [ ] 5.2 En `expireQuestions` (src/daemon.ts), con `coordReady` y coordinación en uso, esperar un pase comenzado después del vencimiento, con un máximo de 60 minutos desde que el daemon la vio vencida.
-- [ ] 5.3 Conservar el comportamiento actual sin `distributed` y en corridas `once` sin coordinación inyectada.
-- [ ] 5.4 Pruebas en test/coord-daemon.test.ts con reloj controlado: vuelve con respuesta, vuelve sin respuesta, coordinación inalcanzable y una sola máquina.
+- [x] 5.1 Guardar en kv el comienzo del último pase en el que `decisionsPass` terminó de leer y aplicar las decisiones (src/coord/pass.ts).
+- [x] 5.2 En `expireQuestions` (src/daemon.ts), con `coordReady` y coordinación en uso, esperar un pase comenzado después del vencimiento, con un máximo de 60 minutos desde que el daemon la vio vencida.
+- [x] 5.3 Conservar el comportamiento actual sin `distributed` y en corridas `once` sin coordinación inyectada.
+- [x] 5.4 Pruebas en test/coord-daemon.test.ts con reloj controlado: vuelve con respuesta, vuelve sin respuesta, coordinación inalcanzable y una sola máquina.
 
 ## 6. Etapa 6: Documentación y guía de Tailscale
 
