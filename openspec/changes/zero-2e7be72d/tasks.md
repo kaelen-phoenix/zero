@@ -20,7 +20,7 @@
 
 ## 4. Etapa 4: Diagnóstico de un pull request ya abierto
 
-- [ ] 4.1 En fixChecks de src/line/automerge.ts, con la opción prendida, reconocer la falla por migración sin aplicar antes de contar un arreglo, comentar una vez la propuesta de separar y dejar el motivo en el estado; con tests en test/automerge*.test.ts
+- [x] 4.1 En fixChecks de src/line/automerge.ts, con la opción prendida, reconocer la falla por migración sin aplicar antes de contar un arreglo, comentar una vez la propuesta de separar y dejar el motivo en el estado; con tests en test/automerge*.test.ts
 
 ## 5. Etapa 5: Documentación
 

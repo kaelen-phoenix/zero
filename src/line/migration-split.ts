@@ -23,9 +23,12 @@ export interface SplitParts {
   rest: ChangedFile[];
 }
 
+/** The migrations a change adds. */
+export const addedMigrations = (files: ChangedFile[], options: MigrationOptions) => files.filter((f) => f.status === "A" && matches(f.path, options.paths)).map((f) => f.path);
+
 /** The two parts of a change that adds a migration and touches code; undefined when it goes in one pull request. */
 export function splitChange(files: ChangedFile[], options: MigrationOptions): SplitParts | undefined {
-  if (!files.some((f) => f.status === "A" && matches(f.path, options.paths))) return undefined;
+  if (!addedMigrations(files, options).length) return undefined;
   const isFirst = (f: ChangedFile) => matches(f.path, options.paths) || matches(f.path, options.alongside);
   const first = files.filter(isFirst);
   const rest = files.filter((f) => !isFirst(f));

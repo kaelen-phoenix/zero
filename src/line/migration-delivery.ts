@@ -4,7 +4,7 @@ import type { PrRefresh } from "./finish.js";
 import type { Job, Store } from "../state/store.js";
 import { git, tryGit } from "../shell.js";
 import type { ChangedFile, WorkCopy } from "../workspace.js";
-import { splitChange, type SplitParts } from "./migration-split.js";
+import { addedMigrations, missingObjects, splitChange, type SplitParts } from "./migration-split.js";
 
 /**
  * Delivering a change's migrations first: the branch of the first pull request and the record of a job that waits
@@ -68,6 +68,25 @@ export function migrationHolds(store: Pick<Store, "kvWithPrefix">): Map<string, 
 export function splitsDelivery(line: LineConfig, job: Job, updates: boolean, files: ChangedFile[]): SplitParts | undefined {
   if (!line.migrations || updates || job.delivery || job.source?.kind === "pull-request" || job.approvals.migrationTogether) return undefined;
   return splitChange(files, line.migrations);
+}
+
+/**
+ * Why the checks of a pull request fail when a log says something its own migration adds is missing: they ran
+ * where it is not applied yet, so no fix of the code gets them green. Undefined when that is not the case.
+ * `head` must be in the line's repository.
+ */
+export function unappliedMigration(line: LineConfig, head: string, logs: string[]): string | undefined {
+  if (!line.migrations || !logs.length) return undefined;
+  const diff = tryGit(["diff", "--name-status", "-z", "--no-renames", `${line.remote}/${line.baseBranch}...${head}`], line.repo);
+  const fields = (diff ?? "").split("\0").filter(Boolean);
+  const files: ChangedFile[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) files.push({ status: fields[i]!.charAt(0), path: fields[i + 1]! });
+  if (!splitChange(files, line.migrations)) return undefined;
+  const paths = addedMigrations(files, line.migrations);
+  const missing = missingObjects(logs.join("\n"), paths.map((path) => tryGit(["show", `${head}:${path}`], line.repo) ?? ""));
+  if (!missing.length) return undefined;
+  const quoted = (names: string[]) => names.map((n) => `\`${n}\``).join(", ");
+  return `la migración todavía no está aplicada donde corren (el log dice que falta ${quoted(missing)}): conviene fundir primero la migración (${quoted(paths)}) en un pull request aparte y, cuando esté aplicada, el resto; no gasté un arreglo automático`;
 }
 
 export const migrationBranch = (jobId: string) => `zero/${jobId}-migracion`;
