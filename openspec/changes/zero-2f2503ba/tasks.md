@@ -19,13 +19,13 @@
 
 ## 3. Etapa 3: Vista en vivo de toda la fábrica
 
-- [ ] 3.1 Crear un concentrador de máquinas (en src/panel/peer.ts o un módulo vecino) que consulte en paralelo, reutilice estados de hasta 5 segundos y espere 15 tras una falla; guardarlo como campo opcional en memoria de `FactoryContext`.
-- [ ] 3.2 Hacer que `factoryView` y `proposalsElsewhere` usen el registro en vivo en lugar del guardado de esa máquina, y agregar a `JobMachine` el estado de conexión.
-- [ ] 3.3 Actualizar el concentrador antes de servir `/`, `/requests`, `/proposals` y `/job/<id>`, sin llegar nunca a las personas invitadas.
-- [ ] 3.4 Mostrar en el bloque Máquinas y junto a cada trabajo si la máquina está en vivo o sin conexión, con la hora del último resumen, y avisar si falta la clave o la dirección.
-- [ ] 3.5 Mostrar en `factoryJobPage` el pedido, la entrega, el costo y la traza remotos, o un aviso si no se pudieron traer.
-- [ ] 3.6 Agregar `zero panel fabrica` para comprobar la conexión con cada máquina.
-- [ ] 3.7 Pruebas: cambio visible sin pase de coordinación, una máquina que no contesta, reconexión, redirección, escapado, túnel y una sola máquina sin cambios.
+- [x] 3.1 Crear un concentrador de máquinas (en src/panel/peer.ts o un módulo vecino) que consulte en paralelo, reutilice estados de hasta 5 segundos y espere 15 tras una falla; guardarlo como campo opcional en memoria de `FactoryContext`.
+- [x] 3.2 Hacer que `factoryView` y `proposalsElsewhere` usen el registro en vivo en lugar del guardado de esa máquina, y agregar a `JobMachine` el estado de conexión.
+- [x] 3.3 Actualizar el concentrador antes de servir `/`, `/requests`, `/proposals` y `/job/<id>`, sin llegar nunca a las personas invitadas.
+- [x] 3.4 Mostrar en el bloque Máquinas y junto a cada trabajo si la máquina está en vivo o sin conexión, con la hora del último resumen, y avisar si falta la clave o la dirección.
+- [x] 3.5 Mostrar en `factoryJobPage` el pedido, la entrega, el costo y la traza remotos, o un aviso si no se pudieron traer.
+- [x] 3.6 Agregar `zero panel fabrica` para comprobar la conexión con cada máquina.
+- [x] 3.7 Pruebas: cambio visible sin pase de coordinación, una máquina que no contesta, reconexión, redirección, escapado, túnel y una sola máquina sin cambios.
 
 ## 4. Etapa 4: Acciones en la máquina dueña
 

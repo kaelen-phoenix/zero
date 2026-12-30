@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answerAnywhere, confirmRemoteAction, createProject, decideProposal, projectPlan, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, setKeepAwake, stop, trace, mergePullRequest, type FactoryContext, type MergeApiFactory, type ProjectCreator, type ProjectInput, type RequestResult, type RequestSent } from "../app.js";
+import { addFromCatalog, agentCatalog, catalogAddPlan, controlRoomView, rejectCatalogEntry, answerAnywhere, confirmRemoteAction, createProject, decideProposal, projectPlan, remoteChatView, revokeRemoteChatClient, briefing, egressReport, factoryGuide, factoryStatus, factoryView, getJob, guestList, guestsView, inviteGuest, jobElsewhere, monitorView, monthlyReport, packageList, packageTabFile, packageTabs, packageTabView, parsePeriod, productionLine, proposalsView, requestAnywhere, requestFromResearchNote, requestInvestigation, requestLines, requestStationRun, requestsView, requestUnjam, requestUpdate, uploadToStation, researchOnDemand, researchView, resume, revokeGuest, saveReport, setEgressMode, setEgressRule, setKeepAwake, stop, trace, mergePullRequest, type FactoryContext, type FactoryJob, type MergeApiFactory, type ProjectCreator, type ProjectInput, type RequestResult, type RequestSent } from "../app.js";
 import { onSubscription } from "../budget.js";
 import { formatArchive, formatDiscard, formatMerge, formatProposalDecision } from "../format.js";
 import { archiveLine, archiveRefusal } from "../line/archive.js";
@@ -19,7 +19,8 @@ import { guestHomePage, guestNotFoundPage, guestNotice, guestTabPage, guestTooLa
 import { findGuestByCookie, findGuestByKey, guestAccess, guestCookie, recordGuestEvent, touchGuest, type Guest } from "./guests.js";
 import { aboutPage, agentsPage, briefingPage, confirmArchivePage, confirmCatalogPage, confirmMergePage, confirmProjectPage, confirmProposalPage, confirmResearchPage, confirmRevokePage, confirmStopPage, egressPage, esc, factoryJobPage, jobPage, linePage, lineView, loginPage, monitorPage, safeBack, overviewPage, packagesPage, packageTabPage, page, projectPage, projectResultPage, proposalsPage, remoteChatPage, reportPage, requestsPage, researchPage, tabLinks, TABS_MARK, type ProjectForm, type StationUploads } from "./html.js";
 import { factoryKey, sessionFor } from "./key.js";
-import { createPeerHandler, PEER_PATH } from "./peer.js";
+import { createLiveFactory } from "./live.js";
+import { createPeerClient, createPeerHandler, PEER_PATH, type PeerDial, type PeerJob } from "./peer.js";
 
 const COOKIE = "zero_panel";
 const MAX_BODY = 64 * 1024;
@@ -158,6 +159,17 @@ function requestUrl(req: IncomingMessage): URL {
   return new URL(!raw.startsWith("//") && URL.canParse(raw, "http://panel") ? raw : "http://panel//", "http://panel");
 }
 
+/** The pages with every machine's jobs or proposals, served with a state just asked for. */
+const SHOWS_FACTORY = /^\/(?:requests|proposals|job\/[0-9a-f]{8})?$/;
+/** The answers to what those pages show, which may be something only that state tells yet. */
+const DECIDES_ANYWHERE = /^\/(?:(?:job|requests)\/[0-9a-f]{8}\/answer|proposals\/[0-9a-f]{8}\/(?:approve|reject))$/;
+
+/** Another machine's job as it just told it; an answer sent from here is still told while its question is the same. */
+function withDetail(away: FactoryJob, { job }: PeerJob): FactoryJob {
+  const same = away.note !== undefined && job.question?.askedAt === away.question?.askedAt;
+  return { ...job, machine: away.machine, ...(same && { note: away.note }) };
+}
+
 /** Whose session a request comes with: the person in charge's, a guest's or nobody's. */
 interface Visitor {
   owner: boolean;
@@ -176,6 +188,8 @@ export interface PanelOptions {
   merges?: MergeApiFactory;
   /** Creates a project once its confirmation came back; tests inject a fake. */
   project?: ProjectCreator;
+  /** Where another machine's announced address is opened; tests point it at a local port. */
+  dial?: PeerDial;
 }
 
 /** What a live page's stream sends: its fragment, and what of it counts as a change (all of it by default). */
@@ -213,6 +227,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     return factory.key;
   };
   const peer = createPeerHandler(ctx, { key: currentFactoryKey, now });
+  const live = (ctx.live = createLiveFactory(ctx, createPeerClient(ctx, { key: currentFactoryKey, now, dial: opts.dial }), { key: currentFactoryKey, now }));
 
   // formTargets: other origins a page's forms may end up at, as the remote chat's approval redirects to the chat.
   const headers = (nonce: string, formTargets: string[] = []) => ({
@@ -457,7 +472,9 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     if (visitor.guest) return handleGuest(req, res, url, nonce, visitor.guest);
     if (!authed) return send(res, 401, loginPage(nonce), nonce);
 
+    // Only the person in charge gets here: a guest's session never makes this machine ask another.
     if (req.method === "GET") {
+      if (SHOWS_FACTORY.test(path)) await live.refresh();
       if (path === "/line/events") return openStream(req, res, sessionFor(key), lineFeed);
       if (path === "/control-room/events") return openStream(req, res, sessionFor(key), controlFeed);
       if (path === "/") return send(res, 200, overviewPage(factoryStatus(ctx), requestLines(ctx), nonce, flash, ctx.config.lines.map((l) => l.name)), nonce);
@@ -473,7 +490,12 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
       const job = /^\/job\/([0-9a-f]{8})$/.exec(path)?.[1];
       if (job) {
         const away = jobElsewhere(ctx, job);
-        if (away) return send(res, 200, factoryJobPage(away, nonce, flash), nonce);
+        if (away) {
+          const detail = await live.job(away.machine.id, job);
+          // One that just stopped answering is shown as such, with what it last published.
+          const shown = detail?.ok ? withDetail(away, detail.result) : (jobElsewhere(ctx, job) ?? away);
+          return send(res, 200, factoryJobPage(shown, nonce, flash, detail), nonce);
+        }
         const own = getJob(ctx, job);
         const merge = (readMergeState(ctx.store, job) ?? {}) as Partial<MergeState>;
         const machine = factoryView(ctx, [own])?.find((j) => j.id === job)?.machine;
@@ -545,6 +567,7 @@ export function createPanelServer(ctx: FactoryContext, opts: PanelOptions): Serv
     // Before readForm: a file is far larger than a form, so this route has its own limit, the station's.
     if (path === "/packages/upload") return upload(req, res, url, nonce);
     const form = await readForm(req);
+    if (DECIDES_ANYWHERE.test(path)) await live.refresh();
 
     if (path === "/logout") return endSession(res);
     if (path === "/request") {

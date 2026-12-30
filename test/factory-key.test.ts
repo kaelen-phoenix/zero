@@ -56,5 +56,10 @@ describe("the factory's key", () => {
     expect(run("clave").stdout).toContain(key);
     expect(readFileSync(ctx.home.config, "utf8")).not.toContain(key);
     expect(run("clave", "sobra").status).not.toBe(0);
+    // Checking the connection never shows it.
+    const check = run();
+    expect(check.status).toBe(0);
+    expect(check.stdout).toContain("una sola máquina");
+    expect(check.stdout + check.stderr).not.toContain(key);
   });
 });

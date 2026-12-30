@@ -17,6 +17,8 @@ export interface OutboxDecision {
   record: DecisionRecord;
   /** The name of the machine it goes to. */
   toName: string;
+  /** When that machine told, by its own clock, what was decided on here; its panel may say it before zero-coord does. */
+  seen?: string;
 }
 
 /** A request for a published line that is not on this machine; it goes away once a machine tells of its job. */
