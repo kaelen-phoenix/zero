@@ -778,6 +778,7 @@ lines:
       # ui: { globs: ["src/web/**"] }   # optional: interface review of the change in a browser; its report goes to review as data
     signature: off            # optional: this line's own signature, replaces the global one
     allowedArtifacts: ["media/**"]   # optional: paths this line versions though they look like operation output
+    protectedApprovals: [".github/workflows/**"]   # optional: protected paths approved for good on this line; only you set it (file or `zero line protegidas`), never the chat
     checkDependencies: false  # optional: ask OSV and deps.dev about new npm dependencies before review
     checkCode: { rules: "semgrep-rules" }  # optional: Opengrep on the diff with this folder's rules; findings go to security as data
     # checkMutation: { command: "npx stryker run --mutate {mutate}" }  # optional: mutation testing of the changed lines; survivors go to review as data

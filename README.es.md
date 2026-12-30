@@ -777,6 +777,7 @@ lines:
       # ui: { globs: ["src/web/**"] }   # opcional: revisión de la interfaz del cambio en un navegador; el informe va a revisión como datos
     signature: off            # opcional: la firma propia de esta línea, reemplaza la global
     allowedArtifacts: ["media/**"]   # opcional: rutas que esta línea versiona aunque parezcan producto de la operación
+    protectedApprovals: [".github/workflows/**"]   # opcional: rutas protegidas aprobadas de antemano en esta línea; solo las pones vos (archivo o `zero line protegidas`), nunca el chat
     checkDependencies: false  # opcional: consulta a OSV y deps.dev por las dependencias npm nuevas antes de la revisión
     checkCode: { rules: "semgrep-rules" }  # opcional: Opengrep sobre el diff con las reglas de esta carpeta; los hallazgos van a seguridad como datos
     # checkMutation: { command: "npx stryker run --mutate {mutate}" }  # opcional: prueba de mutación de las líneas cambiadas; los sobrevivientes van a revisión como datos

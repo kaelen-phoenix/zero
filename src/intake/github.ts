@@ -264,3 +264,18 @@ export async function pollIssues(ctx: FactoryContext, api: (repository: string, 
     }
   }
 }
+
+/** Comments on the issue a job came from, when it has one on a line of this factory; false when there is none. */
+export async function commentOnJobIssue(ctx: FactoryContext, api: (repository: string, line: LineConfig) => IssueApi | undefined, jobId: string, body: string): Promise<boolean> {
+  for (const line of ctx.config.lines) {
+    const repository = line.issues ? lineRepository(line) : undefined;
+    const gh = repository && api(repository, line);
+    if (!repository || !gh) continue;
+    for (const [key, raw] of ctx.store.kvWithPrefix(`issue:${repository}#`)) {
+      if ((JSON.parse(raw) as IssueState).job !== jobId) continue;
+      await gh.comment(Number(key.slice(key.lastIndexOf("#") + 1)), body);
+      return true;
+    }
+  }
+  return false;
+}

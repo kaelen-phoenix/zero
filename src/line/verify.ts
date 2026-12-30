@@ -39,6 +39,18 @@ export function protectedTouched(files: ChangedFile[], patterns: string[], allow
     .filter((p) => !allowed.includes(p) && globs.some((g) => posix.matchesGlob(p.toLowerCase(), g)));
 }
 
+/** Splits protected paths into those a standing approval (`protectedApprovals`, case-insensitive globs) covers, grouped by glob, and the rest. */
+export function standingApprovedPaths(paths: string[], globs: string[] = []): { approved: { glob: string; paths: string[] }[]; left: string[] } {
+  const byGlob = new Map<string, string[]>();
+  const left: string[] = [];
+  for (const p of paths) {
+    const glob = globs.find((g) => posix.matchesGlob(p.toLowerCase(), g.toLowerCase()));
+    if (glob === undefined) left.push(p);
+    else byGlob.set(glob, [...(byGlob.get(glob) ?? []), p]);
+  }
+  return { approved: [...byGlob].map(([glob, paths]) => ({ glob, paths })), left };
+}
+
 /** Ways the change could make tests pass by switching them off. */
 export function testTampering(files: ChangedFile[], added: { path: string; text: string }[]): string[] {
   const problems = files.filter((f) => f.status === "D" && isTestFile(f.path)).map((f) => `se eliminó el archivo de test ${f.path}`);
@@ -134,6 +146,10 @@ export interface VerifyOptions {
   commands: string[];
   protectedPaths: string[];
   allowedProtected?: string[];
+  /** The line's `protectedApprovals`: globs of protected paths the person in charge approved for good. */
+  standingApprovals?: string[];
+  /** Told which protected paths a standing approval let through, with the glob that matched each. */
+  onStandingApproval?: (approved: { glob: string; paths: string[] }[]) => void;
   /** The line's `allowedArtifacts`. */
   allowedArtifacts?: string[];
   /** The job's own `openspec/changes/<change>/` folder. */
@@ -180,7 +196,9 @@ export async function verifyChange(copy: WorkCopy, opts: VerifyOptions): Promise
   if (artifacts.length) return { ok: false, kind: "failed", feedback: artifactFeedback(artifacts) };
 
   const files = copy.changedFiles();
-  const touched = protectedTouched(files, opts.protectedPaths, opts.allowedProtected);
+  const approved = standingApprovedPaths(protectedTouched(files, opts.protectedPaths, opts.allowedProtected), opts.standingApprovals);
+  if (approved.approved.length) opts.onStandingApproval?.(approved.approved);
+  const touched = approved.left;
   if (touched.length) return { ok: false, kind: "protected", paths: touched };
 
   const tampering = testTampering(files, copy.addedLines());

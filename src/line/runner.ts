@@ -17,7 +17,7 @@ import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
 import type { PullRequestsFactory } from "../tracker.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
-import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
+import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
@@ -39,6 +39,7 @@ import {
   writeFiles,
   type Spec,
 } from "./spec.js";
+import { renumberMigrations } from "./migrations.js";
 import { baseCommits, conflictBlocks, ConflictSchema, diff3Markers, resolveSimply, type ConflictAnswer } from "./conflicts.js";
 import { pinTrainHead } from "./train.js";
 import { codeBlock, runCodeScan } from "./code-scan.js";
@@ -231,24 +232,32 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
       const merge = copy.mergeBase(mergeMessage(deps, line, jobId, copy), taken.head, baseCommit);
       if (merge.outcome === "up-to-date") return await fail(`La rama ya contiene ${copy.base}: no hay nada que mezclar.`);
       if (merge.outcome === "refused") return await fail(`No se pudo mezclar ${copy.base}: ${merge.reason}`);
-      if (merge.outcome === "merged") {
+      // A branch migration with the version of one of the base's takes the next free version before the merge is committed.
+      const migrations = renumberMigrations(copy.cwd, { head: taken.head, baseCommit }, merge.outcome === "merged");
+      if (migrations.renamed) tracer.start("zero.conflicts.migrations", { jobId, parentId: jobSpan, attrs: { "zero.migrations.renumbered": migrations.renamed } }).end("ok");
+      const conflictPaths = merge.outcome === "conflict" ? migrations.remaining : [];
+      if (merge.outcome === "conflict" && !conflictPaths.length) {
+        copy.commitAll(mergeMessage(deps, line, jobId, copy));
+        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: merge.paths, resolved: true });
+        job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
+      } else if (merge.outcome === "merged") {
         saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, resolved: true });
         // Nothing to build: it goes back through verify and the reviews, without spending an attempt, at any attempt count.
         job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
-      } else if (resolveSimply(copy.cwd, merge.paths)) {
+      } else if (resolveSimply(copy.cwd, conflictPaths)) {
         // Imports to join or lines both sides added: resolved without a model, so like a clean merge it costs no attempt.
-        tracer.start("zero.conflicts.simple", { jobId, parentId: jobSpan, attrs: { "zero.conflicts.files": merge.paths.length } }).end("ok");
+        tracer.start("zero.conflicts.simple", { jobId, parentId: jobSpan, attrs: { "zero.conflicts.files": conflictPaths.length } }).end("ok");
         copy.commitAll(mergeMessage(deps, line, jobId, copy));
-        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: merge.paths, resolved: true });
+        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: conflictPaths, resolved: true });
         job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
       } else {
         // The fallback is saved first: a job interrupted while a conflict agent runs resumes at build like any other.
         const earlier = job.feedback;
-        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: merge.paths });
-        job = store.updateJob(jobId, { checkpoint: "spec", station: "build", feedback: conflictFeedback(copy, merge.paths, adoptedOf(job, { head: taken.head, baseCommit })) });
+        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: conflictPaths });
+        job = store.updateJob(jobId, { checkpoint: "spec", station: "build", feedback: conflictFeedback(copy, conflictPaths, adoptedOf(job, { head: taken.head, baseCommit })) });
         await ensureHolds(deps);
-        if (await resolveWithAgents(lineDeps, job, line, copy, { head: taken.head, baseCommit, paths: merge.paths }, signal, addCost)) {
-          saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: merge.paths, resolved: true });
+        if (await resolveWithAgents(lineDeps, job, line, copy, { head: taken.head, baseCommit, paths: conflictPaths }, signal, addCost)) {
+          saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: conflictPaths, resolved: true });
           // Like a clean merge: verify, the reviews and the rest run as always, without spending an attempt.
           job = store.updateJob(jobId, { checkpoint: "spec", station: "verify", feedback: earlier });
         }
@@ -1145,6 +1154,11 @@ async function buildLoop(
         commands: line.verify,
         protectedPaths: config.limits.protectedPaths,
         allowedProtected: job.approvals.protectedPaths,
+        standingApprovals: line.protectedApprovals,
+        onStandingApproval: (approved) => {
+          recordStandingApprovals(store, jobId, approved);
+          tracer.start(STANDING_APPROVAL_SPAN, { jobId, parentId: span.id, attrs: { "zero.line": line.name, "zero.protected.approved": JSON.stringify(approved) } }).end("ok");
+        },
         allowedArtifacts: line.allowedArtifacts,
         ownSpecDir: specFiles,
         tracer,

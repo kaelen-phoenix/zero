@@ -20,7 +20,8 @@ import { pushProgress, resumeProgress } from "./coord/progress.js";
 import type { GitRunner } from "./package-install.js";
 import { acquireDaemonLock } from "./daemon-lock.js";
 import { githubHalt, githubMeter, type GithubMeter, type GithubPass } from "./github-quota.js";
-import { githubIssues, pollIssues, type IssueApi } from "./intake/github.js";
+import { noticeQuestions } from "./line/question-notices.js";
+import { commentOnJobIssue, githubIssues, pollIssues, type IssueApi } from "./intake/github.js";
 import { LINEAR_SECRET, linearIssues, pollLinear, type LinearApi } from "./intake/linear.js";
 import { jiraIssues, pollJira, type JiraApi, type JiraCredentials } from "./intake/jira.js";
 import { syncProposalIssues } from "./intake/proposals.js";
@@ -813,6 +814,11 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       }
       await importSwitchResult(ctx);
       await expireQuestions(ctx);
+      await noticeQuestions(ctx, async (n) => {
+        log.warn(n.text, { job: n.job.id, notice: n.kind });
+        // The issue already hears of a new question from the intake pass: only the reminder is a new comment there.
+        if (n.kind === "reminder") await commentOnJobIssue(ctx, opts.issues ?? realIssues(ctx, meter, "issues"), n.job.id, n.text).catch((err) => log.warn("reminder comment failed", { error: String(err) }));
+      }).catch((err) => log.warn("question notices failed", { error: String(err) }));
 
       const andon = store.getKv(ANDON_KEY) === "on";
       for (const [id, r] of running) {

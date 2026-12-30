@@ -445,6 +445,8 @@ export const LineSchema = z.object({
   allowedArtifacts: z.array(z.string()).default([]),
   /** The platforms this line can be worked on; absent: any. A machine of a distributed factory on another one does not clone it. */
   platforms: z.array(z.enum(LINE_PLATFORMS)).min(1).optional(),
+  /** Globs of protected paths approved for good on this line: verify lets them through without asking. Only the person in charge sets it (the file or the terminal), never the chat. */
+  protectedApprovals: z.array(z.string().min(1)).default([]),
   /** Ask OSV and deps.dev about the npm dependencies each attempt adds, before review. Off: it tells them the dependencies' names. */
   checkDependencies: z.boolean().default(false),
   /** Run Opengrep on the diff after verify and give security its findings as data; `rules` is a folder of the line's repository. Absent: off. */

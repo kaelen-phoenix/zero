@@ -61,10 +61,10 @@ async function delivered(opts: { agents?: unknown[]; files?: Record<string, stri
   const head = remoteTip();
 
   /** The base moves on GitHub and the merges pass takes the pull request back. */
-  const conflict = async (file = "shared.txt", content = "theirs\n") => {
+  const conflict = async (file = "shared.txt", content = "theirs\n", more: Record<string, string> = {}) => {
     gitIn(other, "checkout", "-q", "main");
     gitIn(other, "pull", "-q", "origin", "main");
-    writeTree(other, { [file]: content });
+    writeTree(other, { [file]: content, ...more });
     gitIn(other, "add", "-A");
     gitIn(other, "commit", "-q", "-m", `base: ${file}`);
     gitIn(other, "push", "-q", "origin", "main");
@@ -159,6 +159,29 @@ describe("a conflict agent", () => {
     expect(await f.again()).toMatchObject({ status: "delivered", attempt: 1 });
     expect(f.agents.count.resolver).toBeUndefined();
     expect(f.spans("zero.conflicts.simple")).toHaveLength(1);
+  });
+
+  it("renumbers a duplicate migration without a conflict agent or a build attempt", async () => {
+    const f = await delivered({ change: { "migrations/0122_orders.sql": "orders\n" } });
+    await f.conflict("migrations/0122_users.sql", "users\n");
+    f.on("resolver", () => {
+      throw new Error("the conflict agent must not be called");
+    });
+    expect(await f.again()).toMatchObject({ status: "delivered", attempt: 1 });
+    expect(f.spans("zero.conflicts.migrations")[0]!.attrs).toMatchObject({ "zero.migrations.renumbered": 1 });
+    const tip = f.remoteTip();
+    expect(run("git", ["ls-tree", "-r", "--name-only", tip], f.bare).split("\n").filter((n) => n.startsWith("migrations/"))).toEqual(["migrations/0122_users.sql", "migrations/0123_orders.sql"]);
+  });
+
+  it("renames the migration and leaves the other conflicts to the agent", async () => {
+    const f = await delivered({ change: { "migrations/0122_x.sql": "branch\n", "shared.txt": "job\n" } });
+    await f.conflict("shared.txt", "theirs\n", { "migrations/0122_x.sql": "base\n" });
+    f.on("resolver", (req, n) => {
+      expect(existsSync(join(req.cwd, "migrations/0123_x.sql"))).toBe(true);
+      return resolves()(req, n);
+    });
+    expect(await f.again()).toMatchObject({ status: "delivered", attempt: 1 });
+    expect(f.agents.count.resolver).toBe(1);
   });
 
   it("hands the next agent a merge started again from the head when the first returns a file", async () => {

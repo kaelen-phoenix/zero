@@ -769,6 +769,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   };
   if (s.jams.length) out.push("", "Trabas:", ...s.jams.map((j) => `- ${jamLine(j)}`));
   list("Esperando tu respuesta", "waiting", s.waiting);
+  for (const j of s.waiting) if (j.question) out.push(`  ${j.id} pregunta: ${j.question.text} (vence ${j.question.expiresAt.slice(0, 16).replace("T", " ")} UTC)`);
   list("Trabajando", "running", s.running);
   list("En cola", "queued", s.queued);
   const ended = (j: Job) => `- ${j.id} · ${STATUS_TEXT[j.status]} · ${jobName(j)}${origin(j)}${j.delivery ? ` · ${describeDelivery(j.delivery)}` : ""}`;
