@@ -502,7 +502,7 @@ export const MAX_STATUS_REASON = 2000;
 export const STATUS_PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,100}\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,10}$/;
 
 const JOB_STATUSES: readonly JobStatus[] = ["queued", "running", "waiting", "delivered", "failed", "stopped"];
-const QUESTION_KINDS: readonly Question["kind"][] = ["spec-ready", "before-integrate", "protected-path", "budget-exceeded", "integration-blocked", "egress-suspicious"];
+const QUESTION_KINDS: readonly Question["kind"][] = ["spec-ready", "before-integrate", "protected-path", "budget-exceeded", "integration-blocked", "egress-suspicious", "migration-split"];
 
 /** Characters a terminal would obey instead of showing; a text of several lines keeps its line breaks and tabs. */
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;

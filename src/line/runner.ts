@@ -19,6 +19,8 @@ import type { PullRequestsFactory } from "../tracker.js";
 import { applyAdoption, makeBranches, onlyUpdate, readAdoption, type Adoption } from "./adopt.js";
 import type { MergeApi } from "./automerge.js";
 import { jobRefsBlock, loadJobRefs, readJobRefs, saveJobRefs } from "./job-refs.js";
+import { checkoutFirstPart, migrationBranch, migrationHold, migrationHoldKey, migrationRecord, restoreJobBranch, splitsDelivery, type MigrationHold } from "./migration-delivery.js";
+import { unsafeMigrations, type SplitParts } from "./migration-split.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
 import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, pinRequest, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
@@ -203,6 +205,8 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
   const line = findLine(config, job.line);
   const level = effectiveLevel(config, deps.boxAvailability ?? { ready: Boolean(deps.box), problems: deps.box ? [] : ["la caja no está lista"] }).level;
   const jobSpan = tracer.jobSpanId(job.id);
+  // Waiting for its migration's pull request: there is nothing to run.
+  if (job.status === "queued" && migrationHold(store, jobId)) return job;
 
   // Fixed on the first run: a job that started in the box finishes in the box.
   const isolation = job.isolation ?? (config.isolation === "container" && deps.box ? "container" : "worktree");
@@ -235,6 +239,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     const named = await namedRefs(deps, job, line);
     if (typeof named === "string") return await fail(named);
     const copy = (opened = await prepareWorkCopy(deps, job, line, isolation, shell, named));
+    restoreJobBranch(copy, jobId);
     job = reload();
 
     const taken = prRefresh(store, jobId);
@@ -321,6 +326,8 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     await ensureHolds(deps);
     await checkpointPush(deps, jobId, copy);
     job = store.updateJob(jobId, { station: "integrate" });
+    const split = !migrationRecord(store, jobId) && splitsDelivery(line, job, Boolean(refresh), copy.changedFiles());
+    if (split) return await deliverMigrationFirst(lineDeps, job, line, level, copy, spec, split, signal, shell);
     const result = await tracer.within("zero.station.integrate", { jobId, parentId: jobSpan, attrs: { "zero.station": "integrate", "zero.integrate.mode": line.integrate, "zero.isolation": isolation, "zero.commit.author": commitAuthor(config, line) } }, async () => {
       copy.publish();
       // What an agent committed with AI attribution leaves its messages; the base and what is already pushed stay as they are.
@@ -989,6 +996,116 @@ function verifyRequest(deps: RunnerDeps, line: LineConfig): string {
   return `Implement the specification. Verification commands that must pass: ${commands.join(", ") || "none configured"}.`;
 }
 
+/** The line's verify on what the work copy has on its branch, with the job's approvals. */
+function verifyJobChange(deps: RunnerDeps, job: Job, line: LineConfig, copy: WorkCopy, shell: Shell, parentId: string, signal: AbortSignal) {
+  const { store, tracer, config } = deps;
+  const jobId = job.id;
+  return verifyChange(copy, {
+    commands: line.verify,
+    protectedPaths: config.limits.protectedPaths,
+    allowedProtected: job.approvals.protectedPaths,
+    standingApprovals: line.protectedApprovals,
+    onStandingApproval: (approved) => {
+      recordStandingApprovals(store, jobId, approved);
+      tracer.start(STANDING_APPROVAL_SPAN, { jobId, parentId, attrs: { "zero.line": line.name, "zero.protected.approved": JSON.stringify(approved) } }).end("ok");
+    },
+    allowedArtifacts: line.allowedArtifacts,
+    ownSpecDir: ownSpecDir(jobId),
+    tracer,
+    jobId,
+    parentId,
+    signal,
+    timeoutFor: (command) => verifyTimeoutMs(store, line, command, nowOf(deps), jobId),
+    run: (command, o) => shell(command, copy.cwd, { ...o, station: "verify" }),
+  });
+}
+
+/** How much of a failed verify's output goes in the question. */
+const QUESTION_FEEDBACK = 1_500;
+
+/**
+ * Delivers the first of the two pull requests of a change with migrations: verified on its own and published from
+ * its own branch, it leaves the job queued and held. A migration that is not additive, or a first part that does
+ * not pass verify alone, is asked to the person in charge instead, and nothing is published.
+ */
+async function deliverMigrationFirst(
+  deps: RunnerDeps,
+  job: Job,
+  line: LineConfig,
+  level: Level,
+  copy: WorkCopy,
+  spec: Spec,
+  parts: SplitParts,
+  signal: AbortSignal,
+  shell: Shell,
+): Promise<Job> {
+  const { store, tracer, config } = deps;
+  const jobId = job.id;
+  // The job's branch reaches the line's repository first, so it is there however this ends.
+  copy.publish();
+  scrubBranch(line.repo, copy.branch, [line.baseBranch, copy.base]);
+  const ask = (why: string) =>
+    askOwner(
+      deps,
+      store.getJob(jobId)!,
+      {
+        kind: "migration-split",
+        text: `El trabajo "${spec.title}" agrega una migración y código que la usa, pero no la puedo entregar por separado: ${why}\n\nSi aprobás, entrego todo en un solo pull request. Si rechazás, el trabajo se detiene y la rama ${copy.branch} queda.`,
+      },
+      // Never delivered without a person: a timeout rejects it, whatever approvals.onTimeout says.
+      { onTimeout: "reject" },
+    );
+  const read = (path: string) => tryGit(["show", `HEAD:${path}`], copy.cwd);
+  const unsafe = unsafeMigrations(copy.changedFiles(), line.migrations!, read);
+  if (unsafe.length) return ask(`\n${unsafe.map((u) => `- ${u.path}: ${u.why}`).join("\n")}`);
+
+  const branch = migrationBranch(jobId);
+  try {
+    checkoutFirstPart(copy, branch, parts.first, withTrailer(`zero(${jobId}): migración`, lineSignature(config, line)));
+    const head = git(["rev-parse", "HEAD"], copy.cwd);
+    const verified = await tracer.within("zero.migration.verify", { jobId, parentId: tracer.jobSpanId(jobId) }, (span) => verifyJobChange(deps, job, line, copy, shell, span.id, signal));
+    copy.discardChanges();
+    if (signal.aborted) throw new Interrupted(reasonOf(signal));
+    const flagged = await egressStop(deps, jobId, level);
+    if (flagged) return flagged;
+    if (!verified.ok) {
+      const detail = verified.kind === "protected" ? `toca rutas protegidas: ${verified.paths.join(", ")}` : verified.feedback.slice(-QUESTION_FEEDBACK);
+      return ask(`la primera parte (solo la migración y lo que viaja con ella) no pasa la verificación sola.\n${detail}`);
+    }
+    await ensureHolds(deps);
+    copy.publish(branch);
+    const result = await integrate(line, { ...copy, branch }, {
+      jobId,
+      title: `${spec.title} (migración)`,
+      body: migrationBody(job, parts.first, store, lineSignature(config, line)),
+      scratchDir: join(deps.home.worktrees, line.name),
+      pullRequests: deps.pullRequests,
+    });
+    if (!result.ok) {
+      return askOwner(deps, store.getJob(jobId)!, { kind: "integration-blocked", text: `${result.reason}\n\nCuando esté resuelto, aprobá para reintentar la integración, o rechazá para dejar la rama como está.` });
+    }
+    const url = result.delivery.url!;
+    const hold: MigrationHold = { url, branch, head, openedAt: nowOf(deps).toISOString() };
+    log.info("migration pull request opened; job held until it is applied", { job: jobId, url });
+    return store.transaction(() => {
+      store.setKv(migrationHoldKey(jobId), JSON.stringify(hold));
+      return store.updateJob(jobId, { status: "queued" });
+    });
+  } finally {
+    restoreJobBranch(copy, jobId);
+  }
+}
+
+/** The first pull request's body: it references the job's issue without closing it, since the change is not in yet. */
+function migrationBody(job: Job, files: SplitParts["first"], store: Pick<Store, "getProposal">, signature?: Signature): string {
+  const issue = closingIssue(job, store);
+  const list = files.map((f) => `- \`${f.path}\``).join("\n");
+  return signText(
+    `Primera de dos partes: solo la migración y lo que viaja con ella, compatible con el código publicado. El código que la usa llega en un segundo pull request, cuando este se funda y la migración esté aplicada.\n\n${list}${issue !== undefined ? `\n\nRefs #${issue}` : ""}\n\n---\nGenerado por zero · trabajo ${job.id}`,
+    signature,
+  );
+}
+
 /** The build → the agents that write → verify → review → security → the reviewing agents loop. Returns the job when it stops here (failed, parked), or undefined to integrate. */
 async function buildLoop(
   deps: RunnerDeps,
@@ -1243,24 +1360,7 @@ async function buildLoop(
     store.updateJob(jobId, { station: "verify" });
     job = store.getJob(jobId)!;
     const verified = await tracer.within("zero.station.verify", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "verify" } }, async (span) =>
-      verifyChange(copy, {
-        commands: line.verify,
-        protectedPaths: config.limits.protectedPaths,
-        allowedProtected: job.approvals.protectedPaths,
-        standingApprovals: line.protectedApprovals,
-        onStandingApproval: (approved) => {
-          recordStandingApprovals(store, jobId, approved);
-          tracer.start(STANDING_APPROVAL_SPAN, { jobId, parentId: span.id, attrs: { "zero.line": line.name, "zero.protected.approved": JSON.stringify(approved) } }).end("ok");
-        },
-        allowedArtifacts: line.allowedArtifacts,
-        ownSpecDir: specFiles,
-        tracer,
-        jobId,
-        parentId: span.id,
-        signal,
-        timeoutFor: (command) => verifyTimeoutMs(store, line, command, nowOf(deps), jobId),
-        run: (command, o) => shell(command, copy.cwd, { ...o, station: "verify" }),
-      }),
+      verifyJobChange(deps, job, line, copy, shell, span.id, signal),
     );
     // Whatever verification left behind (coverage, build output) must never end up in a later commit.
     copy.discardChanges();

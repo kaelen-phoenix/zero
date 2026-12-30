@@ -8,9 +8,9 @@
 
 ## 2. Etapa 2: Primer pull request
 
-- [ ] 2.1 En src/line/runner.ts, antes de integrar, preguntar cuando la migración no es segura, con un tipo de pregunta nuevo (store, answer.ts, QUESTION_KINDS de coord/protocol.ts, WAITING_AT de app.ts) y `onTimeout: reject`
-- [ ] 2.2 Armar la rama `zero/<id>-migracion` desde la base en la copia de trabajo, correr verifyChange sobre ella con el shell del trabajo, publicarla, abrir el pull request con referencia sin cierre y guardar el registro en kv
-- [ ] 2.3 Dejar el trabajo en cola retenido: runJob no hace nada, activeJobs y la cola del daemon lo excluyen, y el estado y el panel muestran qué espera; con tests de runner y de cola
+- [x] 2.1 En src/line/runner.ts, antes de integrar, preguntar cuando la migración no es segura, con un tipo de pregunta nuevo (store, answer.ts, QUESTION_KINDS de coord/protocol.ts, WAITING_AT de app.ts) y `onTimeout: reject`
+- [x] 2.2 Armar la rama `zero/<id>-migracion` desde la base en la copia de trabajo, correr verifyChange sobre ella con el shell del trabajo, publicarla, abrir el pull request con referencia sin cierre y guardar el registro en kv
+- [x] 2.3 Dejar el trabajo en cola retenido: runJob no hace nada, activeJobs y la cola del daemon lo excluyen, y el estado y el panel muestran qué espera; con tests de runner y de cola
 
 ## 3. Etapa 3: Espera, confirmación y segundo pull request
 

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createAgentRunner, runHere, type AgentRunner, type EngineExecute } from "./agent.js";
 import { activeJobs, linePaused } from "./line-pause.js";
+import { migrationHolds } from "./line/migration-delivery.js";
 import { ANDON_KEY, currentBox, daemonInfo, DAEMON_KEY, LAUNCH_KEY, readGate, SHUTDOWN_KEY, STOPPED_KEY, waitsForBox, type DaemonStopReason, type FactoryContext, type StopRecord } from "./app.js";
 import { egressPolicy } from "./box/egress.js";
 import { budgetState } from "./budget.js";
@@ -855,11 +856,14 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       if (!selfReady && !packageBusy && !andon && !budgetState(store, ctx.config, now()).reached) {
         const at = now();
         const queued = ownerFirst(store.listJobs({ status: ["queued"] }), at);
+        const held = migrationHolds(store);
         for (const job of queued) {
           if (job.stopRequested) {
             await finalizeJob(ctx, job, "stopped", { reason: STOPPED_BY_YOU });
             continue;
           }
+          // Waiting for its migration's pull request: not startable, and nothing else waits for it.
+          if (held.has(job.id)) continue;
           const runningJobs = [...running.keys()].map((id) => store.getJob(id)).filter((j): j is Job => j !== undefined);
           if (waitsItsTurn(job, runningJobs, activeJobs(store), at)) continue;
           const busy = [...running.values()].some((r) => r.line === job.line);

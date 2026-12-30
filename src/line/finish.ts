@@ -3,6 +3,7 @@ import { log } from "../log.js";
 import { tryGit } from "../shell.js";
 import { recordCleanup } from "./cleanup.js";
 import { dropJobRefs, jobRefsKey } from "./job-refs.js";
+import { migrationHoldKey } from "./migration-delivery.js";
 import { readKvJson } from "../state/kv.js";
 import type { MergeState } from "./automerge.js";
 import { FINAL_STATUSES, type Delivery, type Job, type Question, type Store } from "../state/store.js";
@@ -214,6 +215,8 @@ export async function finalizeJob(
   }
   if (refresh) deps.store.deleteKv(prRefreshKey(job.id));
   deps.store.deleteKv(performanceFindingsKey(job.id));
+  // A failed or stopped job keeps it: retried, it still waits for that first pull request instead of opening another.
+  if (outcome === "delivered") deps.store.deleteKv(migrationHoldKey(job.id));
   if (line) dropJobRefs(line.repo, job.id);
   deps.store.deleteKv(jobRefsKey(job.id));
 
