@@ -237,6 +237,9 @@ tbody th { font-weight: 600; white-space: nowrap; }
 .code { border: 1px solid var(--rule); background: var(--code-bg); border-radius: 6px; margin: 1.5rem 0; max-width: 46rem; }
 .code-bar { display: flex; align-items: center; justify-content: space-between; padding: 0.4rem 0.5rem 0.4rem 1rem; border-bottom: 1px solid var(--rule); }
 .code pre { margin: 0; padding: 1rem; overflow-x: auto; line-height: 1.6; }
+.prompt { border-color: var(--accent); }
+.prompt .code-bar { justify-content: flex-end; }
+.prompt pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 button {
   font: 500 0.75rem var(--mono);

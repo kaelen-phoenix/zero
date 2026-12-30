@@ -94,6 +94,35 @@
     "install.label": "Install",
     "install.title": "Install and first steps.",
     "install.intro": "zero installs with a single command and needs Node 22, npm and git.",
+    "install.ai.title": "Ask your AI",
+    "install.ai.note": "Copy this text and paste it into a chat that can use your machine's terminal (Claude Code, Codex, OpenCode, Antigravity, Cursor), not in an ordinary web chat.",
+    "install.prompt": `Install zero in the loop (a software factory that runs on my machine) using the terminal. Follow these steps in order.
+
+Rules for the whole process:
+- Do not ask me for passwords or tokens in the chat, and do not show them. I do the steps that need them in my terminal.
+- Do not use administrator rights or sudo.
+- Do not skip any confirmation, for example with --yes or -y.
+- The zero installer and \`zero setup\` ask questions and need an interactive terminal: do not run them yourself. Without that terminal they stop, saying that a terminal is needed.
+
+1. Detect whether my system is macOS, Linux or Windows. Without installing anything, check for Node 22 or later, npm and git with \`node --version\`, \`npm --version\` and \`git --version\`. If something is missing, explain what it is and ask my permission before installing it. If installing it needs administrator rights, tell me how and I will install it.
+
+2. Tell me in plain words what you are going to do, which folders you will use and which commands you will run, and wait for my yes before changing anything.
+
+3. Install zero from its official repository, https://github.com/kaelen-phoenix/zero, in one of these two ways (ask me which one I prefer):
+
+A) I run the installer in my terminal. On macOS or Linux: \`curl -fsSL https://zerointheloop.com/install.sh | sh\`. On Windows, in PowerShell: \`irm https://zerointheloop.com/install.ps1 | iex\`. It ends by opening the setup assistant. Wait until I tell you I have finished.
+
+B) You do it by hand. Clone the repository into a permanent folder, outside my project: ~/.local/share/zero on macOS and Linux, or %LOCALAPPDATA%\\zero on Windows. The command is \`git clone https://github.com/kaelen-phoenix/zero\`, with that folder as the destination. If the folder already exists and is not a copy of zero, do not touch it and ask me. If it is already a copy of zero, use it. Then, inside that folder, run \`npm install\` and, once it succeeds, \`npm run build\`. If PowerShell blocks npm, use \`npm.cmd\` without changing the execution policy.
+
+Way B leaves no \`zero\` command. Wherever it says \`zero\` below, use \`node "FOLDER/dist/cli.js"\`, with FOLDER replaced by the full path of the zero folder, and run it from my project's folder. Do the same if I chose way A and your terminal does not find \`zero\` yet.
+
+4. Ask me which project I want to add (it has to be a git repository) and, from that project's folder:
+- Create the factory with \`zero init\`.
+- If the factory already existed or the project was not added as a line, add it with \`zero line add\`.
+- Register zero in this chat with \`zero install\`. If this client is not Claude Code, follow what it prints for mine. After that I will need to open a new chat.
+- Prepare the isolation box with \`zero box setup\`. If it needs me to confirm or install something, give me the command so that I run it in my terminal. While the box is not ready, the factory works with less autonomy.
+
+5. Check that it works with \`zero --version\` and \`zero status\`, and tell me what they answered. To choose engines and add credentials, tell me to run \`zero setup\` in my terminal, with the full path if needed. Finally, explain how to make the first request: in a new chat, something like "zero, I want my store to calculate discounts", or in the terminal with \`zero request "I want my store to calculate discounts"\` from the project's folder.`,
     "install.oneStep": "It checks that you have Node 22, npm and git without installing them, shows you what it will do and asks before changing anything. It does not ask for administrator rights, touches no credential and ends by opening <code>zero setup</code>.",
     "install.manual": "Or by hand, from the repository:",
     "install.copy": "Copy",

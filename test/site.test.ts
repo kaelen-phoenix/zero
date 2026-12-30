@@ -970,3 +970,103 @@ describe("README", () => {
     expect(paragraph).not.toContain(mail);
   });
 });
+
+describe("sitio del proyecto: pedíselo a tu IA", () => {
+  const promptEs = () => /<pre><code id="install-prompt" data-i18n="install\.prompt">([\s\S]*?)<\/code><\/pre>/.exec(section("install"))![1]!;
+  const promptEn = () => loadSite().EN["install.prompt"]!;
+  const prompts = () => [promptEs(), promptEn()];
+  const commands = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+  const trim = (text: string) => text.replace(/\r\n/g, "\n").trim();
+
+  it("va después del título y antes de los comandos, con su botón de copiar", () => {
+    const install = section("install");
+    const first = install.indexOf('id="install-unix"');
+    for (const piece of ['data-i18n="install.ai.title"', 'data-i18n="install.ai.note"', '<button type="button" class="copy" data-copy="install-prompt" data-i18n="install.copy">', 'id="install-prompt"']) {
+      const at = install.indexOf(piece);
+      expect(at, piece).toBeGreaterThan(install.indexOf('id="install-h"'));
+      expect(at, piece).toBeLessThan(first);
+    }
+    expect(/data-i18n="install\.ai\.title">([^<]+)</.exec(install)![1]).toBe("Pedíselo a tu IA");
+    expect(loadSite().EN["install.ai.title"]).toBe("Ask your AI");
+  });
+
+  it("copia el prompt completo del idioma elegido", async () => {
+    const site = loadSite();
+    const doc = fakeDocument();
+    const prompt = doc.elements.find((e) => e.getAttribute("data-i18n") === "install.prompt")!;
+    // In a browser textContent follows innerHTML; the prompt has no markup, so both are the same text.
+    Object.defineProperty(prompt, "textContent", { get: () => prompt.innerHTML });
+    doc.byId["install-prompt"] = prompt;
+    const written: string[] = [];
+    const nav = { clipboard: { writeText: (text: string) => { written.push(text); return Promise.resolve(); } } };
+    const button = new FakeElement({ "data-copy": "install-prompt" });
+    for (const lang of ["es", "en", "es"]) {
+      site.applyLanguage(doc, lang, fakeStorage());
+      expect(await site.copyCode(doc, button, nav)).toBe(true);
+      expect(doc.byId["announce"]!.textContent).not.toBe("");
+    }
+    expect(written).toEqual([promptEs(), site.EN["install.prompt"], promptEs()]);
+    for (const text of prompts()) expect(text).not.toMatch(/[<>&]/);
+  });
+
+  it("aclara en qué chats sirve, en los dos idiomas", () => {
+    const es = /<p data-i18n="install\.ai\.note">([^<]+)<\/p>/.exec(section("install"))![1]!;
+    const en = loadSite().EN["install.ai.note"]!;
+    for (const note of [es, en]) for (const word of ["Claude Code", "Codex", "OpenCode", "Antigravity", "Cursor", "terminal"]) expect(note).toContain(word);
+    expect(es).toMatch(/no en un chat web común/);
+    expect(en).toMatch(/not in an ordinary web chat/);
+  });
+
+  it("pide lo necesario en los dos idiomas", () => {
+    for (const text of prompts()) {
+      for (const piece of [
+        "macOS", "Linux", "Windows", "Node 22", "npm", "git", "`node --version`", "`npm --version`", "`git --version`",
+        "`curl -fsSL https://zerointheloop.com/install.sh | sh`", "`irm https://zerointheloop.com/install.ps1 | iex`",
+        "`git clone https://github.com/kaelen-phoenix/zero`", "`npm install`", "`npm run build`",
+        "~/.local/share/zero", "%LOCALAPPDATA%\\zero", "dist/cli.js",
+        "`zero init`", "`zero line add`", "`zero install`", "`zero box setup`", "`zero --version`", "`zero status`", "`zero setup`", "`zero request",
+      ]) expect(text, piece).toContain(piece);
+    }
+    const [es, en] = prompts();
+    for (const phrase of ["pedime permiso antes de instalar", "esperá mi sí antes de cambiar nada", "terminal interactiva", "en mi terminal", "chat nuevo", "contraseñas", "tokens", "permisos de administrador", "sudo", "--yes", "no la toques"]) expect(es, phrase).toContain(phrase);
+    for (const phrase of ["ask my permission before installing", "wait for my yes before changing anything", "interactive terminal", "in my terminal", "new chat", "passwords", "tokens", "administrator rights", "sudo", "--yes", "do not touch it"]) expect(en, phrase).toContain(phrase);
+    for (const text of prompts()) for (const command of commands(text)) expect(command).not.toMatch(/sudo|--yes|(^|\s)-y\b|&&/);
+  });
+
+  it("solo nombra comandos que existen", () => {
+    const usage = read("src/cli.ts");
+    const scripts = JSON.parse(read("package.json")).scripts;
+    const known = (command: string): boolean => {
+      if (["node --version", "npm --version", "git --version", "git clone https://github.com/kaelen-phoenix/zero", "npm install", "npm.cmd"].includes(command)) return true;
+      if (command === "zero") return "zero" in JSON.parse(read("package.json")).bin;
+      if (/^node "(CARPETA|FOLDER)\/dist\/cli\.js"$/.test(command)) return true;
+      const installer = /^(?:curl -fsSL (\S+) \| sh|irm (\S+) \| iex)$/.exec(command);
+      if (installer) return siteFiles.includes((installer[1] ?? installer[2])!.replace("https://zerointheloop.com/", ""));
+      const script = /^npm run (\S+)$/.exec(command);
+      if (script) return script[1]! in scripts;
+      const sub = /^zero (--version|line add|box setup|[a-z]+)(?: "[^"]*")?$/.exec(command);
+      return Boolean(sub) && new RegExp(`^  zero ${sub![1]}(?![\\w-])`, "m").test(usage);
+    };
+    for (const text of prompts()) {
+      expect(commands(text).length).toBeGreaterThan(10);
+      for (const command of commands(text)) expect(known(command), command).toBe(true);
+    }
+  });
+
+  it.each([["README.es.md", "## Empezar", 0, "**Pedíselo a tu IA.**"], ["README.md", "## Getting started", 1, "**Ask your AI.**"]] as const)("%s tiene el mismo prompt que el sitio", (file, heading, i, title) => {
+    const readme = read(file).replace(/\r\n/g, "\n");
+    const part = readme.slice(readme.indexOf(`\n${heading}\n`) + heading.length + 2).split(/^## /m)[0]!;
+    expect(part).toContain(title);
+    expect(part).toContain(i === 0 ? /<p data-i18n="install\.ai\.note">([^<]+)<\/p>/.exec(html)![1]! : loadSite().EN["install.ai.note"]!);
+    const block = /^```text\n([\s\S]*?)^```$/m.exec(part);
+    expect(trim(block![1]!)).toBe(trim(prompts()[i]!));
+  });
+
+  it("el prompt parte sus líneas, sin desplazamiento horizontal ni colores fijos", () => {
+    const rule = /\.prompt pre\s*\{([^}]*)\}/.exec(css)![1]!;
+    expect(rule).toMatch(/white-space:\s*pre-wrap/);
+    expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(css.match(/\.prompt[^{]*\{[^}]*\}/g)!.join("\n")).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+    expect(section("install")).toContain('<div class="code prompt">');
+  });
+});
