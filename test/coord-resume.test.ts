@@ -1,35 +1,40 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { requestWork } from "../src/app.js";
 import { PROBE_KEY } from "../src/coord/pass.js";
-import { pushProgress, readProgress, resumeProgress, type ProgressRecord } from "../src/coord/progress.js";
+import { pushedKey, pushProgress, readProgress, resumeProgress, type ProgressRecord } from "../src/coord/progress.js";
 import { claimJob, memoryCoord, progressRef, readClaimOf, stillHolds, type CoordApi } from "../src/coord/protocol.js";
 import { runDaemon } from "../src/daemon.js";
 import { LOST_TO_ANOTHER } from "../src/line/finish.js";
 import { runJob } from "../src/line/runner.js";
+import { log } from "../src/log.js";
 import { machineIdentity } from "../src/machine.js";
 import { tryGit } from "../src/shell.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, run, tempDir, testFactory, validSpec, writeTree } from "./helpers.js";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.restoreAllMocks();
+  return cleanup();
+});
 
 const REPOSITORY = "me/zero-coord";
 const passes = `node -e "process.exit(0)"`;
 const LONG_AGO = () => new Date(Date.now() - 60 * 60_000);
 const TWO_STAGES = () => validSpec({ stages: [{ title: "Base", tasks: ["a"] }, { title: "Vista", tasks: ["b"] }] });
 
-/** Two machines whose lines share one bare `origin`: B's repository is a clone of A's. */
-function machines() {
+/** Two machines whose lines share one bare remote, `origin` unless named otherwise: B's repository is a clone of A's. */
+function machines(name?: string) {
   const repoA = gitRepo();
   const remote = tempDir("zero-remote-");
   run("git", ["init", "-q", "--bare", "-b", "main"], remote);
-  gitIn(repoA, "remote", "add", "origin", remote);
-  gitIn(repoA, "push", "-q", "origin", "main");
+  gitIn(repoA, "remote", "add", name ?? "origin", remote);
+  gitIn(repoA, "push", "-q", name ?? "origin", "main");
   const repoB = tempDir("zero-clone-");
-  run("git", ["clone", "-q", remote, repoB], tempDir());
+  run("git", ["clone", "-q", "-o", name ?? "origin", remote, repoB], tempDir());
   gitIn(repoB, "config", "user.name", "test");
   gitIn(repoB, "config", "user.email", "test@example.com");
   const make = (machine: string, repo: string) => {
-    const ctx = testFactory({ level: "L2", isolation: "worktree", distributed: { repository: REPOSITORY, machine }, lines: [{ name: "demo", repo, verify: [passes] }] });
+    const ctx = testFactory({ level: "L2", isolation: "worktree", distributed: { repository: REPOSITORY, machine }, lines: [{ name: "demo", repo, verify: [passes], ...(name && { remote: name }) }] });
     ctx.store.setKv(PROBE_KEY, JSON.stringify({ repository: REPOSITORY, at: new Date().toISOString(), ok: true }));
     return ctx;
   };
@@ -43,13 +48,13 @@ async function holding(ctx: Ctx, api: CoordApi, jobId: string, at = new Date()) 
   const machine = machineIdentity(ctx.store, ctx.config);
   const claim = await claimJob(api, jobId, machine, at, ctx.config.distributed!.leaseMinutes);
   expect(claim.claimed).toBe(true);
-  const repo = ctx.config.lines[0]!.repo;
+  const { repo, remote } = ctx.config.lines[0]!;
   return {
     machine,
     claim,
     deps: {
       holds: () => stillHolds(api, jobId, machine.id),
-      pushProgress: (j: Parameters<typeof pushProgress>[1], copy: Parameters<typeof pushProgress>[2]) => pushProgress({ api, store: ctx.store, machine, repo, now: () => new Date() }, j, copy),
+      pushProgress: (j: Parameters<typeof pushProgress>[1], copy: Parameters<typeof pushProgress>[2]) => pushProgress({ api, store: ctx.store, machine, repo, remote, now: () => new Date() }, j, copy),
     },
   };
 }
@@ -59,26 +64,33 @@ const remoteTip = (remote: string, branch: string) => tryGit(["rev-parse", "--ve
 /** The same job, as the shared queue imports it on the other machine. */
 const imported = (ctx: Ctx, id: string) => ctx.store.createJob({ id, line: "demo", kind: "request", request: "x", budgetUsd: 5 });
 
+/** A pushes its first of two stages and is cut in the second one, with its lease already over. */
+async function cutAfterFirstStage(a: Ctx) {
+  const api = memoryCoord();
+  const { job } = requestWork(a, { text: "x" });
+  // A took it long ago and never beat: its lease is over once it stops.
+  const { deps } = await holding(a, api, job.id, LONG_AGO());
+  const cut = new AbortController();
+  const atA = fakeAgents({
+    spec: () => ({ output: TWO_STAGES() }),
+    build: async (req, n) => {
+      writeTree(req.cwd, { [`src/${n}.ts`]: "ok" });
+      if (n < 2) return;
+      cut.abort("andon");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    },
+  });
+  expect((await runJob(job.id, { ...a, runAgent: atA.runner, ...deps }, cut.signal)).status).toBe("queued");
+  const fromA = progressOf(api, job.id);
+  expect(fromA).toMatchObject({ checkpoint: "spec", stagesDone: 1 });
+  return { api, job, fromA };
+}
+
 describe("resuming from the last pushed checkpoint", () => {
-  it("goes on after A's verified stage, from A's commit, without the spec or that stage again", async () => {
-    const { a, b, remote } = machines();
-    const api = memoryCoord();
-    const { job } = requestWork(a, { text: "x" });
-    // A took it long ago and never beat: its lease is over once it stops.
-    const { deps } = await holding(a, api, job.id, LONG_AGO());
-    const cut = new AbortController();
-    const atA = fakeAgents({
-      spec: () => ({ output: TWO_STAGES() }),
-      build: async (req, n) => {
-        writeTree(req.cwd, { [`src/${n}.ts`]: "ok" });
-        if (n < 2) return;
-        cut.abort("andon");
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      },
-    });
-    expect((await runJob(job.id, { ...a, runAgent: atA.runner, ...deps }, cut.signal)).status).toBe("queued");
-    const fromA = progressOf(api, job.id);
-    expect(fromA).toMatchObject({ checkpoint: "spec", stagesDone: 1 });
+  it.each([undefined, "upstream"])("goes on after A's verified stage, from A's commit, without the spec or that stage again (remote: %s)", async (name) => {
+    const { a, b, remote } = machines(name);
+    expect(gitIn(b.config.lines[0]!.repo, "remote")).toBe(name ?? "origin");
+    const { api, job, fromA } = await cutAfterFirstStage(a);
 
     imported(b, job.id);
     let startedAt: string | undefined;
@@ -97,6 +109,52 @@ describe("resuming from the last pushed checkpoint", () => {
     expect(fromB.machine).toBe(machineIdentity(b.store, b.config).id);
     expect(fromB.sha).not.toBe(fromA.sha);
     expect(remoteTip(remote, fromB.branch)).toBe(fromB.sha);
+  });
+
+  it("takes the branch from the line's remote, not from an origin with another one of the same name", async () => {
+    const { a, b, remote } = machines("upstream");
+    const { api, job, fromA } = await cutAfterFirstStage(a);
+    const { repo, remote: configured } = b.config.lines[0]!;
+    const origin = tempDir("zero-origin-");
+    run("git", ["init", "-q", "--bare", "-b", "main"], origin);
+    gitIn(repo, "remote", "add", "origin", origin);
+    gitIn(repo, "push", "-q", "origin", `main:refs/heads/${fromA.branch}`);
+    // The remote is one commit past the progress, as when A was cut between its push and its record.
+    const ahead = tempDir("zero-ahead-");
+    run("git", ["clone", "-q", "-b", fromA.branch, remote, ahead], tempDir());
+    gitIn(ahead, "commit", "-q", "--allow-empty", "-m", "ahead");
+    gitIn(ahead, "push", "-q", "origin", fromA.branch);
+    const tip = remoteTip(remote, fromA.branch)!;
+    expect(tip).not.toBe(fromA.sha);
+
+    imported(b, job.id);
+    const { machine } = await holding(b, api, job.id);
+    const resumed = await resumeProgress({ api, store: b.store, machine, repo, remote: configured }, job.id, true);
+    expect(resumed).toMatchObject({ checkpoint: "spec", stagesDone: 1 });
+    expect(gitIn(repo, "rev-parse", `refs/heads/${fromA.branch}`)).toBe(fromA.sha);
+    expect(b.store.getKv(pushedKey(job.id))).toBe(tip);
+  });
+
+  it("starts from scratch naming the line's remote when the branch cannot be read or brought from it", async () => {
+    const { a, b } = machines("upstream");
+    const { api, job, fromA } = await cutAfterFirstStage(a);
+    const { repo, remote } = b.config.lines[0]!;
+    imported(b, job.id);
+    const { machine } = await holding(b, api, job.id);
+    const warn = vi.spyOn(log, "warn");
+    const resume = () => resumeProgress({ api, store: b.store, machine, repo, remote }, job.id, true);
+
+    // The remote has the branch, but not the commit the progress names.
+    const ref = api.refs.get(progressRef(job.id))!;
+    api.refs.set(ref.name, { ...ref, data: JSON.stringify({ ...fromA, sha: "d".repeat(40) }) });
+    expect(await resume()).toMatchObject({ checkpoint: "none", branch: undefined });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.lastCall![1]).toMatchObject({ remote: "upstream" });
+
+    gitIn(repo, "remote", "set-url", "upstream", join(tempDir(), "missing.git"));
+    expect(await resume()).toMatchObject({ checkpoint: "none", branch: undefined });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.lastCall![1]).toMatchObject({ remote: "upstream" });
   });
 
   it("starts from scratch on a broken progress, without an error", async () => {
@@ -125,7 +183,7 @@ describe("resuming from the last pushed checkpoint", () => {
         imported(b, job.id);
         const taken = await holding(b, api, job.id);
         expect(taken.claim).toMatchObject({ claimed: true, takenFrom: { name: "pc-a" } });
-        await resumeProgress({ api, store: b.store, machine: taken.machine, repo: b.config.lines[0]!.repo }, job.id, true);
+        await resumeProgress({ api, store: b.store, machine: taken.machine, repo: b.config.lines[0]!.repo, remote: b.config.lines[0]!.remote }, job.id, true);
         const atB = fakeAgents({ build: (r) => void writeTree(r.cwd, { "src/b.ts": "ok" }) });
         expect((await runJob(job.id, { ...b, runAgent: atB.runner, ...taken.deps })).status).toBe("delivered");
         expect(atB.count.spec).toBeUndefined();

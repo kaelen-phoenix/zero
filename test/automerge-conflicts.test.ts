@@ -977,7 +977,7 @@ describe("updating a pull request when its branch moved", () => {
     retriedFor(f);
     await f.pass();
     expect(f.ctx.store.getJob(f.job.id)).toMatchObject({ status: "queued" });
-    const done = await runJob(f.job.id, { ...f.ctx, runAgent: f.agents.runner, pullRequests: () => ({ openPullRequest: async () => URL }), pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo, now: () => new Date() }, j, copy) });
+    const done = await runJob(f.job.id, { ...f.ctx, runAgent: f.agents.runner, pullRequests: () => ({ openPullRequest: async () => URL }), pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo, remote: f.ctx.config.lines[0]!.remote, now: () => new Date() }, j, copy) });
     expect(done).toMatchObject({ status: "delivered", delivery: f.delivery });
     expect((await f.ctx.townhall.recall({ kinds: ["blocker"] })).map((p) => p.body).join()).not.toMatch(/No se actualizó el pull request/);
     f.contained(base, f.remoteTip());
@@ -1026,7 +1026,7 @@ describe("updating a pull request when its branch moved", () => {
       ...f.ctx,
       runAgent: f.agents.runner,
       pullRequests: () => ({ openPullRequest: async ({ head }) => (f.opened.push(head), URL) }),
-      pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, now: () => new Date() }, j, copy),
+      pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, remote: f.ctx.config.lines[0]!.remote, now: () => new Date() }, j, copy),
     });
     expect(done).toMatchObject({ status: "delivered", delivery: f.delivery });
     expect(f.opened).toHaveLength(1);
@@ -1102,7 +1102,7 @@ describe("a local branch behind what the factory pushed to its pull request", ()
       runAgent: f.agents.runner,
       pullRequests: () => ({ openPullRequest: async () => URL }),
       pushProgress: async (j, copy) => {
-        const outcome = await pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, now: () => new Date() }, j, copy);
+        const outcome = await pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, remote: f.ctx.config.lines[0]!.remote, now: () => new Date() }, j, copy);
         if (f.remoteTip() !== f.head) throw new Error("se cayó después de subir");
         return outcome;
       },

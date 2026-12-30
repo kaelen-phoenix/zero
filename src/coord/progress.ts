@@ -27,15 +27,17 @@ export interface ProgressRecord {
   at: string;
 }
 
-/** `pushed`: the branch and progress/<job> are up; `lost`: the job is another machine's now; `skipped`: nothing went up this time (no origin, an unreachable remote or repository). */
+/** `pushed`: the branch and progress/<job> are up; `lost`: the job is another machine's now; `skipped`: nothing went up this time (the line's remote is missing or unreachable, or the coordination repository is). */
 export type PushOutcome = "pushed" | "lost" | "skipped";
 
 export interface PushDeps {
   api: CoordApi;
   store: Store;
   machine: MachineIdentity;
-  /** The line's repository, whose `origin` remote gets the branch. */
+  /** The line's repository. */
   repo: string;
+  /** The line's configured remote (`line.remote`), the only one read and pushed to. */
+  remote: string;
   now: () => Date;
 }
 
@@ -43,7 +45,7 @@ export interface PushDeps {
 const REFUSED = /stale info|\[rejected\]|non-fast-forward|fetch first/i;
 
 /**
- * Pushes the job's branch to the line's `origin` at a checkpoint, only while the
+ * Pushes the job's branch to the line's remote at a checkpoint, only while the
  * job is still this machine's and only over the sha this machine pushed last
  * (`--force-with-lease`; none yet means the branch must not exist there). A pull
  * request being refreshed may have been moved by GitHub since then, or never
@@ -52,7 +54,7 @@ const REFUSED = /stale info|\[rejected\]|non-fast-forward|fetch first/i;
  * not committed stays behind.
  */
 export async function pushProgress(deps: PushDeps, job: Job, copy: WorkCopy): Promise<PushOutcome> {
-  const { api, store, machine, repo } = deps;
+  const { api, store, machine, repo, remote } = deps;
   let mine: boolean;
   try {
     mine = await stillHolds(api, job.id, machine.id);
@@ -61,8 +63,8 @@ export async function pushProgress(deps: PushDeps, job: Job, copy: WorkCopy): Pr
     return "skipped";
   }
   if (!mine) return "lost";
-  if (tryGit(["remote", "get-url", "origin"], repo) === undefined) {
-    log.warn("the line's repository has no origin remote; the job's progress is not pushed", { job: job.id, repo });
+  if (tryGit(["remote", "get-url", remote], repo) === undefined) {
+    log.warn("the line's repository does not have its configured remote; the job's progress is not pushed", { job: job.id, repo, remote });
     return "skipped";
   }
   const ref = `refs/heads/${copy.branch}`;
@@ -71,14 +73,14 @@ export async function pushProgress(deps: PushDeps, job: Job, copy: WorkCopy): Pr
   let lease = last ?? "";
   // Before publishing: a push that will not happen leaves the local branch as it is.
   if (refresh) {
-    const seen = spawnGit(["ls-remote", "origin", ref], repo, { timeout: 120_000 });
+    const seen = spawnGit(["ls-remote", remote, ref], repo, { timeout: 120_000 });
     if (seen.status !== 0) {
-      log.warn("reading the remote branch of a pull request's refresh failed; not pushing this time", { job: job.id, error: (seen.stderr || String(seen.error ?? "")).trim() });
+      log.warn("reading the remote branch of a pull request's refresh failed; not pushing this time", { job: job.id, remote, error: (seen.stderr || String(seen.error ?? "")).trim() });
       return "skipped";
     }
     const at = seen.stdout.split(/\s/)[0];
     if (at && at !== last && at !== refresh.head) {
-      log.warn("the remote branch of a pull request's refresh is at someone else's commit; nothing is pushed", { job: job.id, branch: copy.branch, at });
+      log.warn("the remote branch of a pull request's refresh is at someone else's commit; nothing is pushed", { job: job.id, branch: copy.branch, remote, at });
       return "lost";
     }
     if (at) lease = at;
@@ -87,14 +89,14 @@ export async function pushProgress(deps: PushDeps, job: Job, copy: WorkCopy): Pr
   if (!tryGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], repo)) return "skipped";
   // AI attribution leaves the messages of what goes up for the first time; what was pushed before keeps its SHAs.
   const sha = scrubBranch(repo, copy.branch, [last, refresh?.head, copy.base]);
-  const pushed = spawnGit(["push", "--quiet", "--no-verify", `--force-with-lease=${ref}:${lease}`, "origin", `${ref}:${ref}`], repo, { timeout: 120_000 });
+  const pushed = spawnGit(["push", "--quiet", "--no-verify", `--force-with-lease=${ref}:${lease}`, remote, `${ref}:${ref}`], repo, { timeout: 120_000 });
   if (pushed.status !== 0) {
     const output = `${pushed.stderr ?? ""}${pushed.stdout ?? ""}`.trim();
     if (REFUSED.test(output)) {
-      log.warn("pushing the job's branch was refused by its lease: someone else moved it", { job: job.id, branch: copy.branch });
+      log.warn("pushing the job's branch was refused by its lease: someone else moved it", { job: job.id, branch: copy.branch, remote });
       return "lost";
     }
-    log.warn("pushing the job's branch failed; going on", { job: job.id, error: output || String(pushed.error) });
+    log.warn("pushing the job's branch failed; going on", { job: job.id, remote, error: output || String(pushed.error) });
     return "skipped";
   }
   store.setKv(pushedKey(job.id), sha);
@@ -167,22 +169,24 @@ export interface ResumeDeps {
   api: CoordApi;
   store: Store;
   machine: MachineIdentity;
-  /** The line's repository, whose `origin` remote has the branch the earlier holder pushed. */
+  /** The line's repository. */
   repo: string;
+  /** The line's configured remote (`line.remote`), which has the branch the earlier holder pushed. */
+  remote: string;
 }
 
 /**
  * Puts a job this machine just took over at the checkpoint its earlier holder
- * last pushed: the branch comes from the line's `origin` at progress's sha, and
+ * last pushed: the branch comes from the line's remote at progress's sha, and
  * the job gets its spec, title, stages, branch, base and attempt, so the runner
  * goes on from there. What this machine had of the job before is dropped. An
  * invalid or missing progress, or a branch that cannot be fetched, starts the
- * job from scratch. Either way the next push's lease is the branch's tip on the
+ * job from scratch. Either way the next push's lease is the branch's tip on that
  * remote, which is this machine's to move now. A job no other machine pushed
  * and that was not taken over (`takenOver`, a claim's `takenFrom`) stays as it is.
  */
 export async function resumeProgress(deps: ResumeDeps, jobId: string, takenOver: boolean): Promise<Job> {
-  const { api, store, machine, repo } = deps;
+  const { api, store, machine, repo, remote } = deps;
   let job = store.getJob(jobId)!;
   let record: ProgressRecord | undefined;
   try {
@@ -199,10 +203,10 @@ export async function resumeProgress(deps: ResumeDeps, jobId: string, takenOver:
   }
   const branch = record?.branch ?? job.branch ?? `zero/${jobId}`;
   const ref = `refs/heads/${branch}`;
-  const remoteTip = tryGit(["ls-remote", "origin", ref], repo)?.split(/\s/)[0];
+  const remoteTip = tryGit(["ls-remote", remote, ref], repo)?.split(/\s/)[0];
   const lease = (tip: string | undefined) => (tip && SHA.test(tip) ? store.setKv(pushedKey(jobId), tip) : store.deleteKv(pushedKey(jobId)));
   if (record && remoteTip) {
-    const fetched = spawnGit(["fetch", "-q", "origin", `+${ref}:${ref}`], repo, { timeout: 120_000 });
+    const fetched = spawnGit(["fetch", "-q", remote, `+${ref}:${ref}`], repo, { timeout: 120_000 });
     const usable =
       fetched.status === 0 &&
       tryGit(["cat-file", "-e", `${record.sha}^{commit}`], repo) !== undefined &&
@@ -225,7 +229,9 @@ export async function resumeProgress(deps: ResumeDeps, jobId: string, takenOver:
       });
       return job;
     }
-    log.warn("the branch another machine pushed could not be brought here; starting the job from scratch", { job: jobId, branch, error: (fetched.stderr ?? "").trim().slice(0, 500) });
+    log.warn("the branch another machine pushed could not be brought here; starting the job from scratch", { job: jobId, branch, remote, error: (fetched.stderr ?? "").trim().slice(0, 500) });
+  } else if (record) {
+    log.warn("the branch another machine pushed could not be found on the line's remote; starting the job from scratch", { job: jobId, branch, remote });
   }
   // From scratch: a branch this machine had for the job would carry stale work.
   tryGit(["branch", "-D", branch], repo);

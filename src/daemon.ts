@@ -891,7 +891,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
               await finalizeJob(ctx, store.getJob(job.id)!, claim.holder.status, { reason: endedOn(claim.holder.name) });
             if (!claim?.claimed) continue;
             // Another machine pushed this job's progress, or held it until its lease ran out: it goes on from that checkpoint.
-            await resumeProgress({ api: coord, store, machine, repo: line.repo }, job.id, Boolean(claim.takenFrom)).catch((err) =>
+            await resumeProgress({ api: coord, store, machine, repo: line.repo, remote: line.remote }, job.id, Boolean(claim.takenFrom)).catch((err) =>
               log.warn("resuming the job from its pushed progress failed; running it as it is", { job: job.id, error: String(err) }),
             );
           }
@@ -908,7 +908,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
                     return true;
                   })
               : undefined;
-          const pushes = coord && machine ? { pushProgress: (j: Job, copy: WorkCopy) => pushProgress({ api: coord, store, machine, repo: line.repo, now }, j, copy) } : undefined;
+          const pushes = coord && machine ? { pushProgress: (j: Job, copy: WorkCopy) => pushProgress({ api: coord, store, machine, repo: line.repo, remote: line.remote, now }, j, copy) } : undefined;
           const deps = { ...ctx, config: ctx.config, runAgent: agentRunner(ctx.config), box, boxAvailability: availability, ...(holds && { holds }), ...pushes };
           const done = runJob(job.id, deps, controller.signal)
             .then((end) => (coord && machine ? releaseAtEnd(coord, machine, end, controller.signal) : undefined))

@@ -263,7 +263,7 @@ describe("an adopted pull request's job", () => {
     const api = memoryCoord();
     const machine = machineIdentity(f.ctx.store, f.ctx.config);
     expect((await claimJob(api, adopted.id, machine, new Date())).claimed).toBe(true);
-    const done = await f.runToEnd(adopted.id, { pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, now: () => new Date() }, j, copy) });
+    const done = await f.runToEnd(adopted.id, { pushProgress: (j, copy) => pushProgress({ api, store: f.ctx.store, machine, repo: f.repo, remote: f.ctx.config.lines[0]!.remote, now: () => new Date() }, j, copy) });
 
     expect(done).toMatchObject({ status: "delivered", delivery: adopted.delivery });
     expect(f.opened).toEqual([]);

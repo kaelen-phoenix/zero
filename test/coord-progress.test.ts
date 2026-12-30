@@ -22,19 +22,34 @@ afterEach(() => {
 const DISTRIBUTED = { repository: "me/zero-coord", machine: "pc-vieja" };
 const passes = `node -e "process.exit(0)"`;
 
-/** A line whose repository has a bare `origin`, with its base already there. */
-function factory() {
-  const repo = gitRepo();
+interface Remotes {
+  /** The line's configured remote; without it the line configures none and its repository has `origin`. */
+  name?: string;
+  /** With another name, also an `origin` that is another repository. */
+  foreignOrigin?: boolean;
+}
+
+/** A bare repository added to `repo` as the remote `name`, with its base already there. */
+function bareRemote(repo: string, name: string) {
   const remote = tempDir("zero-remote-");
   run("git", ["init", "-q", "--bare", "-b", "main"], remote);
-  gitIn(repo, "remote", "add", "origin", remote);
-  gitIn(repo, "push", "-q", "origin", "main");
-  const ctx = testFactory({ level: "L2", isolation: "worktree", distributed: DISTRIBUTED, lines: [{ name: "demo", repo, verify: [passes] }] });
+  gitIn(repo, "remote", "add", name, remote);
+  gitIn(repo, "push", "-q", name, "main");
+  return remote;
+}
+
+/** A line whose repository has a bare remote, `origin` unless named otherwise. */
+function factory({ name, foreignOrigin }: Remotes = {}) {
+  const repo = gitRepo();
+  const remote = bareRemote(repo, name ?? "origin");
+  const origin = foreignOrigin ? bareRemote(repo, "origin") : undefined;
+  const ctx = testFactory({ level: "L2", isolation: "worktree", distributed: DISTRIBUTED, lines: [{ name: "demo", repo, verify: [passes], ...(name && { remote: name }) }] });
   ctx.store.setKv(PROBE_KEY, JSON.stringify({ repository: DISTRIBUTED.repository, at: new Date().toISOString(), ok: true }));
-  return { ctx, repo, remote };
+  return { ctx, repo, remote, origin };
 }
 
 const remoteTip = (remote: string, branch: string) => tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], remote);
+const refsOf = (remote: string) => run("git", ["for-each-ref", "--format=%(refname) %(objectname)"], remote);
 const progressOf = (api: ReturnType<typeof memoryCoord>, job: string) => {
   const ref = api.refs.get(progressRef(job));
   return ref && (JSON.parse(ref.data) as ProgressRecord);
@@ -46,7 +61,7 @@ async function claimed(ctx: ReturnType<typeof factory>["ctx"], api: ReturnType<t
   const machine = machineIdentity(ctx.store, ctx.config);
   expect((await claimJob(api, jobId, machine, new Date())).claimed).toBe(true);
   const line = ctx.config.lines[0]!;
-  return { machine, pushProgress: (j: Parameters<typeof pushProgress>[1], copy: Parameters<typeof pushProgress>[2]) => pushProgress({ api, store: ctx.store, machine, repo: line.repo, now: () => new Date() }, j, copy) };
+  return { machine, pushProgress: (j: Parameters<typeof pushProgress>[1], copy: Parameters<typeof pushProgress>[2]) => pushProgress({ api, store: ctx.store, machine, repo: line.repo, remote: line.remote, now: () => new Date() }, j, copy) };
 }
 
 const branchOf = (id: string) => `zero/${id}`;
@@ -174,8 +189,8 @@ describe("pushing the job's progress at each checkpoint", () => {
 const ATTRIBUTION = "Co-Authored-By: Claude <noreply@anthropic.com>";
 
 /** A claimed job with one commit in its work copy, for calling `pushProgress` directly. */
-async function working(message = "first") {
-  const { ctx, repo, remote } = factory();
+async function working(message = "first", remotes: Remotes = {}) {
+  const { ctx, repo, remote, origin } = factory(remotes);
   const api = memoryCoord();
   const { job } = requestWork(ctx, { text: "x" });
   const { pushProgress: push } = await claimed(ctx, api, job.id);
@@ -191,7 +206,7 @@ async function working(message = "first") {
   };
   const head = commit("first.txt", message);
   return {
-    ctx, repo, remote, api, branch, copy, commit, head,
+    ctx, repo, remote, origin, api, branch, copy, commit, head,
     push: (over: Partial<typeof copy> = {}) => push(ctx.store.getJob(job.id)!, { ...copy, ...over }),
     remoteTip: () => remoteTip(remote, branch),
     localTip: () => gitIn(repo, "rev-parse", `refs/heads/${branch}`),
@@ -212,9 +227,9 @@ async function working(message = "first") {
 }
 
 /** The same with its head already on the remote and the mark of a pull request's refresh from it, without a record. */
-async function refreshing(message?: string) {
-  const w = await working(message);
-  gitIn(w.repo, "push", "-q", "origin", w.branch);
+async function refreshing(message?: string, remotes: Remotes = {}) {
+  const w = await working(message, remotes);
+  gitIn(w.repo, "push", "-q", remotes.name ?? "origin", w.branch);
   w.mark();
   return w;
 }
@@ -286,6 +301,89 @@ describe("pushing the progress of a job without a refresh mark", () => {
     expect(await w.push()).toBe("lost");
     expect(w.remoteTip()).toBe(w.head);
     expect(w.pushed()).toBeUndefined();
+  });
+});
+
+describe("pushing the progress to the line's configured remote", () => {
+  const upstream = { name: "upstream" };
+  const both = { name: "upstream", foreignOrigin: true };
+
+  it("pushes from the daemon to a line's remote with no origin", async () => {
+    const { ctx, repo, remote } = factory(upstream);
+    expect(gitIn(repo, "remote")).toBe("upstream");
+    const api = memoryCoord();
+    const { job } = requestWork(ctx, { text: "x" });
+    await runDaemon(ctx, { once: true, pollMs: 10, agentRunner: () => fakeAgents({ build: (req) => void writeTree(req.cwd, { "src/a.ts": "ok" }) }).runner, coord: () => api });
+    expect(ctx.store.getJob(job.id)!.status).toBe("delivered");
+    const tip = remoteTip(remote, branchOf(job.id));
+    expect(tip).toBeDefined();
+    expect(progressOf(api, job.id)?.sha).toBe(tip);
+    expect(ctx.store.getKv(pushedKey(job.id))).toBe(tip);
+  });
+
+  it("leaves an origin that is another repository as it was", async () => {
+    const w = await working("first", both);
+    const before = refsOf(w.origin!);
+    expect(await w.push()).toBe("pushed");
+    expect(w.remoteTip()).toBe(w.head);
+    expect(refsOf(w.origin!)).toBe(before);
+  });
+
+  it("updates a pull request from the tip on the line's remote, whatever origin has", async () => {
+    const w = await refreshing("first", both);
+    // Origin has a branch of the same name at a commit that is not the job's.
+    const other = gitIn(w.repo, "rev-parse", "main");
+    gitIn(w.repo, "push", "-q", "origin", `main:refs/heads/${w.branch}`);
+    const second = w.commit("second.txt", "second");
+    expect(await w.push()).toBe("pushed");
+    expect(w.remoteTip()).toBe(second);
+    expect(remoteTip(w.origin!, w.branch)).toBe(other);
+  });
+
+  it("is lost over someone else's commit on the line's remote, even with the known head on origin", async () => {
+    const w = await refreshing("first", both);
+    gitIn(w.repo, "push", "-q", "origin", w.branch);
+    const moved = w.foreign();
+    const before = w.pushed();
+    w.commit("second.txt", "second");
+    expect(await w.push()).toBe("lost");
+    expect(w.remoteTip()).toBe(moved);
+    expect(remoteTip(w.origin!, w.branch)).toBe(w.head);
+    expect(w.pushed()).toBe(before);
+  });
+
+  it("is skipped naming the configured remote when the repository lacks it", async () => {
+    const w = await working("first", both);
+    gitIn(w.repo, "remote", "remove", "upstream");
+    const warn = vi.spyOn(log, "warn");
+    expect(await w.push()).toBe("skipped");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![1]).toMatchObject({ remote: "upstream" });
+    expect(remoteTip(w.origin!, w.branch)).toBeUndefined();
+  });
+
+  it("is skipped naming the configured remote when a pull request's branch cannot be read there", async () => {
+    const w = await refreshing("first", both);
+    w.commit("second.txt", "second");
+    gitIn(w.repo, "remote", "set-url", "upstream", join(tempDir(), "missing.git"));
+    const warn = vi.spyOn(log, "warn");
+    expect(await w.push()).toBe("skipped");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![1]).toMatchObject({ remote: "upstream" });
+  });
+
+  it("names the configured remote when the push fails or is refused", async () => {
+    const w = await working("first", both);
+    const url = gitIn(w.repo, "remote", "get-url", "upstream");
+    gitIn(w.repo, "remote", "set-url", "upstream", join(tempDir(), "missing.git"));
+    const warn = vi.spyOn(log, "warn");
+    expect(await w.push()).toBe("skipped");
+    expect(warn.mock.lastCall![1]).toMatchObject({ remote: "upstream" });
+    gitIn(w.repo, "remote", "set-url", "upstream", url);
+    gitIn(w.repo, "push", "-q", "upstream", w.branch);
+    w.commit("second.txt", "second");
+    expect(await w.push()).toBe("lost");
+    expect(warn.mock.lastCall![1]).toMatchObject({ remote: "upstream" });
   });
 });
 
