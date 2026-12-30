@@ -89,6 +89,40 @@ Seguí el trabajo con `zero status`; cuando la fábrica entregue, el pull reques
 
 ## Empezar
 
+**Pedíselo a tu IA.** Copiá este texto y pegalo en un chat que pueda usar la terminal de tu máquina (Claude Code, Codex, OpenCode, Antigravity, Cursor); no en un chat web común.
+
+```text
+Instalá zero in the loop (una fábrica de software que corre en mi máquina) usando la terminal. Seguí estos pasos en orden.
+
+Reglas para todo el proceso:
+- No me pidas ni muestres contraseñas ni tokens en el chat. Los pasos que los necesiten los hago yo en mi terminal.
+- No uses permisos de administrador ni sudo.
+- No saltees ninguna confirmación, por ejemplo con --yes o -y.
+- El instalador de zero y `zero setup` preguntan y necesitan una terminal interactiva: no los corras vos. Sin esa terminal se cortan con el aviso «necesita una terminal».
+
+1. Detectá si mi sistema es macOS, Linux o Windows. Sin instalar nada, revisá que haya Node 22 o posterior, npm y git con `node --version`, `npm --version` y `git --version`. Si falta algo, explicame qué es y pedime permiso antes de instalarlo. Si instalarlo pide permisos de administrador, decime cómo y lo instalo yo.
+
+2. Contame en palabras simples qué vas a hacer, qué carpetas vas a usar y qué comandos vas a correr, y esperá mi sí antes de cambiar nada.
+
+3. Instalá zero desde su repositorio oficial, https://github.com/kaelen-phoenix/zero, por uno de estos dos caminos (preguntame cuál prefiero):
+
+A) Corro yo el instalador en mi terminal. En macOS o Linux: `curl -fsSL https://zerointheloop.com/install.sh | sh`. En Windows, en PowerShell: `irm https://zerointheloop.com/install.ps1 | iex`. Al final abre el asistente de configuración. Esperá a que te avise que terminé.
+
+B) Lo hacés vos a mano. Cloná el repositorio en una carpeta permanente, fuera de mi proyecto: ~/.local/share/zero en macOS y Linux, o %LOCALAPPDATA%\zero en Windows. El comando es `git clone https://github.com/kaelen-phoenix/zero`, con esa carpeta como destino. Si la carpeta ya existe y no es una copia de zero, no la toques y preguntame. Si ya es una copia de zero, usala. Después, dentro de esa carpeta, corré `npm install` y, cuando termine bien, `npm run build`. Si PowerShell bloquea npm, usá `npm.cmd` sin cambiar la política de ejecución.
+
+Con el camino B no queda un comando `zero`. Donde abajo dice `zero`, usá `node "CARPETA/dist/cli.js"`, con CARPETA reemplazada por la ruta completa de la carpeta de zero, y corrélo desde la carpeta de mi proyecto. Hacé lo mismo si elegí el camino A y tu terminal todavía no encuentra `zero`.
+
+4. Preguntame qué proyecto quiero sumar (tiene que ser un repositorio git) y, desde la carpeta de ese proyecto:
+- Creá la fábrica con `zero init`.
+- Si la fábrica ya existía o el proyecto no quedó como línea, sumalo con `zero line add`.
+- Registrá zero en este chat con `zero install`. Si este cliente no es Claude Code, seguí lo que imprima para el mío. Después voy a tener que abrir un chat nuevo.
+- Prepará la caja de aislamiento con `zero box setup`. Si necesita que confirme o instale algo, dame el comando para que lo corra yo en mi terminal. Mientras la caja no esté lista, la fábrica trabaja con menos autonomía.
+
+5. Comprobá que quedó andando con `zero --version` y `zero status`, y contame qué respondieron. Para elegir motores y cargar credenciales, decime que corra `zero setup` en mi terminal, con la ruta completa si hace falta. Por último, explicame cómo hacer el primer pedido: en un chat nuevo, algo como "zero, quiero que mi tienda calcule descuentos", o en la terminal con `zero request "quiero que mi tienda calcule descuentos"` desde la carpeta del proyecto.
+```
+
+O instalalo vos:
+
 ```sh
 curl -fsSL https://zerointheloop.com/install.sh | sh     # macOS y Linux
 irm https://zerointheloop.com/install.ps1 | iex          # Windows (PowerShell)
