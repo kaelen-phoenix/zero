@@ -34,7 +34,7 @@ export type Checkpoint = "none" | "spec" | "review" | "delivered";
 /** A fixed station, or the name of a line's custom agent while it runs (see lineAgents). */
 export type Station = "spec" | "build" | "verify" | "review" | "security" | "integrate" | (string & {});
 
-export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious";
+export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious" | "dependency";
 
 export interface Question {
   kind: QuestionKind;
@@ -99,7 +99,7 @@ export interface Delivery {
 }
 
 /** What a job goes after: it starts once each one is in the base branch (`done: "merged"`) or the person in charge said to go on without it (`"waived"`). */
-export type Dependency = ({ kind: "job"; id: string } | { kind: "pr"; repository: string; number: number; url: string }) & { done?: "merged" | "waived" };
+export type Dependency = ({ kind: "job"; id: string } | { kind: "pr"; repository: string; number: number; url: string }) & { done?: "merged" | "waived"; /** Why it cannot be told met yet, for the owner. */ note?: string };
 
 export interface Job {
   id: string;
@@ -668,6 +668,12 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
   getJob(id: string): Job | undefined {
     const row = this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as Row | undefined;
     return row && toJob(row);
+  }
+
+  /** The given jobs that exist, by id. One query. */
+  getJobs(ids: string[]): Map<string, Job> {
+    const rows = this.db.prepare("SELECT * FROM jobs WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Row[];
+    return new Map(rows.map((r) => [String(r.id), toJob(r)]));
   }
 
   /** The given jobs that exist, and every job they wait for directly or not, each with the job ids it waits for. One query. */

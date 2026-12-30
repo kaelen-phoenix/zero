@@ -86,6 +86,9 @@ export async function resolveDependencies(store: Pick<Store, "dependencyGraph">,
   return [...jobs.map((id): Dependency => ({ kind: "job", id })), ...checked];
 }
 
+/** How a dependency is named to the owner: the job id or `#N`. */
+export const dependencyName = (d: Dependency) => (d.kind === "job" ? d.id : `#${d.number}`);
+
 /** What a job that has not started still waits for: neither met nor waived. */
 export function pendingDependencies(job: Pick<Job, "status" | "checkpoint" | "after">): Dependency[] {
   return job.status === "queued" && job.checkpoint === "none" ? (job.after ?? []).filter((d) => !d.done) : [];
@@ -93,8 +96,10 @@ export function pendingDependencies(job: Pick<Job, "status" | "checkpoint" | "af
 
 /** "espera a a1b2c3d4 y #12", or nothing when the job waits for no one. */
 export function waitingFor(job: Pick<Job, "status" | "checkpoint" | "after">): string | undefined {
-  const names = pendingDependencies(job).map((d) => (d.kind === "job" ? d.id : `#${d.number}`));
+  const pending = pendingDependencies(job);
+  const names = pending.map(dependencyName);
   if (!names.length) return undefined;
   const last = names.pop()!;
-  return `espera a ${names.length ? `${names.join(", ")} y ${last}` : last}`;
+  const notes = pending.flatMap((d) => (d.note ? [`${dependencyName(d)}: ${d.note}`] : []));
+  return `espera a ${names.length ? `${names.join(", ")} y ${last}` : last}${notes.length ? ` (${notes.join("; ")})` : ""}`;
 }

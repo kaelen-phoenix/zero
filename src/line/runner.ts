@@ -849,7 +849,7 @@ function performanceSection(store: Pick<Store, "getKv"> | undefined, jobId: stri
  * remote's base, which may be ahead of the owner's local branch (pull requests
  * accepted on GitHub), so it is fetched first; the local branch is never moved.
  */
-function startingBase(line: LineConfig, jobId: string): string {
+export function startingBase(line: LineConfig, jobId: string): string {
   if (line.integrate !== "pull-request") return line.baseBranch;
   const fetched = spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 });
   if (fetched.status === 0) return `${line.remote}/${line.baseBranch}`;

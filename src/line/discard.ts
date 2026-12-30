@@ -209,7 +209,7 @@ function remoteBase(line: LineConfig): string | undefined {
   return tryGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], line.repo);
 }
 
-const contains = (repo: string, commit: string, tip: string) => tryGit(["merge-base", "--is-ancestor", commit, tip], repo) !== undefined;
+export const contains = (repo: string, commit: string, tip: string) => tryGit(["merge-base", "--is-ancestor", commit, tip], repo) !== undefined;
 
 /**
  * Whether the branch was ever worked on: a commit of the job's, or one made on the branch itself. A branch still where
@@ -228,7 +228,7 @@ function changedPaths(repo: string, from: string, to: string): string[] | undefi
 }
 
 /** Why the branch's work is already in the base, if it is. */
-function inBase(line: LineConfig, job: Job, branch: string, tip: string, base: string): string | undefined {
+export function inBase(line: LineConfig, job: Job, branch: string, tip: string, base: string): string | undefined {
   const name = `${line.remote}/${line.baseBranch}`;
   if (contains(line.repo, tip, base)) return ownWork(line.repo, job, branch, tip) ? `su rama ${branch} ya está en ${name}` : undefined;
   const start = tryGit(["merge-base", tip, base], line.repo);

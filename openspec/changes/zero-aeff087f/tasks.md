@@ -11,10 +11,10 @@
 
 ## 2. Etapa 2: Respetar el orden y preguntar si se rompe
 
-- [ ] 2.1 Pase de dependencias y su cableado en el daemon
-- [ ] 2.2 Saltar retenidos en la cola y excluirlos de waitsItsTurn
-- [ ] 2.3 Consulta `dependency` con respuesta y retiro
-- [ ] 2.4 Tests del pase, del daemon y de las respuestas
+- [x] 2.1 Pase de dependencias y su cableado en el daemon
+- [x] 2.2 Saltar retenidos en la cola y excluirlos de waitsItsTurn
+- [x] 2.3 Consulta `dependency` con respuesta y retiro
+- [x] 2.4 Tests del pase, del daemon y de las respuestas
 
 ## 3. Etapa 3: Fábrica distribuida y documentación
 
