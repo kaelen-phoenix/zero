@@ -1,10 +1,12 @@
 import { availableParallelism, freemem, totalmem } from "node:os";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { withoutProxyWarning } from "./src/box/run.js";
 import { readCgroupCpuQuota, testWorkers } from "./test/workers.js";
 
 export default defineConfig({
   test: {
+    // A sandbox left by a killed Stryker run holds copies of the tests. Relative to the root, so that they are still found when Vitest runs inside one.
+    exclude: [...configDefaults.exclude, ".stryker-tmp/**"],
     // Fake engines the tests launch must not depend on the box's NODE_USE_ENV_PROXY=1, which makes Node warn on stderr.
     env: { NODE_OPTIONS: withoutProxyWarning(process.env.NODE_OPTIONS) },
     // Line and daemon tests drive real git repositories end to end; on Windows under parallel load they can exceed the 5 s default;

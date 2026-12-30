@@ -1212,7 +1212,7 @@ describe("mutation step (checkMutation)", () => {
     const { done, span } = await run(s);
     expect(done).toMatchObject({ status: "delivered", attempt: 1 });
     const at = s.events.findIndex((e) => e.command?.startsWith("stryker"));
-    expect(s.events[at]).toMatchObject({ command: "stryker run --mutate 'src/health.ts:1-3'", mount: "rw", station: "mutation", timeoutMs: 180_000 });
+    expect(s.events[at]).toMatchObject({ command: "stryker run --mutate src/health.ts:1-3", mount: "rw", station: "mutation", timeoutMs: 180_000 });
     expect(s.events.findIndex((e) => e.station === "verify")).toBeLessThan(at);
     expect(s.events.findIndex((e) => e.kind === "agent" && e.station === "review")).toBeGreaterThan(at);
     expect(s.cleanAtReview()).toBe(true);

@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseFactory } from "../src/config.js";
 import { DEFAULT_MUTATION_GLOBS, MAX_FIELD, MAX_MUTANTS, buildMutationCommand, changedRanges, mutationBlock, parseMutationReport, runMutation, type SurvivingMutant } from "../src/line/mutation.js";
+import { sh } from "../src/shell.js";
 import { workCopyAt } from "../src/workspace.js";
-import { cleanup, gitIn, gitRepo, writeTree } from "./helpers.js";
+import { cleanup, gitIn, gitRepo, tempDir, writeTree } from "./helpers.js";
 
 afterEach(cleanup);
 
@@ -102,9 +103,17 @@ describe("changedRanges", () => {
 });
 
 describe("buildMutationCommand", () => {
-  it("replaces the placeholder with one quoted argument", () => {
-    expect(buildMutationCommand("npx stryker run --mutate {mutate}", ["src/a.ts:5-7", "src/b.ts:1-1"])).toBe("npx stryker run --mutate 'src/a.ts:5-7,src/b.ts:1-1'");
+  it("leaves safe ranges bare and quotes any other text", () => {
+    expect(buildMutationCommand("npx stryker run --mutate {mutate}", ["src/a.ts:5-7", "src/b.ts:1-1"])).toBe("npx stryker run --mutate src/a.ts:5-7,src/b.ts:1-1");
     expect(buildMutationCommand("m {mutate}", ["src/it's $(rm -rf /).ts:1-2"])).toBe(`m 'src/it'\\''s $(rm -rf /).ts:1-2'`);
+    for (const path of ["src/a b.ts", "src/a&b.ts", "src/%PATH%.ts", "src/ñ.ts", "src/a\nb.ts", "src/a.ts\n"]) expect(buildMutationCommand("m {mutate}", [`${path}:1-2`]), path).toBe(`m '${path}:1-2'`);
+  });
+
+  it("reaches the tool without quote characters through the real shell of the platform", async () => {
+    const dir = tempDir();
+    writeTree(dir, { "last.mjs": "process.stdout.write(process.argv.at(-1));\n" });
+    const r = await sh(buildMutationCommand("node last.mjs {mutate}", ["src/a.ts:5-7"]), dir);
+    expect(r).toMatchObject({ code: 0, output: "src/a.ts:5-7" });
   });
 });
 
@@ -177,7 +186,7 @@ describe("runMutation", () => {
       copy,
       settings,
     );
-    expect(seen).toEqual([{ command: "stryker run --mutate 'src/a.ts:1-2'", timeoutMs: 180_000, stale: false }]);
+    expect(seen).toEqual([{ command: "stryker run --mutate src/a.ts:1-2", timeoutMs: 180_000, stale: false }]);
     expect(r).toMatchObject({ ranges: ["src/a.ts:1-2"], killed: 1, unverified: false, mutants: [{ file: "src/a.ts", line: 2, status: "Survived" }] });
     expect(readFileSync(reportPath(copy.cwd), "utf8")).toContain("Killed");
   });

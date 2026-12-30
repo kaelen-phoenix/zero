@@ -75,9 +75,16 @@ export function changedRanges(diff: string, o: { globs: readonly string[]; exclu
   return ranges;
 }
 
-/** The line's command with `{mutate}` replaced by the ranges, comma-joined, as one shell-quoted argument. */
+/** Text that no shell interprets, cmd.exe included. */
+const SHELL_SAFE = /^[A-Za-z0-9_.\/:,@-]+$/;
+
+/**
+ * The line's command with `{mutate}` replaced by the ranges, comma-joined, as one argument.
+ * Safe text goes without quotes, because cmd.exe hands single quotes to the tool as part of the path; anything else is quoted for a POSIX shell.
+ */
 export function buildMutationCommand(command: string, ranges: string[]): string {
-  return command.split("{mutate}").join(quote(ranges.join(",")));
+  const joined = ranges.join(",");
+  return command.split("{mutate}").join(SHELL_SAFE.test(joined) ? joined : quote(joined));
 }
 
 const parseRange = (range: string) => {

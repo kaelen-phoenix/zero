@@ -520,12 +520,30 @@ With `checkCode: { rules: "<folder>" }` on a line, after verify and the dependen
 
 ### Mutation testing of the change (`checkMutation`)
 
-With `checkMutation: { command: "npx stryker run --mutate {mutate}" }` on a line, after verify and the static analysis and before the reviewers, zero works out which lines of code the attempt added (from the diff against the base, without tests or the job's specification), replaces `{mutate}` with them as `path:start-end` ranges, comma-joined, in one quoted argument, and runs the command through the same shell as verify (inside the isolation box when the job uses it) with its own time limit. Then it reads the JSON report the tool writes. It is off by default.
+With `checkMutation: { command: "npx stryker run --mutate {mutate}" }` on a line, after verify and the static analysis and before the reviewers, zero works out which lines of code the attempt added (from the diff against the base, without tests or the job's specification), replaces `{mutate}` with them as `path:start-end` ranges, comma-joined, as one argument, and runs the command through the same shell as verify (inside the isolation box when the job uses it) with its own time limit. Then it reads the JSON report the tool writes. It is off by default.
 
 - **The tool.** zero does not install Stryker or any mutation tool: the person in charge chooses the command and pins its version in each repository. The report must follow the mutation-testing-elements schema that Stryker's `json` reporter writes; other tools need a converter. With Vitest, use `@stryker-mutator/vitest-runner` 10.1.1 or later: earlier versions let every mutant inside `describe` blocks survive.
 - **Settings.** `report` (default `reports/mutation/mutation.json`, relative inside the repository), `globs` (which files are mutated; default JavaScript and TypeScript sources) and `timeoutMinutes` (1 to 120, default 10).
 - **Who sees the mutants.** Only the general review station, as data (`path:line mutator status replacement`, cleaned and capped), and only the survivors whose line is in the changed ranges. They never fail the attempt: review decides whether to ask for better tests.
 - **When it does not run.** If no changed line matches, nothing runs. A missing binary, a timeout, an error or a missing or unreadable report leave the step unverified: a warning in the log, nothing added to the prompt and the line goes on. The `zero.mutation` span records `zero.mutation.ranges`, `zero.mutation.survived`, `zero.mutation.killed`, `zero.mutation.unverified` and `zero.mutation.duration_ms`.
+- **Quoting.** The ranges go without quotes when they only have ASCII letters, digits and `_ . / : , @ -`, so the command works the same in Windows' cmd.exe and in a POSIX shell. Any other path, such as one with spaces, goes in single quotes, which cmd.exe does not understand: there the step may stay unverified.
+
+**In zero's own repository.** It already has Stryker with a pinned version and a `stryker.config.json` meant for a machine with 4 cores and 16 GB (two test processes at a time), but the repository does not turn it on: that is up to the person in charge, in the factory file:
+
+```yaml
+lines:
+  - name: zero
+    repo: ~/code/zero
+    checkMutation: { command: "npx stryker run --mutate {mutate}", timeoutMinutes: 30 }
+```
+
+The work copy needs its dependencies installed (`npm ci`, for example in the line's `setup`); without them the step stays unverified. Before mutating, Stryker runs every test that reaches the changed files, one file at a time. Few files of `src/` are reached by a handful of tests; most are reached by a large part of the suite, and that first run alone can go past the 15 minutes of `dryRunTimeoutMinutes` (on `src/line/mutation.ts` it had not finished after 29), which leaves the step unverified. To cover those changes, raise `dryRunTimeoutMinutes` in `stryker.config.json` and `timeoutMinutes` on the line, at the cost of longer attempts. By hand, `--testFiles` limits it to the tests you choose:
+
+```sh
+npm run mutation -- --mutate src/line/mutation.ts:98-113 --testFiles test/mutation.test.ts
+```
+
+The report is left in `reports/mutation/mutation.json`, which git ignores.
 
 ### Interface review (`stations.ui`)
 
