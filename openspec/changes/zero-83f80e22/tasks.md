@@ -9,12 +9,12 @@
 
 ## 2. Etapa 2: Usarlas en la línea
 
-- [ ] 2.1 En `runJob` (`src/line/runner.ts`), antes de `prepareWorkCopy` y su setup, resolver las referencias (saltando los trabajos con origen `pull-request`); reusar la lista guardada al reanudar.
-- [ ] 2.2 Fallar antes de cualquier agente por inexistentes, ilegibles o forks no pedidos según el origen; dejar pasar los cortes pasajeros al reintento de red que ya existe.
-- [ ] 2.3 Agregar el bloque de referencias (dato, no instrucciones; textos saneados) a los prompts de spec y build.
-- [ ] 2.4 Inyectar la fábrica de la API de PR en `RunnerDeps` y cablearla donde se arman las dependencias, con el mismo token que usa la línea.
-- [ ] 2.5 Borrar las referencias y la clave kv en `finalizeJob`.
-- [ ] 2.6 Tests en el runner con agentes falsos.
+- [x] 2.1 En `runJob` (`src/line/runner.ts`), antes de `prepareWorkCopy` y su setup, resolver las referencias (saltando los trabajos con origen `pull-request`); reusar la lista guardada al reanudar.
+- [x] 2.2 Fallar antes de cualquier agente por inexistentes, ilegibles o forks no pedidos según el origen; dejar pasar los cortes pasajeros al reintento de red que ya existe.
+- [x] 2.3 Agregar el bloque de referencias (dato, no instrucciones; textos saneados) a los prompts de spec y build.
+- [x] 2.4 Inyectar la fábrica de la API de PR en `RunnerDeps` y cablearla donde se arman las dependencias, con el mismo token que usa la línea.
+- [x] 2.5 Borrar las referencias y la clave kv en `finalizeJob`.
+- [x] 2.6 Tests en el runner con agentes falsos.
 
 ## 3. Etapa 3: Camino de actualizar-pr y documentación
 

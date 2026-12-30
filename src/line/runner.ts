@@ -16,6 +16,8 @@ import type { Job, Store } from "../state/store.js";
 import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
 import type { PullRequestsFactory } from "../tracker.js";
+import type { MergeApi } from "./automerge.js";
+import { jobRefsBlock, loadJobRefs, readJobRefs, saveJobRefs } from "./job-refs.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
 import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
@@ -58,6 +60,8 @@ export interface RunnerDeps extends LedgerDeps {
   boxAvailability?: BoxAvailability;
   /** GitHub's pull requests; defaults to the real adapter. */
   pullRequests?: PullRequestsFactory;
+  /** Reads the pull requests a request names, with the line's token; without it, or without a token, they cannot be read. */
+  mergeApi?: (repository: string, line: LineConfig) => Pick<MergeApi, "pullRequest"> | undefined;
   /** What the dependency check asks OSV and deps.dev with; defaults to the global fetch. */
   fetch?: typeof fetch;
   /** Kills the processes left running in a folder; defaults to the real one from leftovers.ts. */
@@ -223,7 +227,9 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
   job = store.updateJob(jobId, { status: "running" });
   let opened: WorkCopy | undefined;
   try {
-    const copy = (opened = await prepareWorkCopy(deps, job, line, isolation, shell));
+    const named = await namedRefs(deps, job, line);
+    if (typeof named === "string") return await fail(named);
+    const copy = (opened = await prepareWorkCopy(deps, job, line, isolation, shell, named));
     job = reload();
 
     const taken = prRefresh(store, jobId);
@@ -503,6 +509,49 @@ function judgeResolution(copy: WorkCopy, merge: { paths: string[] }, run: AgentR
   return { outcome: "resolved", resolved, returned: 0, reason: "" };
 }
 
+/** The origins whose request a person wrote: what it names and is not there fails the job. */
+const WRITTEN_BY_A_PERSON = new Set(["github-issue", "linear-issue", "jira-issue"]);
+
+/**
+ * The pull requests and branches the request names, fetched before the work copy is made and kept for the
+ * job's life. Returns their references, or why the job cannot go on. A passing network cut is thrown, to be retried.
+ */
+async function namedRefs(deps: RunnerDeps, job: Job, line: LineConfig): Promise<string[] | string> {
+  const { store } = deps;
+  // A pull request's job works on its own branch, and a copy already made without references stays without them.
+  const skip = job.source?.kind === "pull-request" || prRefresh(store, job.id) || (job.worktree && existsSync(job.worktree));
+  if (skip && !readJobRefs(store, job.id)) return [];
+  const found = await loadJobRefs(store, {
+    repo: line.repo,
+    remote: line.remote,
+    baseBranch: line.baseBranch,
+    jobId: job.id,
+    text: job.request,
+    owner: !job.source,
+    api: (repository) => deps.mergeApi?.(repository, line),
+  });
+  // Only before spec: once the job has a specification, what went missing is only noted.
+  if (job.checkpoint === "none" && (!job.source || WRITTEN_BY_A_PERSON.has(job.source.kind))) {
+    const cut = found.unread.find((u) => isTransientNetworkError(u.cause));
+    if (cut) throw new Error(`No se pudo comprobar ${cut.name}: ${cut.cause}`);
+    const problems = [
+      found.missing.length && `No existe lo que nombra el pedido: ${found.missing.join(", ")}. Revisá el nombre y volvé a pedir el trabajo.`,
+      found.unread.length && `No se pudo comprobar lo que nombra el pedido: ${found.unread.map((u) => `${u.name} (${u.cause})`).join("; ")}.`,
+      !job.source && found.forks.length && `Viene de un fork: ${found.forks.map((f) => f.name).join(", ")}. zero no trae ramas de forks si no lo pedís: volvé a pedir el trabajo mencionando «fork» (por ejemplo, «revisá el PR ${found.forks[0]!.number} del fork»).`,
+    ].filter(Boolean);
+    if (problems.length) return problems.join("\n");
+  }
+  // Also with something unread the job goes on with this list.
+  saveJobRefs(store, job.id, found);
+  return found.refs.map((r) => r.ref);
+}
+
+/** The block about the job's references for a station's prompt. */
+function refsBlock(deps: RunnerDeps, jobId: string, copy: WorkCopy): string | undefined {
+  const found = readJobRefs(deps.store, jobId);
+  return found && jobRefsBlock(found, copy.base);
+}
+
 /** Why what is about to be pushed to a pull request cannot go: left-over markers, or a branch that lost the base commit it merged (not for a checks fix) or the tip it had. */
 function updateProblem(copy: WorkCopy, refresh: PrRefresh): string | undefined {
   // Only what is committed gets pushed, so that is what gets looked at.
@@ -577,14 +626,16 @@ function requeueAfterCut(deps: RunnerDeps, jobId: string, copy: WorkCopy | undef
  * setup produces is not part of the change: edits to tracked files (lockfile
  * rewrites) are reverted and new paths (node_modules) are excluded from commits.
  */
-async function prepareWorkCopy(deps: RunnerDeps, job: Job, line: LineConfig, isolation: "worktree" | "container", shell: Shell): Promise<WorkCopy> {
+async function prepareWorkCopy(deps: RunnerDeps, job: Job, line: LineConfig, isolation: "worktree" | "container", shell: Shell, refs: string[]): Promise<WorkCopy> {
   const path = job.worktree ?? join(deps.home.worktrees, line.name, job.id);
   const branch = job.branch ?? `zero/${job.id}`;
   // Fixed when the copy is made, so a resumed job measures its changes from the same point.
   const base = job.base ?? (existsSync(path) ? line.baseBranch : startingBase(line, job.id));
   const excludeFile = join(deps.home.jobs, job.id, "setup-untracked.json");
   // The box gets an independent clone; a worktree would expose the owner's repository.
-  const open = (exclude: string[]) => (isolation === "container" ? openCloneCopy : openWorkCopy)(line.repo, base, branch, path, exclude, commitAuthor(deps.config, line));
+  // A worktree shares the references of the line's repository; the clone has to be given them.
+  const open = (exclude: string[]) =>
+    isolation === "container" ? openCloneCopy(line.repo, base, branch, path, exclude, commitAuthor(deps.config, line), refs) : openWorkCopy(line.repo, base, branch, path, exclude, commitAuthor(deps.config, line));
   if (existsSync(path)) {
     const exclude = existsSync(excludeFile) ? (JSON.parse(readFileSync(excludeFile, "utf8")) as string[]) : [];
     return open(exclude);
@@ -796,6 +847,7 @@ async function specStation(
         trace: { tracer, jobId: job.id, parentId: span.id },
         prompt: [
           requestBlock(job),
+          refsBlock(deps, job.id, copy),
           memory,
           error && `Your previous answer was rejected: ${error}. Fix it.`,
           "Study the repository and produce the specification.",
@@ -991,6 +1043,7 @@ async function buildLoop(
             trace: { tracer, jobId, parentId: span.id },
             prompt: [
               requestBlock(job),
+              refsBlock(deps, jobId, copy),
               `## Specification (the contract)\n${contract}`,
               memory,
               stageText,
