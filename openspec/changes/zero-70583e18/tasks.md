@@ -2,12 +2,12 @@
 
 ## 1. Etapa 1: Actualizar antes de fundir en la fusión automática y el tren
 
-- [ ] 1.1 Crear el cambio de OpenSpec
-- [ ] 1.2 Consultar behind antes de fundir y actualizar por takeBack con tope y motivo
-- [ ] 1.3 Retención de una actualización por repositorio
-- [ ] 1.4 Usar el mismo camino en unblock
-- [ ] 1.5 Tests: al día, atrás, misma migración, tope y turno; ajustar las pruebas existentes
-- [ ] 1.6 Documentar en docs/agents/auto-merge.md
+- [x] 1.1 Crear el cambio de OpenSpec
+- [x] 1.2 Consultar behind antes de fundir y actualizar por takeBack con tope y motivo
+- [x] 1.3 Retención de una actualización por repositorio
+- [x] 1.4 Usar el mismo camino en unblock
+- [x] 1.5 Tests: al día, atrás, misma migración, tope y turno; ajustar las pruebas existentes
+- [x] 1.6 Documentar en docs/agents/auto-merge.md
 
 ## 2. Etapa 2: Borradores
 

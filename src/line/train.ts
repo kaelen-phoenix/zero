@@ -111,7 +111,7 @@ export function advanceTrains(ctx: FactoryContext): void {
     const head = train.entries[0]!;
     const state: MergeState = readMergeState(ctx.store, head.job) ?? { status: "waiting" };
     if (state.trainHead) continue;
-    const { resolutions: _r, refreshes: _f, resolving: _s, conflict: _c, backoff: _b, train: _t, ...rest } = state;
+    const { resolutions: _r, refreshes: _f, updating: _u, resolving: _s, conflict: _c, backoff: _b, train: _t, ...rest } = state;
     ctx.store.setKv(mergeKey(head.job), JSON.stringify({ ...rest, trainHead: true } satisfies MergeState));
     log.info("pull request is the head of its line's train", { line: train.line, job: head.job, url: head.url });
   }

@@ -29,7 +29,8 @@ function fakeGitHub(prs: Record<number, FakePr>, base: { checks: Check[] } = { c
     },
     deleteBranch: async () => {},
     comment: async (n, body) => void did.push(`comment #${n}: ${body}`),
-    behind: async () => true,
+    // Behind only where something failed: a green pull request behind its base would be updated first.
+    behind: async (_base, sha) => Object.values(prs).find((p) => p.pr.headSha === sha)!.checks.some((c) => !c.ok),
     updateBranch: async (n, sha) => void did.push(`update #${n} @${sha}`),
     rerun: async (run) => void did.push(`rerun ${run}`),
   };

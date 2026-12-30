@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { answer, requestWork, retryJob, stop } from "../src/app.js";
 import type { AgentRequest, AgentRun } from "../src/agent.js";
 import type { QuotaReport } from "../src/engines/index.js";
-import { failedTests, MAX_CHECK_FIXES, MAX_FAILED_TESTS, mergeKey, pollMerges, watchedJobs, type Check, type MergeApi, type MergeState, type PullRequestState } from "../src/line/automerge.js";
+import { failedTests, MAX_CHECK_FIXES, MAX_FAILED_TESTS, MAX_REFRESHES, mergeKey, pollMerges, watchedJobs, type Check, type MergeApi, type MergeState, type PullRequestState } from "../src/line/automerge.js";
 import { cleanupKey } from "../src/line/cleanup.js";
-import { prRefreshKey } from "../src/line/finish.js";
+import { saveTrain } from "../src/line/train.js";
+import { finalizeJob, prRefreshKey } from "../src/line/finish.js";
 import { runJob, type RunnerDeps } from "../src/line/runner.js";
 import { conflictMarkers, workCopyAt } from "../src/workspace.js";
 import { memoryCoord, claimJob } from "../src/coord/protocol.js";
@@ -991,27 +992,23 @@ describe("updating a pull request when its branch moved", () => {
     const machine = machineIdentity(f.ctx.store, f.ctx.config);
     expect((await claimJob(api, f.job.id, machine, new Date())).claimed).toBe(true);
 
-    // Behind its base with a failed check: GitHub merges the base into the branch.
+    // GitHub merged the base into the branch (asked for before the job did it itself, or with its button).
     f.moveBase("other.txt", "new\n");
     f.state.pr = { ...f.state.pr, mergeable: true, base: "main" };
     f.gh.checks = async (ref) => (ref === "main" ? green : [{ name: "test", done: true, ok: false, run: 7 }]);
-    f.gh.behind = async (_base, sha) => sha === f.head;
+    f.gh.behind = async () => false;
     f.gh.rerun = async () => void f.did.push("rerun");
-    f.gh.updateBranch = async () => {
-      f.did.push("updateBranch");
-      gitIn(f.other, "fetch", "-q", "origin");
-      gitIn(f.other, "checkout", "-q", "-B", "github", `origin/${f.branch}`);
-      gitIn(f.other, "merge", "-q", "--no-edit", "origin/main");
-      gitIn(f.other, "push", "-q", "origin", `github:${f.branch}`);
-    };
-    await f.pass();
-    expect(f.did).toEqual(["updateBranch"]);
+    gitIn(f.other, "fetch", "-q", "origin");
+    gitIn(f.other, "checkout", "-q", "-B", "github", `origin/${f.branch}`);
+    gitIn(f.other, "merge", "-q", "--no-edit", "origin/main");
+    gitIn(f.other, "push", "-q", "origin", `github:${f.branch}`);
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "waiting", refreshes: 1, refreshing: { head: f.head, at: new Date().toISOString() } } satisfies MergeState));
     const updated = f.remoteTip();
     expect(updated).not.toBe(f.head);
     f.state.pr = { ...f.state.pr, headSha: updated };
     // The checks of the new tip ended: the local branch follows it, and the failed one runs again.
     await f.pass();
-    expect(f.did).toEqual(["updateBranch", "rerun"]);
+    expect(f.did).toEqual(["rerun"]);
     expect(f.localTip()).toBe(updated);
     expect(f.ctx.store.getKv(pushedKey(f.job.id))).toBe(f.head);
 
@@ -1220,5 +1217,169 @@ describe("a local branch behind what the factory pushed to its pull request", ()
     await f.pass();
     untouched(f, f.head, head);
     expect(f.did).toEqual([expect.stringMatching(/^comment: .*fallaron los checks test; la rama local no coincide/)]);
+  });
+});
+
+describe("a ready pull request behind its base", () => {
+  type Delivered = Awaited<ReturnType<typeof delivered>>;
+  const running: Check[] = [{ name: "check", done: false, ok: false }];
+  const HELD = `espera a que se actualice ${URL}`;
+
+  /** Green, without conflicts, and behind exactly when its tip lacks the remote's base. */
+  const ready = async (opts: Parameters<typeof delivered>[0] = { change: { "job.txt": "job\n" } }) => {
+    const f = await delivered(opts);
+    f.state.pr = { ...f.state.pr, mergeable: true, base: "main" };
+    f.gh.behind = async (_base, sha) => spawnSync("git", ["merge-base", "--is-ancestor", "refs/heads/main", sha], { cwd: f.bare }).status !== 0;
+    f.gh.updateBranch = async () => void f.did.push("updateBranch");
+    return f;
+  };
+  const status = (f: Delivered) => f.ctx.store.getJob(f.job.id)!.status;
+  const later = (f: Delivered, ms: number) => {
+    const at = Date.now() + ms;
+    f.ctx.now = () => new Date(at);
+  };
+  /** Another delivered pull request of the repository, #11, green and served by the same fake: only `behind` tells them apart. */
+  const another = async (f: Delivered, behind: boolean) => {
+    const job = f.ctx.store.createJob({ line: "demo", kind: "request", request: "otro", budgetUsd: 3 });
+    const url = "https://github.com/kaelen/demo/pull/11";
+    await finalizeJob(f.ctx, job, "delivered", { delivery: { mode: "pull-request", branch: `zero/${job.id}`, url, autoMerge: true } });
+    const pr: PullRequestState = { open: true, merged: false, mergeable: true, headSha: "eleven", base: "main" };
+    const api: MergeApi = {
+      ...f.gh,
+      pullRequest: async (n) => (n === 11 ? pr : f.gh.pullRequest(n)),
+      checks: async (sha) => (sha === "eleven" ? green : f.gh.checks(sha)),
+      behind: async (base, sha) => (sha === "eleven" ? behind : f.gh.behind!(base, sha)),
+      merge: async (n, sha) => (n === 11 ? (f.did.push(`merge ${sha}`), (pr.open = false), (pr.merged = true), "eleven-merged") : f.gh.merge(n, sha)),
+    };
+    const state = () => JSON.parse(f.ctx.store.getKv(mergeKey(job.id))!) as MergeState;
+    return { job, url, state, pass: () => pollMerges(f.ctx, () => api) };
+  };
+
+  it("is merged in the same pass when it is up to date", async () => {
+    const f = await ready();
+    await f.pass();
+    expect(f.did).toEqual([`merge ${f.head}`]);
+    expect(status(f)).toBe("delivered");
+  });
+
+  it("goes back to the queue instead of being merged, and merges once its new checks pass", async () => {
+    const f = await ready();
+    f.moveBase("other.txt", "new\n");
+    await f.pass();
+    expect(f.did).toEqual([]);
+    expect(status(f)).toBe("queued");
+    expect(JSON.parse(f.ctx.store.getKv(prRefreshKey(f.job.id))!)).toMatchObject({ head: f.head });
+    expect(f.merge()).toMatchObject({ status: "waiting", refreshes: 1, updating: f.head });
+
+    expect(await f.again()).toMatchObject({ status: "delivered", delivery: f.delivery });
+    f.state.pr = { ...f.state.pr, headSha: f.remoteTip() };
+    f.state.checks = running;
+    await f.pass();
+    expect(f.did).toEqual([]);
+    f.state.checks = green;
+    await f.pass();
+    expect(f.did).toEqual([`merge ${f.remoteTip()}`]);
+  });
+
+  it("renumbers a migration that repeats one merged just before", async () => {
+    const f = await ready({ change: { "migrations/0126_b.sql": "b\n" } });
+    const first = await another(f, false);
+    f.state.checks = running;
+    await first.pass();
+    expect(f.did).toEqual(["merge eleven"]);
+    f.moveBase("migrations/0126_a.sql", "a\n");
+
+    f.state.checks = green;
+    await first.pass();
+    expect(f.did).toEqual(["merge eleven"]);
+    expect(status(f)).toBe("queued");
+    await f.again();
+    const tip = f.remoteTip();
+    const files = run("git", ["ls-tree", "--name-only", tip, "migrations/"], f.bare).split("\n");
+    expect(files).toEqual(["migrations/0126_a.sql", "migrations/0127_b.sql"]);
+    expect(f.opened).toHaveLength(1);
+    f.state.pr = { ...f.state.pr, headSha: tip };
+    await first.pass();
+    expect(f.did).toEqual(["merge eleven", `merge ${tip}`]);
+  });
+
+  it("is not merged when GitHub cannot say whether it is behind", async () => {
+    const f = await ready();
+    f.gh.behind = async () => {
+      throw new Error("compare failed");
+    };
+    await f.pass();
+    expect(f.did).toEqual([]);
+    expect(f.merge()).toMatchObject({ status: "waiting", why: expect.stringContaining("compare failed") });
+  });
+
+  it("also comes back through its job when its checks failed, never through GitHub's update", async () => {
+    const f = await ready();
+    f.state.checks = [{ name: "test", done: true, ok: false, run: 7 }];
+    f.gh.checks = async (ref) => (ref === "main" ? green : f.state.checks);
+    f.moveBase("other.txt", "new\n");
+    await f.pass();
+    expect(f.did).toEqual([]);
+    expect(status(f)).toBe("queued");
+    expect(f.merge()).toMatchObject({ refreshes: 1, updating: f.head });
+  });
+
+  it("is updated as the head of its line's train too", async () => {
+    const f = await ready();
+    saveTrain(f.ctx, { line: "demo", repository: "kaelen/demo", entries: [{ job: f.job.id, url: URL }], startedAt: new Date().toISOString() });
+    f.moveBase("other.txt", "new\n");
+    await f.pass();
+    expect(f.did).toEqual([]);
+    expect(status(f)).toBe("queued");
+  });
+
+  it("is blocked and told once when its updates are used up", async () => {
+    const f = await ready();
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "waiting", refreshes: MAX_REFRESHES } satisfies MergeState));
+    f.moveBase("other.txt", "new\n");
+    for (const hours of [0, 2, 4]) {
+      later(f, hours * 3_600_000);
+      await f.pass();
+    }
+    expect(status(f)).toBe("delivered");
+    expect(f.merge()).toMatchObject({ status: "blocked", why: "está atrás de la rama base y ya se usaron las 3 actualizaciones automáticas: falta actualizarlo a mano" });
+    expect(f.did).toEqual([expect.stringMatching(/^comment: .*ya se usaron las 3/)]);
+  });
+
+  it("is blocked when the update of this tip failed", async () => {
+    const f = await ready();
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "waiting", refreshes: 1, updating: f.head } satisfies MergeState));
+    f.moveBase("other.txt", "new\n");
+    await f.pass();
+    expect(status(f)).toBe("delivered");
+    expect(f.merge()).toMatchObject({ status: "blocked", why: expect.stringContaining("falló la actualización") });
+  });
+
+  it("holds the other pull requests of its repository while it is updated, at most two hours", async () => {
+    const f = await ready();
+    f.moveBase("other.txt", "new\n");
+    await f.pass();
+    expect(status(f)).toBe("queued");
+    const second = await another(f, false);
+    await second.pass();
+    expect(second.state()).toMatchObject({ status: "waiting", why: HELD });
+    f.ctx.store.updateJob(f.job.id, { status: "running" });
+    await second.pass();
+    expect(second.state().why).toBe(HELD);
+    expect(f.did).toEqual([]);
+
+    later(f, 2 * 3_600_000 + 60_000);
+    await second.pass();
+    expect(f.did).toEqual(["merge eleven"]);
+  });
+
+  it("frees the repository once its job is lost", async () => {
+    const f = await ready();
+    f.moveBase("other.txt", "new\n");
+    await f.pass();
+    f.ctx.store.updateJob(f.job.id, { status: "stopped" });
+    const second = await another(f, false);
+    await second.pass();
+    expect(f.did).toEqual(["merge eleven"]);
   });
 });

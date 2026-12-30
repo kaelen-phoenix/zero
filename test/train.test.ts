@@ -25,8 +25,8 @@ interface FakePr {
   checks: Check[];
 }
 
-/** GitHub with several pull requests of one repository, all behind their base; records what the factory did. */
-function fakeGitHub(prs: Record<number, FakePr>) {
+/** GitHub with several pull requests of one repository, up to date with their base unless told otherwise; records what the factory did. */
+function fakeGitHub(prs: Record<number, FakePr>, behind = false) {
   const did: string[] = [];
   const api: MergeApi = {
     pullRequest: async (n) => prs[n]!.pr,
@@ -38,7 +38,7 @@ function fakeGitHub(prs: Record<number, FakePr>) {
     },
     deleteBranch: async () => {},
     comment: async (n) => void did.push(`comment #${n}`),
-    behind: async () => true,
+    behind: async () => behind,
     updateBranch: async (n, sha) => void did.push(`update #${n} @${sha}`),
     rerun: async (run) => void did.push(`rerun ${run}`),
   };
@@ -286,6 +286,7 @@ describe("pull requests the factory did not open, in a train", () => {
     pinTrainHead(ctx, "demo", adopted.id, head);
     await finalizeJob(ctx, adopted, "delivered", { delivery: adopted.delivery! });
     prs[7]!.checks = [failed("e2e", 7)];
+    gh.api.behind = async (_base, sha) => sha === head;
     await pass();
     // GitHub's own update would move the head away from what zero verified.
     expect(gh.did).toEqual([]);
