@@ -52,7 +52,8 @@ Uso diario (también desde el chat):
   zero descartar <trabajo>       Cierra un trabajo fallido, en cola, en espera o con su pull request sin fundir: cierra ese
                                  pull request con un comentario y borra su rama   [--motivo "<texto>"]
   zero fusionar <trabajo | url>  Funde un pull request que entregó la fábrica, aunque la línea no tenga autoMerge,
-                                 solo si GitHub dice que está listo (checks verdes, sin conflictos); si no, dice por qué
+                                 solo si GitHub dice que está listo (checks verdes, sin conflictos); si no, dice por qué.
+                                 Si está atrás de su base, primero lo actualiza y lo funde solo cuando los checks pasan
   zero actualizar-pr <línea> <número>...
                                  Toma pull requests abiertos de la línea (de quien sea, no de un fork), en ese orden: deja
                                  un respaldo local respaldo/pr<N>, mezcla la rama base, resuelve los conflictos y sube a la
@@ -434,7 +435,8 @@ async function main(argv: string[]): Promise<number> {
         if (!rest[0]) throw new Error("Indicá el trabajo o el pull request: zero fusionar <trabajo | url>");
         const r = await mergePullRequest(ctx, rest[0], { via: "cli" });
         console.log(formatMerge(r));
-        return r.merged ? 0 : 1;
+        if (r.pending && (await ensureDaemon(ctx))) console.log("La fábrica estaba apagada: la encendí.");
+        return r.merged || r.pending ? 0 : 1;
       }
       case "actualizar-pr": {
         const [line, ...numbers] = rest;

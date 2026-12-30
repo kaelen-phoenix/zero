@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergePullRequest, trace, type FactoryContext } from "../src/app.js";
 import { mergeKey, pollMerges, watchedJobs, type Check, type MergeApi, type MergeState, type PullRequestState } from "../src/line/automerge.js";
 import { finalizeJob } from "../src/line/finish.js";
@@ -134,6 +134,24 @@ describe("a pull request the factory did not deliver", () => {
     expect(span.attrs).toMatchObject({ "zero.merge.via": "cli", "zero.merge.url": "https://github.com/kaelen/demo/pull/475", "zero.merge.commit": "merged-sha" });
   });
 
+  it("is not merged behind its base: it says how to update it and writes nothing", async () => {
+    const ctx = foreign();
+    const gh = fakeGitHub(green, { base: "main" });
+    const r = await mergePullRequest(ctx, "https://github.com/kaelen/demo/pull/475", { via: "cli", api: () => gh.api });
+    expect(r).toMatchObject({ merged: false, why: expect.stringContaining("zero actualizar-pr demo 475") });
+    expect(gh.did).toEqual([]);
+  });
+
+  it("is not merged when GitHub cannot say whether it is behind", async () => {
+    const ctx = foreign();
+    const gh = fakeGitHub(green, { base: "main" });
+    gh.api.behind = async () => {
+      throw new Error("boom");
+    };
+    expect(await mergePullRequest(ctx, "https://github.com/kaelen/demo/pull/475", { via: "cli", api: () => gh.api })).toMatchObject({ merged: false, why: expect.stringContaining("boom") });
+    expect(gh.did).toEqual([]);
+  });
+
   it("is not merged in red, and nothing is written to GitHub", async () => {
     const ctx = foreign();
     const gh = fakeGitHub([{ name: "e2e", done: true, ok: false }]);
@@ -170,6 +188,14 @@ describe("when it is not ready", () => {
     const gh = fakeGitHub([{ name: "ci", done: false, ok: false }]);
     expect(await mergePullRequest(ctx, job.id, { via: "cli", api: () => gh.api })).toMatchObject({ merged: false, why: "esperando checks" });
     expect(writes(gh.did)).toEqual([]);
+  });
+
+  it("says a draft waits, without calling merge", async () => {
+    const { ctx, job } = await delivered();
+    const gh = fakeGitHub(green, { draft: true });
+    const merge = vi.spyOn(gh.api, "merge");
+    expect(await mergePullRequest(ctx, job.id, { via: "cli", api: () => gh.api })).toMatchObject({ merged: false, why: "en espera porque es borrador" });
+    expect(merge).not.toHaveBeenCalled();
   });
 
   it("says it has conflicts", async () => {

@@ -139,7 +139,7 @@ export function formatRequest(r: RequestResult | RequestSent): string {
 
 /** What a merge on request did, for the CLI, the chat and the panel. */
 export function formatMerge(r: MergeOutcome): string {
-  if (!r.merged) return `No lo fundí: ${r.why}`;
+  if (!r.merged) return `${r.pending ? "Todavía no lo fundí" : "No lo fundí"}: ${r.why}`;
   const merged = `Fundí ${r.url}${r.job ? ` (trabajo ${r.job})` : ""}:el cambio ya está en la rama base${r.commit ? ` (commit ${r.commit.slice(0, 12)})` : ""}.`;
   return r.deploy ? `${merged} El issue queda abierto hasta que se confirme el despliegue.` : merged;
 }
