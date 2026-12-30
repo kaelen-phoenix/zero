@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { AGENT_STATIONS, stationChain, type FactoryConfig } from "../config.js";
 import { issueKey, jiraIssueKey, linearIssueKey } from "../intake/keys.js";
+import { pendingDependencies } from "../line/after.js";
 import { endedOn, finalizeJob, TAKEN_BY_ANOTHER, type LedgerDeps } from "../line/finish.js";
 import { scrubLocal } from "../line/research.js";
 import { log } from "../log.js";
@@ -84,18 +85,52 @@ function repointOrigin(store: Store, source: JobSource, from: string, to: string
   }
 }
 
+/** `coord:closed:<id>`: how another machine ended a job some local one waits for; the local copy keeps no delivery. */
+const closingKey = (id: string) => `coord:closed:${id}`;
+
+/** `coord:taken:<id>`: the shared queue's job that serves the same request as this ended duplicate. */
+const takenKey = (id: string) => `coord:taken:${id}`;
+
+export const takenBy = (store: Store, id: string): string | undefined => store.getKv(takenKey(id));
+
+export interface Closing {
+  status: "delivered" | "failed" | "stopped";
+  url?: string;
+  commit?: string;
+}
+
+export function readClosing(store: Store, id: string): Closing | undefined {
+  const raw = store.getKv(closingKey(id));
+  return raw ? (JSON.parse(raw) as Closing) : undefined;
+}
+
+/** Keeps the closing records of what held jobs wait for, as the claims say them now. */
+function recordClosings(store: Store, claims: Map<string, ClaimRecord>, self: string): void {
+  const held = store.listJobs({ status: ["queued", "waiting"], limit: -1 });
+  const awaited = new Set(held.flatMap((j) => (j.after ?? []).flatMap((d) => (d.kind === "job" && !d.done ? [takenBy(store, d.id) ?? d.id] : []))));
+  for (const id of awaited) {
+    const claim = claims.get(id);
+    if (finished(claim) && claim.machine !== self) {
+      const closing: Closing = { status: claim.status, url: claim.url, commit: claim.commit };
+      store.setKv(closingKey(id), JSON.stringify(closing));
+    } else store.deleteKv(closingKey(id));
+  }
+}
+
 type QueueCtx = LedgerDeps;
 
 /**
  * The shared queue's share of the coordination pass, only with the protocol on:
  * local copies of jobs another machine finished end here as that machine left
  * them; other machines' queued jobs whose line exists here come in with their
- * own id; and this machine's queued jobs go out, one job per request origin.
+ * own id; and this machine's queued jobs go out, one job per request origin,
+ * except those still waiting for their dependencies: no machine can take what is not there.
  * Gives back the claims it read, the pass's only listing of them.
  */
 export async function queuePass(ctx: QueueCtx, api: CoordApi, machine: MachineIdentity, boxReady: boolean): Promise<Map<string, ClaimRecord>> {
   const { store, config } = ctx;
   const claims = await listClaims(api);
+  recordClosings(store, claims, machine.id);
 
   for (const job of store.listJobs({ status: ["queued"] })) {
     const claim = claims.get(job.id);
@@ -113,7 +148,7 @@ export async function queuePass(ctx: QueueCtx, api: CoordApi, machine: MachineId
   }
 
   for (const job of store.listJobs({ status: ["queued"] })) {
-    if (readQueued(store, job.id) || store.getJob(job.id)?.status !== "queued") continue;
+    if (readQueued(store, job.id) || store.getJob(job.id)?.status !== "queued" || pendingDependencies(job).length) continue;
     const line = config.lines.find((l) => l.name === job.line);
     if (!line) continue;
     if (job.source) {
@@ -121,6 +156,7 @@ export async function queuePass(ctx: QueueCtx, api: CoordApi, machine: MachineId
       if (owner !== job.id) {
         log.info("request already queued by another machine of the factory; ending the local duplicate", { job: job.id, owner });
         repointOrigin(store, job.source, job.id, owner);
+        store.setKv(takenKey(job.id), owner);
         await finalizeJob(ctx, job, "stopped", { reason: TAKEN_BY_ANOTHER });
         continue;
       }

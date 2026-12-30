@@ -76,6 +76,9 @@ export interface ClaimRecord {
   /** Set on the closing record releaseJob leaves: the job is free, and ended with `status`. */
   released?: true;
   status?: string;
+  /** What a closing record says was delivered: the pull request and the commit, when there are any. */
+  url?: string;
+  commit?: string;
 }
 
 export interface MachineRecord {
@@ -133,8 +136,19 @@ const isTime = (v: unknown): v is string => typeof v === "string" && v.length <=
 const isName = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 100 && !/[\u0000-\u001f\u007f]/.test(v);
 const isId = (v: unknown): v is string => typeof v === "string" && COORD_ID.test(v);
 
-const readClaim = (ref: CoordRef | undefined): ClaimRecord | undefined =>
-  parse<ClaimRecord>(
+/** A delivered commit as it may be handed to git: a full object id, never an option or a revision expression. */
+const COMMIT = /^[0-9a-f]{40,64}$/;
+
+/** The delivery data that reads; the rest is dropped, never the claim with it. */
+function deliveryData({ url, commit }: { url?: unknown; commit?: unknown }): Pick<ClaimRecord, "url" | "commit"> {
+  return {
+    ...(typeof url === "string" && STATUS_PULL_REQUEST.test(url) && { url }),
+    ...(typeof commit === "string" && COMMIT.test(commit) && { commit }),
+  };
+}
+
+const readClaim = (ref: CoordRef | undefined): ClaimRecord | undefined => {
+  const claim = parse<ClaimRecord>(
     ref,
     (v) =>
       isId(v.job) &&
@@ -143,6 +157,10 @@ const readClaim = (ref: CoordRef | undefined): ClaimRecord | undefined =>
       isTime(v.at) &&
       (v.released === undefined || (v.released === true && typeof v.status === "string" && /^[a-z]{1,20}$/.test(v.status))),
   );
+  if (!claim) return undefined;
+  const { url, commit, ...rest } = claim;
+  return { ...rest, ...deliveryData({ url, commit }) };
+};
 
 const readMachine = (ref: CoordRef | undefined): MachineRecord | undefined => {
   const v = parse<MachineRecord>(ref, (r) => typeof r.id === "string" && typeof r.name === "string" && typeof r.at === "string" && Array.isArray(r.jobs) && typeof r.capabilities === "object" && r.capabilities !== null);
@@ -231,11 +249,18 @@ export async function stillHolds(api: CoordApi, jobId: string, machineId: string
  * delete: GitHub deletes refs without an expected tip, so a delete could drop a
  * claim another machine just took. True when it released.
  */
-export async function releaseJob(api: CoordApi, jobId: string, machine: MachineIdentity, status: string, now: Date): Promise<boolean> {
+export async function releaseJob(
+  api: CoordApi,
+  jobId: string,
+  machine: MachineIdentity,
+  status: string,
+  now: Date,
+  delivery?: { url?: string; commit?: string },
+): Promise<boolean> {
   const name = claimRef(jobId);
   const current = await api.read(name);
   if (!current || !holds(readClaim(current), machine.id)) return false;
-  const record: ClaimRecord = { job: jobId, machine: machine.id, name: machine.name, at: now.toISOString(), released: true, status };
+  const record: ClaimRecord = { job: jobId, machine: machine.id, name: machine.name, at: now.toISOString(), released: true, status, ...deliveryData(delivery ?? {}) };
   try {
     await api.update(name, JSON.stringify(record), current.sha);
     return true;
@@ -502,7 +527,7 @@ export const MAX_STATUS_REASON = 2000;
 export const STATUS_PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,100}\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,10}$/;
 
 const JOB_STATUSES: readonly JobStatus[] = ["queued", "running", "waiting", "delivered", "failed", "stopped"];
-const QUESTION_KINDS: readonly Question["kind"][] = ["spec-ready", "before-integrate", "protected-path", "budget-exceeded", "integration-blocked", "egress-suspicious"];
+const QUESTION_KINDS: readonly Question["kind"][] = ["spec-ready", "before-integrate", "protected-path", "budget-exceeded", "integration-blocked", "egress-suspicious", "dependency"];
 
 /** Characters a terminal would obey instead of showing; a text of several lines keeps its line breaks and tabs. */
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;

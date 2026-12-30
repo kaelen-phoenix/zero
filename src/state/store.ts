@@ -34,7 +34,7 @@ export type Checkpoint = "none" | "spec" | "review" | "delivered";
 /** A fixed station, or the name of a line's custom agent while it runs (see lineAgents). */
 export type Station = "spec" | "build" | "verify" | "review" | "security" | "integrate" | (string & {});
 
-export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious";
+export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious" | "dependency";
 
 export interface Question {
   kind: QuestionKind;
@@ -98,6 +98,9 @@ export interface Delivery {
   deploy?: true;
 }
 
+/** What a job goes after: it starts once each one is in the base branch (`done: "merged"`) or the person in charge said to go on without it (`"waived"`). */
+export type Dependency = ({ kind: "job"; id: string } | { kind: "pr"; repository: string; number: number; url: string }) & { done?: "merged" | "waived"; /** Why it cannot be told met yet, for the owner. */ note?: string };
+
 export interface Job {
   id: string;
   line: string;
@@ -116,6 +119,7 @@ export interface Job {
   /** The ref the job's branch started from and is measured against (`main`, or `origin/main` for pull requests). */
   base?: string;
   source?: JobSource;
+  after?: Dependency[];
   /** Absent only on jobs built outside the store; read rows always carry one. */
   priority?: JobPriority;
   feedback?: string;
@@ -421,6 +425,7 @@ function toJob(r: Row): Job {
     isolation: str(r.isolation) as Job["isolation"],
     base: str(r.base),
     source: json<JobSource>(r.source),
+    ...(r.after_jobs != null && { after: json<Dependency[]>(r.after_jobs) }),
     priority: (str(r.priority) as JobPriority | undefined) ?? defaultPriority(json<JobSource>(r.source)),
     feedback: str(r.feedback),
     costUsd: Number(r.cost_usd),
@@ -570,9 +575,9 @@ const COLUMNS: Record<string, string> = {
   status: "status", station: "station", checkpoint: "checkpoint", attempt: "attempt", title: "title",
   spec: "spec", branch: "branch", worktree: "worktree", isolation: "isolation", base: "base", source: "source", priority: "priority", feedback: "feedback", costUsd: "cost_usd",
   budgetUsd: "budget_usd", question: "question", approvals: "approvals", delivery: "delivery",
-  reason: "reason", stopRequested: "stop_requested", finishedAt: "finished_at", stagesDone: "stages_done",
+  after: "after_jobs", reason: "reason", stopRequested: "stop_requested", finishedAt: "finished_at", stagesDone: "stages_done",
 };
-const JSON_FIELDS = new Set(["spec", "question", "approvals", "delivery", "source"]);
+const JSON_FIELDS = new Set(["spec", "question", "approvals", "delivery", "source", "after"]);
 
 export type JobPatch = Partial<Omit<Job, "id" | "line" | "kind" | "request" | "createdAt" | "updatedAt">>;
 
@@ -596,7 +601,7 @@ export class Store {
   /** Columns added after the first release, for factories created before them. */
   private migrate() {
     const columns = new Set((this.db.prepare("PRAGMA table_info(jobs)").all() as Row[]).map((c) => String(c.name)));
-    for (const column of ["isolation", "base", "source", "priority"]) if (!columns.has(column)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${column} TEXT`);
+    for (const column of ["isolation", "base", "source", "priority", "after_jobs"]) if (!columns.has(column)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${column} TEXT`);
     if (!columns.has("stages_done")) this.db.exec("ALTER TABLE jobs ADD COLUMN stages_done INTEGER");
     const proposalColumns = new Set((this.db.prepare("PRAGMA table_info(proposals)").all() as Row[]).map((c) => String(c.name)));
     for (const [column, type] of [
@@ -649,20 +654,40 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
   }
 
   /** `id` and `createdAt` are given only for a job another machine of a distributed factory queued: it keeps its id there. */
-  createJob(input: { line: string; kind: Job["kind"]; request: string; budgetUsd: number; source?: JobSource; priority?: JobPriority; id?: string; createdAt?: string }): Job {
+  createJob(input: { line: string; kind: Job["kind"]; request: string; budgetUsd: number; source?: JobSource; priority?: JobPriority; after?: Dependency[]; id?: string; createdAt?: string }): Job {
     const at = this.stamp();
     // Ids are 32 random bits: with thousands of jobs a repeat is rare but possible, so draw again.
     let id = input.id ?? newId();
     while (!input.id && this.getJob(id)) id = newId();
     this.db
-      .prepare("INSERT INTO jobs (id, line, kind, request, status, budget_usd, source, priority, created_at, updated_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)")
-      .run(id, input.line, input.kind, input.request, input.budgetUsd, input.source ? JSON.stringify(input.source) : null, input.priority ?? defaultPriority(input.source), input.createdAt ?? at, at);
+      .prepare("INSERT INTO jobs (id, line, kind, request, status, budget_usd, source, priority, after_jobs, created_at, updated_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)")
+      .run(id, input.line, input.kind, input.request, input.budgetUsd, input.source ? JSON.stringify(input.source) : null, input.priority ?? defaultPriority(input.source), input.after?.length ? JSON.stringify(input.after) : null, input.createdAt ?? at, at);
     return this.getJob(id)!;
   }
 
   getJob(id: string): Job | undefined {
     const row = this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as Row | undefined;
     return row && toJob(row);
+  }
+
+  /** The given jobs that exist, by id. One query. */
+  getJobs(ids: string[]): Map<string, Job> {
+    const rows = this.db.prepare("SELECT * FROM jobs WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Row[];
+    return new Map(rows.map((r) => [String(r.id), toJob(r)]));
+  }
+
+  /** The given jobs that exist, and every job they wait for directly or not, each with the job ids it waits for. One query. */
+  dependencyGraph(ids: string[]): Map<string, string[]> {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE chain(id) AS (
+  SELECT value FROM json_each(?)
+  UNION
+  SELECT json_extract(d.value, '$.id') FROM chain JOIN jobs j ON j.id = chain.id, json_each(j.after_jobs) d WHERE json_extract(d.value, '$.kind') = 'job'
+) SELECT id, after_jobs FROM jobs WHERE id IN (SELECT id FROM chain)`,
+      )
+      .all(JSON.stringify(ids)) as Row[];
+    return new Map(rows.map((r) => [String(r.id), (json<Dependency[]>(r.after_jobs) ?? []).flatMap((d) => (d.kind === "job" ? [d.id] : []))]));
   }
 
   /** Updates the given fields; `null` clears a field. */

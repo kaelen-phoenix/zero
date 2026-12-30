@@ -264,6 +264,7 @@ distributed:
 
 - **Quién está.** Cada máquina deja ahí su latido cada `heartbeatSeconds` (60 por defecto) a través del medidor de la cuota de GitHub, sin GitHub Actions, y `zero status` y el panel muestran un bloque `Máquinas:`: cada máquina, `viva` o `caída` (sin latido dentro de `leaseMinutes`, 10 por defecto), su último latido y sus trabajos. Las máquinas se coordinan a través de ese repositorio; se conectan entre ellas solo si configurás [un solo panel para toda la fábrica](#un-solo-panel-para-toda-la-fábrica-tailscale).
 - **Una cola común.** Todas las máquinas toman trabajos de la misma cola, cada trabajo en una sola máquina a la vez, y solo los que pueden hacer (la caja y los motores que tienen). Si una se cae, otra retoma sus trabajos desde el último checkpoint subido; lo que no se subió se vuelve a hacer.
+- **El orden vale entre máquinas.** Un trabajo [que va después de otros](#trabajos-que-van-después-de-otros) no entra en la cola compartida hasta que puede empezar, así que ninguna máquina lo toma antes de tiempo (tampoco una con una versión anterior). Lo retiene la máquina desde la que lo pediste: mientras esté apagada, el trabajo espera. Una dependencia que terminó otra máquina se comprueba con el pull request o el commit que esa máquina dejó anotado; si no dejó ninguno (una versión anterior, o una entrega `branch`), el trabajo sigue esperando y lo dice: descartalo y pedilo de nuevo con `#N`.
 - **Las líneas se clonan solas.** Cada máquina publica sus líneas con remoto de GitHub (nombre, repositorio, rama base, `setup`, `verify` e integración; nunca rutas, secretos ni el resto de su configuración), y las demás las clonan en `ZERO_HOME/lines` al unirse y cuando aparece una nueva, con las credenciales del propio git. Una línea que ya existe en una máquina nunca se cambia, y las líneas de paquetes no se comparten. Con `platforms` (`win32`, `darwin`, `linux`) una línea dice dónde se puede atender: una máquina de otra plataforma, o sin sus motores, no la clona, y `zero status` y el panel dicen por qué.
 - **Las líneas clonadas corren comandos.** Una línea clonada trae los comandos de `setup` y `verify` que esta máquina va a correr: quien puede escribir en el repositorio de coordinación puede agregar líneas. Que sea solo tuyo.
 - **Usá `integrate: pull-request` en las líneas compartidas.** Con `merge` o `branch`, el trabajo se entrega en el clon de la máquina que lo hizo, y las demás no lo ven.
@@ -470,6 +471,20 @@ zero priority <id> alta        # cambiarla mientras el trabajo no terminó
 ```
 
 `zero status`, `zero status <id>` y el chat muestran la prioridad; `zero_request` la recibe como `priority`.
+
+## Trabajos que van después de otros
+
+Cuando un pedido tiene que esperar a otros, decilo al pedirlo: con ids de trabajos, `#N` o URLs de pull requests, uno o varios.
+
+```sh
+zero request "use the new API in the panel" --despues-de 1a2b3c4d --despues-de "#12"
+```
+
+En `zero request`, `#12` va entre comillas, porque la shell toma `#` como comentario. En el chat, `zero_request` recibe la misma lista como `after`. Una dependencia que no existe, un pull request de otro repositorio o de otra rama base, o uno que no se puede comprobar en GitHub, rechaza el pedido y no crea nada. Los ciclos también se rechazan, y la línea tiene que estar en la máquina desde la que pedís.
+
+El trabajo queda en cola, y `zero status`, el chat y el panel lo muestran como «espera a X», sin frenar al resto de la cola. Empieza recién cuando todo lo que espera está **fundido en la rama base**: que esté entregado no alcanza. Eso es un pull request fundido (por zero o por una persona), una entrega `merge`, una rama entregada que ya está en la base, o un trabajo que la fábrica cerró porque sus cambios ya están ahí. En la misma línea, la base desde la que arranca tiene que contener esos cambios; si tu base local está atrasada, espera hasta que la actualices.
+
+Si algo de lo que espera falla, se descarta o se detiene, o su pull request se cierra sin fundir, el trabajo no empieza: la fábrica pregunta si sigue sin esperar eso (`zero approve <id>`) o se cancela (`zero approve <id> --reject`). Si nadie responde a tiempo se cancela, sea cual sea el nivel de autonomía. Si mientras tanto la dependencia se reintenta o se funde, la consulta se retira.
 
 ## Issues de GitHub
 

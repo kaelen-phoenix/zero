@@ -120,6 +120,9 @@ export const discardedByYou = (reason?: string) => `Lo descartaste vos${reason ?
 /** The stored reason of a failed job the factory closed on its own because its work is already in. */
 export const discardedByFactory = (why: string) => `Descartado por la fábrica: ${why}.`;
 
+/** Whether the factory closed the job because its work is already in the base branch. */
+export const closedAsAlreadyIn = (job: Pick<Job, "status" | "reason">) => job.status === "stopped" && !!job.reason?.startsWith("Descartado por la fábrica: ");
+
 /** The stored reason of a job whose claim another machine of a distributed factory took over: this copy ends without pushing, integrating or telling its origin. */
 export const LOST_TO_ANOTHER = "Lo retomó otra máquina de la fábrica.";
 
