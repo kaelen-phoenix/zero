@@ -264,6 +264,7 @@ distributed:
 
 - **Who is there.** Each machine writes its heartbeat there every `heartbeatSeconds` (60 by default) through the GitHub quota meter, without GitHub Actions, and `zero status` and the panel show a `Máquinas:` block: each machine, `viva` or `caída` (no heartbeat within `leaseMinutes`, 10 by default), its last heartbeat and its jobs. The machines coordinate through that repository; they connect to each other only if you set up [one panel for the whole factory](#one-panel-for-the-whole-factory-tailscale).
 - **A shared queue.** Every machine takes jobs from the same queue, each job on one machine at a time, and only those it can do (the box and the engines it has). If one goes down, another takes its jobs over from the last checkpoint pushed; what was not pushed is done again.
+- **Order holds across machines.** A job [that goes after other work](#work-that-goes-after-other-work) is not put on the shared queue until it can start, so no machine takes it early (an older version neither). The machine you asked from holds it: while that one is off, the job waits. A dependency that another machine finished is checked with the pull request or commit that machine left; if it left none (an older version, or a `branch` delivery), the job keeps waiting and says so: discard it and ask again with `#N`.
 - **Lines cloned on their own.** Each machine publishes its lines that have a GitHub remote (name, repository, base branch, `setup`, `verify` and integration; never paths, secrets or the rest of its configuration), and the others clone them into `ZERO_HOME/lines` when they join and whenever a new one appears, with git's own credentials. A line that already exists on a machine is never changed, and package lines are not shared. With `platforms` (`win32`, `darwin`, `linux`) a line says where it can be worked on: a machine with another platform, or without its engines, does not clone it, and `zero status` and the panel say why.
 - **Cloned lines run commands.** A cloned line brings the `setup` and `verify` commands that this machine will run: whoever can write in the coordination repository can add lines. Keep it yours alone.
 - **Use `integrate: pull-request` in shared lines.** With `merge` or `branch`, the work is delivered in the clone of the machine that did it, and the others do not see it.
@@ -470,6 +471,20 @@ zero priority <id> alta        # change it while the job has not finished
 ```
 
 `zero status`, `zero status <id>` and the chat show the priority; `zero_request` takes it as `priority`.
+
+## Work that goes after other work
+
+When a request has to wait for others, say so while asking: with job ids, `#N` or pull request URLs, one or several.
+
+```sh
+zero request "use the new API in the panel" --despues-de 1a2b3c4d --despues-de "#12"
+```
+
+In `zero request`, `#12` goes in quotes, because the shell reads `#` as a comment. In the chat, `zero_request` takes the same list as `after`. A dependency that does not exist, a pull request of another repository or base branch, or one that cannot be checked on GitHub, refuses the request and creates nothing. Cycles are refused too, and the line has to be on the machine you ask from.
+
+The job stays queued, shown as «espera a X» (waits for X) by `zero status`, the chat and the panel, without holding back the rest of the queue. It starts only once everything it waits for is **merged into the base branch**: delivered is not enough. That means a pull request merged (by zero or by a person), a `merge` delivery, a delivered branch already in the base, or a job the factory closed because its work is already there. In the same line, the base it starts from has to hold those changes; if your local base is behind, it waits until you update it.
+
+If something it waits for fails, is discarded or stopped, or its pull request is closed without merging, the job does not start: the factory asks whether it goes on without that (`zero approve <id>`) or is cancelled (`zero approve <id> --reject`). Without an answer in time it is cancelled, whatever the autonomy level. If the dependency is retried or gets merged meanwhile, the question is withdrawn.
 
 ## GitHub issues
 

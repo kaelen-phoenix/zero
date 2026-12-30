@@ -519,7 +519,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     const ended = FINAL_STATUSES.includes(end.status) && end.reason !== LOST_TO_ANOTHER;
     const shutDown = end.status === "queued" && signal.aborted && signal.reason === ("shutdown" satisfies StopReason);
     if (!ended && !shutDown) return;
-    await releaseJob(api, end.id, machine, end.status, now()).catch((err) => log.warn("releasing the job's claim failed", { job: end.id, error: String(err) }));
+    await releaseJob(api, end.id, machine, end.status, now(), end.delivery).catch((err) => log.warn("releasing the job's claim failed", { job: end.id, error: String(err) }));
   };
 
   // What the lines' external services cost this month; the pass itself keeps each service to once a local day.

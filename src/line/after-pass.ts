@@ -3,6 +3,7 @@
  * charge about one that broke, and withdraws the question when it mends itself.
  */
 import type { FactoryContext } from "../app.js";
+import { readClosing, takenBy, type Closing } from "../coord/queue.js";
 import type { LineConfig } from "../config.js";
 import { log } from "../log.js";
 import { tryGit } from "../shell.js";
@@ -72,12 +73,32 @@ function branchVerdict(look: Look, line: LineConfig, job: Job): Verdict {
   return { state: "pending", note: tip ? undefined : `la rama ${branch} ya no existe y no puedo comprobar que se haya fundido` };
 }
 
+/** A job another machine ended, judged by what its closing record says it delivered. */
+async function closingVerdict(look: Look, id: string, closing: Closing, lineName: string, dependent: Job): Promise<Verdict> {
+  if (closing.status !== "delivered") return broken(closing.status === "failed" ? "falló" : "se detuvo o se descartó");
+  const line = look.ctx.config.lines.find((l) => l.name === lineName);
+  if (!line) return unknown(`la línea ${lineName} no está acá`);
+  const pull = closing.url ? pullRequestOf(closing.url) : undefined;
+  if (pull) return pullVerdict(look, line, dependent, pull, closing.url!);
+  if (closing.commit) return contains(line.repo, closing.commit, baseOf(look, line)) ? MET : behind(line);
+  return unknown(`no puedo comprobar que ${id} se haya fundido`);
+}
+
 async function jobVerdict(look: Look, id: string, dependent: Job): Promise<Verdict> {
   const job = look.jobs.get(id);
   if (!job) return broken("ya no existe");
   if (job.status === "queued" || job.status === "running" || job.status === "waiting") return PENDING;
-  // This copy ended because another machine goes on with the job.
-  if (job.reason === LOST_TO_ANOTHER || job.reason === TAKEN_BY_ANOTHER) return PENDING;
+  // This copy ended because another machine goes on with the job, under its own id or the one that serves the same request.
+  const elsewhere = job.reason === LOST_TO_ANOTHER || job.reason === TAKEN_BY_ANOTHER;
+  const owner = (job.reason === TAKEN_BY_ANOTHER && takenBy(look.ctx.store, id)) || id;
+  const local = owner === id ? undefined : look.ctx.store.getJob(owner);
+  if (local) {
+    look.jobs.set(owner, local);
+    return jobVerdict(look, owner, dependent);
+  }
+  const closing = readClosing(look.ctx.store, owner);
+  if (closing) return closingVerdict(look, owner, closing, job.line, dependent);
+  if (elsewhere) return PENDING;
   const closed = closedAsAlreadyIn(job);
   if (job.status === "failed") return broken("falló");
   if (job.status === "stopped" && !closed) return broken("se detuvo o se descartó");
