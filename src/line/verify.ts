@@ -20,6 +20,9 @@ const DISABLING = [
 
 const MAX_FEEDBACK = 8_000;
 
+/** Terminal escape sequences: CSI (colours, cursor) and OSC (links, window titles), ended by BEL or `ESC \`. */
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)/g;
+
 export function isTestFile(path: string): boolean {
   return TEST_FILE.test(path);
 }
@@ -208,7 +211,9 @@ export async function verifyChange(copy: WorkCopy, opts: VerifyOptions): Promise
     const timeoutMs = opts.timeoutFor?.(command) ?? opts.timeoutMs ?? DEFAULT_VERIFY_MINUTES * 60_000;
     const once = async (again: boolean) => {
       const span = opts.tracer.start(VERIFY_COMMAND_SPAN, { jobId: opts.jobId, parentId: opts.parentId, attrs: { "process.command_line": command, ...(again && { "zero.verify.again": true }) } });
-      const r = opts.run ? await opts.run(command, { timeoutMs, signal: opts.signal, parentId: span.id }) : await sh(command, copy.cwd, { timeoutMs, signal: opts.signal });
+      const raw = opts.run ? await opts.run(command, { timeoutMs, signal: opts.signal, parentId: span.id }) : await sh(command, copy.cwd, { timeoutMs, signal: opts.signal });
+      // Cleaned before anything reads it: colour codes would reach people and agents, hide machine trouble and use up the feedback's room.
+      const r = { ...raw, output: raw.output.replace(ANSI, "") };
       const machine = r.code !== 0 && !r.timedOut && machineTrouble(r.output);
       span.end(r.code === 0 ? "ok" : "error", { "process.exit.code": r.code, "zero.timed_out": r.timedOut, "zero.timeout_ms": timeoutMs, ...(r.ms !== undefined && { "zero.run_ms": r.ms }), ...(machine && { "zero.verify.machine": true }) });
       return { r, machine };
