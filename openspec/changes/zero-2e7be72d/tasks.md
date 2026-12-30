@@ -2,9 +2,9 @@
 
 ## 1. Etapa 1: Configuración y reglas de separación
 
-- [ ] 1.1 Agregar `migrations` al LineSchema de src/config.ts (deliver `first`, paths, alongside, applied) con la validación de `integrate: pull-request` y tests en test/config.test.ts
-- [ ] 1.2 Crear src/line/migration-split.ts: cuándo separar y qué archivos van en cada parte
-- [ ] 1.3 En el mismo módulo, clasificar migraciones SQL con la lista permitida (quitando comentarios y literales; lo no reconocido pregunta) y reconocer en un log el objeto faltante que la migración agrega; con tests
+- [x] 1.1 Agregar `migrations` al LineSchema de src/config.ts (deliver `first`, paths, alongside, applied) con la validación de `integrate: pull-request` y tests en test/config.test.ts
+- [x] 1.2 Crear src/line/migration-split.ts: cuándo separar y qué archivos van en cada parte
+- [x] 1.3 En el mismo módulo, clasificar migraciones SQL con la lista permitida (quitando comentarios y literales; lo no reconocido pregunta) y reconocer en un log el objeto faltante que la migración agrega; con tests
 
 ## 2. Etapa 2: Primer pull request
 

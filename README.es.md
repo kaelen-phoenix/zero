@@ -884,6 +884,7 @@ lines:
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # opcional: issues de Jira con la etiqueta "zero"; credenciales con zero secret set
     autoMerge: false          # con pull-request: la fábrica funde cuando todos los checks pasan
     # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # opcional, con pull-request: el issue se cierra solo cuando se confirma el despliegue del commit fundido
+    # migrations: { deliver: first, applied: { workflows: [migrations.yml] } }   # opcional, con pull-request: las migraciones nuevas van en su propio pull request, antes del código que las usa
     commitAuthor: owner       # opcional: el autor de los commits de esta línea, sobre el global
     stations:                 # opcional: skills que un agente suma solo en esta línea
       build: { skills: [nextjs, shadcn] }

@@ -885,6 +885,7 @@ lines:
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # optional: Jira issues with the "zero" label; credentials with zero secret set
     autoMerge: false          # with pull-request: the factory merges when all checks pass
     # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # optional, with pull-request: the issue closes only once the deployment of the merge commit is confirmed
+    # migrations: { deliver: first, applied: { workflows: [migrations.yml] } }   # optional, with pull-request: new migrations go in their own pull request, ahead of the code that needs them
     commitAuthor: owner       # optional: this line's commit author, over the global one
     stations:                 # optional: skills an agent adds only on this line
       build: { skills: [nextjs, shadcn] }
