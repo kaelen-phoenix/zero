@@ -2,6 +2,8 @@ import { AGENT_STATIONS, type FactoryConfig } from "../config.js";
 import { log } from "../log.js";
 import { tryGit } from "../shell.js";
 import { recordCleanup } from "./cleanup.js";
+import { readKvJson } from "../state/kv.js";
+import type { MergeState } from "./automerge.js";
 import { FINAL_STATUSES, type Delivery, type Job, type Question, type Store } from "../state/store.js";
 import { APPROVAL_SPAN } from "../telemetry/metrics.js";
 import type { Tracer } from "../telemetry/tracer.js";
@@ -36,6 +38,26 @@ export interface PrRefresh {
   resolved?: boolean;
   /** Taken back to fix its failed checks, not to merge the base: what the checks said. Nothing of the base is merged. */
   checks?: string;
+}
+
+export const mergeKey = (jobId: string) => `automerge:${jobId}`;
+
+/** Moves a pending requested merge to the tip zero pushed updating its pull request. */
+export function pinRequest(store: Pick<Store, "getKv" | "setKv">, jobId: string, head: string): void {
+  const state = readKvJson<MergeState>(store, mergeKey(jobId));
+  if (state?.requested) store.setKv(mergeKey(jobId), JSON.stringify({ ...state, requestedHead: head } satisfies MergeState));
+}
+
+/**
+ * Ends the requested merge of a pull request whose update gave up: what its branch holds now was never verified.
+ * A line with `autoMerge` merges on its own, request or not.
+ */
+function dropRequest(store: Pick<Store, "getKv" | "setKv">, job: Job, at: string): void {
+  const state = readKvJson<MergeState>(store, mergeKey(job.id));
+  if (!state?.requested || job.delivery?.autoMerge) return;
+  const { requested: _via, requestedHead: _head, ...rest } = state;
+  const why = "falló la actualización con la rama base: revisalo y pedilo de nuevo";
+  store.setKv(mergeKey(job.id), JSON.stringify({ ...rest, status: "blocked", why, blockedSince: at } satisfies MergeState));
 }
 
 export const prRefreshKey = (jobId: string) => `pr-refresh:${jobId}`;
@@ -184,6 +206,7 @@ export async function finalizeJob(
     }
   }
   if (gaveUp) {
+    dropRequest(deps.store, done, done.finishedAt!);
     log.warn("pull request not updated", { job: job.id, status, reason: opts.reason });
     const branch = delivery?.branch;
     if (line && branch && !checkedOutAt(line.repo, branch)) tryGit(["update-ref", `refs/heads/${branch}`, gaveUp.head], line.repo);

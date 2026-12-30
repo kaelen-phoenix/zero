@@ -184,7 +184,7 @@ describe("automatic merging skips a paused line", () => {
       },
       deleteBranch: async () => {},
       comment: async () => {},
-      behind: async () => true,
+      behind: async () => false,
       updateBranch: async (n) => void did.push(`update #${n}`),
     };
     pauseLine(ctx, "newoman");

@@ -6,6 +6,8 @@ import { runDaemon } from "../src/daemon.js";
 import { formatStatus } from "../src/format.js";
 import { HALT_KEY, QUOTA_KEY } from "../src/github-quota.js";
 import { finalizeJob } from "../src/line/finish.js";
+import { mergeKey } from "../src/line/automerge.js";
+import { saveTrain } from "../src/line/train.js";
 import { overviewPage } from "../src/panel/html.js";
 import { AGENT_SPAN } from "../src/telemetry/metrics.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, simulatedBox, testFactory, writeTree } from "./helpers.js";
@@ -153,6 +155,22 @@ describe("GitHub pause", () => {
     await runDaemon(ctx, opts);
     expect(reached.issues).toBeGreaterThan(0);
     expect(reached.merges).toBeGreaterThan(0);
+  });
+
+  it.each(["a requested merge", "a train"])("looks at pull requests with no autoMerge line when there is %s", async (what) => {
+    const { ctx, opts } = await githubWork();
+    ctx.config.lines[0]!.autoMerge = false;
+    const job = ctx.store.listJobs({ status: ["delivered"] })[0]!;
+    const { autoMerge: _auto, ...delivery } = job.delivery!;
+    ctx.store.updateJob(job.id, { delivery });
+    // Without access to GitHub, only the merge pass writes that on the pull request's merge state.
+    const why = () => (JSON.parse(ctx.store.getKv(mergeKey(job.id)) ?? "{}") as { why?: string }).why;
+    await runDaemon(ctx, opts);
+    expect(why()).toBeUndefined();
+    if (what === "a train") saveTrain(ctx, { line: "demo", repository: "kaelen/demo", entries: [{ job: job.id, url: delivery.url! }], startedAt: new Date().toISOString() });
+    else ctx.store.setKv(mergeKey(job.id), JSON.stringify({ status: "waiting", requested: "cli" }));
+    await runDaemon(ctx, opts);
+    expect(why()).toContain("sin acceso a GitHub");
   });
 
   it("starts no GitHub pass during a pause, and still runs the rest of the loop", async () => {

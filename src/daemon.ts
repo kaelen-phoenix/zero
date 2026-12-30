@@ -27,7 +27,8 @@ import { jiraIssues, pollJira, type JiraApi, type JiraCredentials } from "./inta
 import { syncProposalIssues } from "./intake/proposals.js";
 import { syncResearchIssues } from "./intake/research.js";
 import { githubAlerts, pollSecurityAlerts, type AlertApi } from "./intake/security-alerts.js";
-import { githubMerges, pollMerges, type MergeApi } from "./line/automerge.js";
+import { githubMerges, mergeAsked, pollMerges, type MergeApi } from "./line/automerge.js";
+import { allTrains } from "./line/train.js";
 import { deployPass, githubDeploys, type DeployApi, type DeployCommand } from "./line/deploy.js";
 import { githubToken } from "./line/integrate.js";
 import { createGateHost, type GateHost } from "./box/network.js";
@@ -378,8 +379,10 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
   let mergesAt = 0;
   let merging: Promise<void> | undefined;
   const mergeReady = () => {
-    if (merging || !ctx.config.lines.some((l) => l.autoMerge) || Date.now() - mergesAt < (opts.once ? 0 : INTAKE_MS)) return;
+    if (merging || Date.now() - mergesAt < (opts.once ? 0 : INTAKE_MS)) return;
     mergesAt = Date.now();
+    // Without `autoMerge`, there may still be a train under way or a merge the person in charge asked for.
+    if (!ctx.config.lines.some((l) => l.autoMerge) && !allTrains(ctx).length && !mergeAsked(ctx)) return;
     merging = pollMerges(ctx, opts.merges ?? realMerges(ctx, meter, "merges"))
       .catch((err) => log.warn("automatic merge failed", { error: String(err) }))
       .finally(() => {
