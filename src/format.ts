@@ -1,4 +1,4 @@
-import type { Adoption, DaemonInfo, DeployView, EgressReport, FactoryJob, FactoryProposal, FactoryStatus, GuestInvitationResult, JobMachine, SelfUpdateStatus, LineAgentList, OnDemandRun, PackageList, PackageView, PendingRemoteAction, ProposalOutcome, RemoteChatView, RequestResult, RequestSent, ShutdownResult, SkillList } from "./app.js";
+import type { Adoption, DaemonInfo, DeployView, EgressReport, FactoryJob, FactoryProposal, FactoryStatus, GuestInvitationResult, JobMachine, MachineLink, SelfUpdateStatus, LineAgentList, OnDemandRun, PackageList, PackageView, PendingRemoteAction, ProposalOutcome, RetryOutcome, RemoteChatView, RequestResult, RequestSent, ShutdownResult, SkillList } from "./app.js";
 import type { PackageProblem } from "./config.js";
 import type { SkillProblem } from "./skills.js";
 import { pausedText, resetTime, type BudgetState } from "./budget.js";
@@ -7,6 +7,8 @@ import type { GithubStatus } from "./github-quota.js";
 import type { LineAway } from "./coord/lines.js";
 import type { OutboxEntry } from "./coord/outbox.js";
 import type { MachineView } from "./coord/protocol.js";
+import { FACTORY_KEY } from "./panel/key.js";
+import type { ConnectionCheck } from "./panel/live.js";
 import { keepAwakeLines } from "./keep-awake.js";
 import { installBehind, type InstallFreshness } from "./install-freshness.js";
 import { billingText, outageText, type MergeOutcome } from "./line/automerge.js";
@@ -155,6 +157,10 @@ export function formatDiscard(r: DiscardOutcome): string {
     ...r.problems.map((p) => `Problema: ${p}`),
   ].join("\n");
 }
+
+/** What retrying a job did, for the CLI and the panel. */
+export const formatRetry = (r: RetryOutcome): string =>
+  r.kind === "queued" ? `El trabajo ${r.job.id} volvió a la cola desde su checkpoint (${r.job.checkpoint}).` : `El trabajo ${r.job.id} tiene sus intentos de nuevo: la fábrica volverá a actualizar su pull request con la rama base.`;
 
 /** One line per pull request of `zero actualizar-pr`. */
 export function formatAdoptions(list: Adoption[]): string {
@@ -333,8 +339,11 @@ export function jobCost(job: Job, subscription: boolean): string {
     : `costo ${usd(job.costUsd)} de ${usd(job.budgetUsd + (job.approvals.extraBudgetUsd ?? 0))}`;
 }
 
-/** " · en pc-vieja", saying so when that machine is down. */
-export const machineNote = (m: JobMachine): string => ` · en ${m.name}${m.alive ? "" : " (máquina caída)"}`;
+/** "en vivo", or "sin conexión" with when what is shown of that machine was told. */
+export const linkText = (l: MachineLink): string => (l.state === "live" ? "en vivo" : `sin conexión, ${l.at ? `último resumen ${resetTime(l.at)}` : "sin ningún resumen"}`);
+
+/** " · en pc-vieja", saying so when that machine is down or how the panel reaches it. */
+export const machineNote = (m: JobMachine): string => ` · en ${m.name}${m.link ? ` (${linkText(m.link)})` : m.alive ? "" : " (máquina caída)"}`;
 
 /** A job another machine of the factory has, and the answers `told` from here. Its texts come from that machine: they are shown as data. */
 export function formatFactoryJob(job: FactoryJob, told: string[] = []): string {
@@ -345,6 +354,9 @@ export function formatFactoryJob(job: FactoryJob, told: string[] = []): string {
     `Prioridad: ${job.priority}`,
     `Máquina: ${job.machine.name}${job.machine.alive ? "" : " (máquina caída)"}`,
   ];
+  if (job.costUsd !== undefined) lines.push(`Costo: ${usd(job.costUsd)}`);
+  if (job.pullRequest) lines.push(`Pull request: ${job.pullRequest}`);
+  if (job.reason) lines.push(`Motivo: ${job.reason}`);
   if (job.question) {
     lines.push("", "Pregunta para vos:", job.question.text, "", `Vence ${job.question.expiresAt}; si nadie responde: ${job.question.onTimeout === "approve" ? "se aprueba" : "se rechaza"}.`);
   }
@@ -560,6 +572,27 @@ export function failoverText(f: NonNullable<PackageList["packages"][number]["sta
 /** One machine of a distributed factory: "pc-vieja · viva · último latido 10:05 · trabajos abc12345". */
 export function machineLine(m: MachineView, now = new Date()): string {
   return `${m.name} · ${m.alive ? "viva" : "caída"} · último latido ${resetTime(m.at, now)} · ${m.jobs.length ? `trabajos ${m.jobs.join(", ")}` : "sin trabajos"}`;
+}
+
+const CONNECTION_TEXT: Record<Exclude<ConnectionCheck["machines"][number]["result"], string>["kind"], string> = {
+  "no-key": "sin comprobar: falta la clave en esta máquina",
+  "no-address": "sin dirección: no anuncia distributed.panelUrl",
+  unreachable: "sin respuesta: revisá que esté encendida y en la red, y que tenga su panelUrl y la clave",
+  rejected: `rechazó la firma: revisá que ${FACTORY_KEY} sea la misma en las dos máquinas y que los relojes estén en hora`,
+  untrusted: `contestó sin la firma de la fábrica: revisá su dirección y que ${FACTORY_KEY} sea la misma`,
+  refused: "contestó que no puede",
+};
+
+/** What `zero panel fabrica` shows; the key itself, never. */
+export function formatConnection(c: ConnectionCheck | undefined): string {
+  if (!c) return "Esta fábrica trabaja en una sola máquina: no hay otros paneles con los que conectarse.";
+  const row = ({ name, result }: ConnectionCheck["machines"][number]) =>
+    `- ${cleanText(name)} · ${result === "connected" ? "conectada" : `${CONNECTION_TEXT[result.kind]}${result.kind === "refused" ? `: ${result.reason}` : ""}`}`;
+  return [
+    `Dirección de esta máquina: ${c.address ?? "sin configurar (distributed.panelUrl en el archivo de la fábrica); las demás no pueden conectarse con ella"}`,
+    `Clave de la fábrica: ${c.key ? "guardada" : `falta, o tiene menos de 32 caracteres. Creala con \`zero panel fabrica clave\` o cargá la de otra máquina con \`zero secret set ${FACTORY_KEY}\``}`,
+    ...(c.machines.length ? ["Otras máquinas:", ...c.machines.map(row)] : ["Todavía no hay otras máquinas: aparecen acá con su primer latido."]),
+  ].join("\n");
 }
 
 /** A published line that is not on this machine: "ios · no se atiende en esta máquina por la plataforma: …". */

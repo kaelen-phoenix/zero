@@ -55,10 +55,11 @@ import { readResearchRequest, readResearchRuns, RESEARCH_REQUEST_KEY, researchBu
 import { isPriority, PRIORITIES, storedPriority, type JobPriority } from "./priority.js";
 import { linePaused, pausedLines, type PausedLine } from "./line-pause.js";
 import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow } from "./state/store.js";
-import { ageText, billingLine, formatArchive, formatDiscard, formatEgressSites, formatFactoryJob, formatJob, formatMerge, formatProposalDecision, formatRequest, formatResearchNotes, guestAccessText, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END, selfUpdateTargetText, sentLine, sentState } from "./format.js";
+import { ageText, billingLine, formatArchive, formatDiscard, formatEgressSites, formatFactoryJob, formatJob, formatMerge, formatProposalDecision, formatRequest, formatResearchNotes, formatRetry, guestAccessText, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END, selfUpdateTargetText, sentLine, sentState } from "./format.js";
 import { log } from "./log.js";
 import { createGuest, guestLabel, guestNameKey, guestView, listGuests, MAX_GUEST_NAME, MAX_SCOPE_VALUE, recordGuestEvent, removeGuest, type GuestGrant, type GuestView } from "./panel/guests.js";
 import { panelKey, panelLink, rotatePanelKey } from "./panel/key.js";
+import type { LiveFactory } from "./panel/live.js";
 import { readTunnelState, REMOTE_KEY, REMOTE_URL_KEY, type TunnelState } from "./panel/tunnel.js";
 import { connectedClients, getClient, REMOTE_MCP_KEY, revokeClient, type ConnectedClient } from "./mcp/oauth.js";
 import { billingKey, lineServices, parseBillingRecord } from "./billing/records.js";
@@ -79,7 +80,7 @@ import { githubCoord } from "./coord/github.js";
 import { forgetTakenOut, lineProblem, linesAway, linesPass, publishedElsewhere, type LineAway, type LineCloner } from "./coord/lines.js";
 import { decisionOnItsWay, outbox, saveOutbox, type OutboxDecision, type OutboxEntry } from "./coord/outbox.js";
 import { coordReady, probeOnce, readMachines, readProbe } from "./coord/pass.js";
-import { finished as finishedClaim, MAX_DECISION_NOTE, MAX_QUEUED_REQUEST, queueRef, readQueueRecord, TEXT_CONTROL, type ClaimRecord, type CoordApi, type DecisionTarget, type LineRecord, type MachineView, type QueueRecord, type StatusJob, type StatusProposal } from "./coord/protocol.js";
+import { finished as finishedClaim, MAX_DECISION_NOTE, MAX_QUEUED_REQUEST, MAX_STATUS_REASON, queueRef, readQueueRecord, TEXT_CONTROL, type ClaimRecord, type CoordApi, type DecisionTarget, type LineRecord, type MachineView, type QueueRecord, type StatusJob, type StatusProposal, type StatusRecord } from "./coord/protocol.js";
 import { ownStatusJob, readStatus, STATUS_DAYS } from "./coord/status.js";
 import { machineIdentity } from "./machine.js";
 import { createTownhall, resilient, type Townhall } from "./townhall/index.js";
@@ -96,6 +97,8 @@ export interface FactoryContext extends LedgerDeps {
   secrets: SecretStore;
   /** The coordination the stations with a list of machines fence and share state through; undefined: none reachable now (they do not run). */
   stationCoord?: () => CoordApi | undefined;
+  /** What the other machines' panels tell first hand; only where this machine's panel is served. */
+  live?: LiveFactory;
 }
 
 export async function openFactory(home: FactoryHome = factoryHome(), now?: () => Date): Promise<FactoryContext> {
@@ -480,15 +483,24 @@ export async function answer(ctx: FactoryContext, id: string, decision: Decision
   return answerJob(ctx, getJob(ctx, id), decision, note);
 }
 
+/** What was typed here, fit for another machine, up to `max` characters. */
+const saidAway = (ctx: FactoryContext, text: string | undefined, max: number): string | undefined =>
+  scrubLocal((text ?? "").replace(/\r\n?/g, "\n").replace(TEXT_CONTROL, " "), { repo: ctx.home.root }).trim().slice(0, max) || undefined;
+
+/** Refuses a second decision on the same thing while the first is on its way. */
+function checkUndecided(ctx: FactoryContext, target: DecisionTarget) {
+  const before = decisionOnItsWay(ctx.store, target);
+  if (before) throw new Error(`Eso ya lo decidiste desde esta máquina: ${sentLine(before)}.`);
+}
+
 /** A decision for another machine goes to the outbox once: while one is on its way, there is nothing else to say. */
 function sendDecision(ctx: FactoryContext, target: DecisionTarget, to: JobMachine, decision: Decision, note?: string): OutboxDecision {
   const own = machineIdentity(ctx.store, ctx.config);
   const at = (ctx.now ?? (() => new Date()))().toISOString();
-  const said = scrubLocal((note ?? "").replace(/\r\n?/g, "\n").replace(TEXT_CONTROL, " "), { repo: ctx.home.root }).trim().slice(0, MAX_DECISION_NOTE);
-  const entry: OutboxDecision = { kind: "decision", state: "pending", at, toName: to.name, record: { target, to: to.id, machine: own.id, name: own.name, at, decision, ...(said && { note: said }) } };
+  const said = saidAway(ctx, note, MAX_DECISION_NOTE);
+  const entry: OutboxDecision = { kind: "decision", state: "pending", at, toName: to.name, record: { target, to: to.id, machine: own.id, name: own.name, at, decision, ...(said && { note: said }) }, ...(to.link?.at && { seen: to.link.at }) };
   return ctx.store.transaction(() => {
-    const before = decisionOnItsWay(ctx.store, target);
-    if (before) throw new Error(`Eso ya lo decidiste desde esta máquina: ${sentLine(before)}.`);
+    checkUndecided(ctx, target);
     saveOutbox(ctx.store, entry);
     return entry;
   });
@@ -496,7 +508,9 @@ function sendDecision(ctx: FactoryContext, target: DecisionTarget, to: JobMachin
 
 /** What the owner reads of a decision that was just sent. */
 const decisionSent = (entry: OutboxDecision, to: JobMachine): string =>
-  `Anotado: ${sentLine(entry)}.${to.alive ? " Se entrega en el próximo pase." : ` La máquina ${to.name} está apagada o caída: se entrega cuando vuelva, si para entonces todavía espera tu respuesta.`}`;
+  `Anotado: ${sentLine(entry)}.${to.alive && to.link?.state !== "offline" ? " Se entrega en el próximo pase." : ` La máquina ${to.name} está ${to.link ? "sin conexión" : "apagada o caída"}: se entrega cuando vuelva, si para entonces todavía espera tu respuesta.`}`;
+
+const questionChanged = (id: string) => new Error(`La pregunta del trabajo ${id} ya no es la misma: no se respondió nada.`);
 
 /** What answering did: the local job as it is now, or what was sent to the machine that has it. */
 export type AnswerResult = { job: Job } | { sent: string };
@@ -508,7 +522,7 @@ export type AnswerResult = { job: Job } | { sent: string };
 export async function answerAnywhere(ctx: FactoryContext, id: string, decision: Decision, note?: string, askedAt?: string): Promise<AnswerResult> {
   const away = jobElsewhere(ctx, id);
   const { question, status } = away ?? getJob(ctx, id);
-  if (askedAt !== undefined && question?.askedAt !== askedAt) throw new Error(`La pregunta del trabajo ${id} ya no es la misma: no se respondió nada.`);
+  if (askedAt !== undefined && question?.askedAt !== askedAt) throw questionChanged(id);
   if (!away) return { job: await answer(ctx, id, decision, note) };
   if (status !== "waiting" || !question) throw new Error(`El trabajo ${id} no está esperando una respuesta (estado: ${status}).`);
   return { sent: decisionSent(sendDecision(ctx, { job: id, askedAt: question.askedAt }, away.machine, decision, note), away.machine) };
@@ -524,6 +538,80 @@ export async function stop(ctx: FactoryContext, id?: string): Promise<{ job?: Jo
   if (FINAL_STATUSES.includes(job.status)) return { job };
   if (job.status === "running") return { job: ctx.store.updateJob(id, { stopRequested: true }) };
   return { job: await finalizeJob(ctx, job, "stopped", { reason: STOPPED_BY_YOU }) };
+}
+
+/** What the panel does to a job, wherever it is. `askedAt` says which question an answer is for. */
+export type JobAction = { action: "answer"; decision: Decision; note?: string; askedAt?: string } | { action: "retry" } | { action: "stop" } | { action: "discard"; reason?: string };
+
+/** Does it to this machine's copy, with the operations of the terminal and their refusals; gives what the owner reads. */
+export async function actHere(ctx: FactoryContext, id: string, act: JobAction, opts: { merges?: MergeApiFactory } = {}): Promise<string> {
+  switch (act.action) {
+    case "answer":
+      if (act.askedAt !== undefined && getJob(ctx, id).question?.askedAt !== act.askedAt) throw questionChanged(id);
+      await answer(ctx, id, act.decision, act.note);
+      return act.decision === "approve" ? `Aprobado: el trabajo ${id} sigue.` : `Rechazado: el trabajo ${id} se detuvo.`;
+    case "retry":
+      return formatRetry(retryJob(ctx, id));
+    case "discard":
+      return formatDiscard(await discardJob(ctx, id, { reason: act.reason, via: "panel", ...(opts.merges && { api: opts.merges }) }));
+    case "stop": {
+      const { status } = getJob(ctx, id);
+      if (FINAL_STATUSES.includes(status)) return `El trabajo ${id} ya había terminado: no hay nada que detener.`;
+      await stop(ctx, id);
+      return status === "running" ? `Deteniendo el trabajo ${id}.` : `Trabajo ${id} detenido.`;
+    }
+  }
+}
+
+/** Why this panel cannot retry, discard or stop another machine's job now; undefined while that machine answers. */
+export function actionProblem({ machine, note, question }: FactoryJob): string | undefined {
+  if (machine.link?.state === "live") return undefined;
+  if (note && !question) return "Ninguna máquina tomó todavía este pedido: no se puede actuar sobre él.";
+  const why = machine.link ? `La máquina ${machine.name} está sin conexión` : `Este panel no está conectado a la máquina ${machine.name}`;
+  return `${why}: reintentar, descartar y detener se pueden cuando se conecte.`;
+}
+
+/**
+ * Does it on the machine that has the job. Only an answer waits in the outbox for a machine that is not connected, or
+ * that did not confirm it: it is tied to its question, so it is never applied twice. Anything else is never sent again.
+ */
+export async function actAnywhere(ctx: FactoryContext, id: string, act: JobAction, opts: { merges?: MergeApiFactory } = {}): Promise<string> {
+  const away = jobElsewhere(ctx, id);
+  if (!away) return actHere(ctx, id, act, opts);
+  if (act.action === "answer") return answerAway(ctx, away, act);
+  const problem = actionProblem(away);
+  if (problem) throw new Error(problem);
+  const { name } = away.machine;
+  const r = await ctx.live?.act(away.machine.id, id, act.action === "discard" ? { action: "discard", reason: saidAway(ctx, act.reason, MAX_STATUS_REASON) } : act);
+  if (r?.ok) return r.result;
+  if (r?.kind === "refused") throw new Error(`La máquina ${name} no lo hizo: ${r.reason}`);
+  if (r?.kind === "rejected") throw new Error(`La máquina ${name} rechazó la firma y no hizo nada: revisá que ZERO_FACTORY_KEY sea la misma en las dos y que los relojes estén en hora.`);
+  if (r?.kind === "unreachable" || r?.kind === "untrusted") throw new Error(`Se cortó la conexión con la máquina ${name}: no se sabe si se aplicó. No se vuelve a enviar sola; mirá cómo quedó el trabajo ${id} antes de pedirlo de nuevo.`);
+  throw new Error(`No hay conexión con la máquina ${name}: no se hizo nada.`);
+}
+
+async function answerAway(ctx: FactoryContext, { id, status, question, machine }: FactoryJob, act: JobAction & { action: "answer" }): Promise<string> {
+  const waits = status === "waiting" ? question?.askedAt : undefined;
+  const askedAt = act.askedAt ?? waits;
+  if (askedAt === undefined) throw new Error(`El trabajo ${id} no está esperando una respuesta (estado: ${status}).`);
+  const target = { job: id, askedAt };
+  checkUndecided(ctx, target);
+  const queue = (at: string | undefined) => {
+    const to: JobMachine = machine.link ? { ...machine, link: { state: "offline", ...(at && { at }) } } : machine;
+    return decisionSent(sendDecision(ctx, target, to, act.decision, act.note), to);
+  };
+  const told = machine.link?.at;
+  if (machine.link?.state === "live") {
+    // Whether it still waits for that answer is for that machine to say.
+    const r = await ctx.live?.act(machine.id, id, { action: "answer", decision: act.decision, note: saidAway(ctx, act.note, MAX_DECISION_NOTE), askedAt });
+    if (r?.ok) return r.result;
+    if (r?.kind === "refused") throw new Error(`La máquina ${machine.name} no lo hizo: ${r.reason}`);
+    return `La máquina ${machine.name} no confirmó tu respuesta. ${queue(told)}`;
+  }
+  // A question asked after the last word known of that machine was seen on its panel before it was cut: that word cannot deny it.
+  const newer = told !== undefined && Date.parse(askedAt) > Date.parse(told);
+  if (waits !== askedAt && !newer) throw questionChanged(id);
+  return queue(newer ? askedAt : told);
 }
 
 export function resume(ctx: FactoryContext) {
@@ -567,7 +655,9 @@ export interface FactoryStatus {
   /** The GitHub quota, only while it is low or the factory's passes are paused. */
   github?: GithubStatus;
   /** Every machine of a distributed factory as the last coordination pass saw them; absent without `distributed`. */
-  machines?: MachineView[];
+  machines?: FactoryMachine[];
+  /** Only in the panel of a distributed factory, once it tried to reach the others: whether this machine has the factory's key. */
+  panels?: { key: boolean };
   /** Stations with a list of machines that have no ready backup. */
   failoverWarnings?: string[];
   /** The unfinished and lately finished jobs of every machine, each once (see `factoryView`); absent while this machine is the only one. */
@@ -897,8 +987,51 @@ export function factoryStatus(ctx: FactoryContext): FactoryStatus {
 export interface JobMachine {
   id: string;
   name: string;
-  /** Within its lease when the last coordination pass looked; this machine always is. */
+  /** Within its lease when the last coordination pass looked, or answering now; this machine always is. */
   alive: boolean;
+  /** Only where this machine's panel asked that one. */
+  link?: MachineLink;
+}
+
+/** Whether another machine's panel answers this one's, and when what is shown of it was told. */
+export interface MachineLink {
+  state: "live" | "offline";
+  at?: string;
+}
+
+/** A machine of the last coordination pass, with its connection. */
+export interface FactoryMachine extends MachineView {
+  link?: MachineLink;
+}
+
+/** What every other machine tells, each by its newest word: what its panel just said or what the last pass read; and who each one is. */
+function toldMachines(ctx: FactoryContext): { machines: MachineView[]; records: StatusRecord[]; claims: ClaimRecord[]; link: (id: string) => MachineLink | undefined; machine: (id: string, name?: string) => JobMachine } {
+  const { records: kept, claims } = readStatus(ctx.store);
+  const told = new Map(kept.map((r) => [r.id, r]));
+  for (const r of ctx.live?.records() ?? []) if (Date.parse(r.at) >= Date.parse(told.get(r.id)?.at ?? r.at)) told.set(r.id, r);
+  const machines = readMachines(ctx.store) ?? [];
+  const link = (id: string): MachineLink | undefined => {
+    const state = ctx.live?.state(id);
+    const at = told.get(id)?.at;
+    return state && { state, ...(at && { at }) };
+  };
+  const machine = (id: string, name?: string): JobMachine => {
+    const known = machines.find((m) => m.id === id);
+    const linked = link(id);
+    return { id, name: known?.name ?? name ?? id, alive: linked?.state === "live" || (known?.alive ?? false), ...(linked && { link: linked }) };
+  };
+  return { machines, records: [...told.values()], claims, link, machine };
+}
+
+/** The machines of the last pass; one that answers now is alive, at work on what it says. */
+function factoryMachines(ctx: FactoryContext): FactoryMachine[] {
+  const { machines, records, link } = toldMachines(ctx);
+  return machines.map((m) => {
+    const linked = link(m.id);
+    if (linked?.state !== "live") return { ...m, ...(linked && { link: linked }) };
+    const jobs = records.find((r) => r.id === m.id)!.jobs.filter((j) => j.status === "running").map((j) => j.id);
+    return { ...m, alive: true, jobs, link: linked };
+  });
 }
 
 /** A job of the whole factory, as the machine that has it tells it. */
@@ -915,22 +1048,18 @@ const copyRank = (j: StatusJob): number => (j.status === "running" || j.status =
 
 /**
  * The jobs of the whole factory by creation: `local` and what the other machines
- * published, each job once, as told by the machine that holds its claim or left
+ * published or their panels tell now, each job once, as told by the machine that holds its claim or left
  * its closing record. undefined without the protocol, or while no other machine
  * is known: everything shows as on a single machine.
  */
 export function factoryView(ctx: FactoryContext, local: Job[]): FactoryJob[] | undefined {
   if (!coordReady(ctx)) return undefined;
   const own = machineIdentity(ctx.store, ctx.config);
-  const { records, claims } = readStatus(ctx.store);
-  const machines = readMachines(ctx.store) ?? [];
+  const told = toldMachines(ctx);
+  const { records, claims, machines } = told;
   const asked = outbox(ctx.store).flatMap((e) => (e.kind === "request" ? [e] : []));
   if (!records.length && !asked.length && !machines.some((m) => m.id !== own.id)) return undefined;
-  const machine = (id: string, name?: string): JobMachine => {
-    if (id === own.id) return { id, name: own.name, alive: true };
-    const known = machines.find((m) => m.id === id);
-    return { id, name: known?.name ?? name ?? id, alive: known?.alive ?? false };
-  };
+  const machine = (id: string, name?: string): JobMachine => (id === own.id ? { id, name: own.name, alive: true } : told.machine(id, name));
 
   // This machine's copies first, then the ones told most recently.
   const copies = new Map<string, FactoryJob[]>();
@@ -965,19 +1094,18 @@ export interface FactoryProposal extends StatusProposal {
   note?: string;
 }
 
-/** The pending proposals of the other machines, as the last pass read them; none without the protocol. */
+/** The pending proposals of the other machines, as the last pass read them or their panels tell now; none without the protocol. */
 export function proposalsElsewhere(ctx: FactoryContext): FactoryProposal[] {
   if (!coordReady(ctx)) return [];
-  const machines = readMachines(ctx.store) ?? [];
-  return readStatus(ctx.store).records.flatMap((r) => {
-    const known = machines.find((m) => m.id === r.id);
-    return r.proposals
+  const { records, machine } = toldMachines(ctx);
+  return records.flatMap((r) =>
+    r.proposals
       .filter((p) => !ctx.store.getProposal(p.id))
       .map((p) => {
         const entry = decisionOnItsWay(ctx.store, { proposal: p.id });
-        return { ...p, machine: { id: r.id, name: known?.name ?? r.id, alive: known?.alive ?? false }, ...(entry && { note: sentLine(entry) }) };
-      });
-  });
+        return { ...p, machine: machine(r.id), ...(entry && { note: sentLine(entry) }) };
+      }),
+  );
 }
 
 /** One of them. */
@@ -1028,6 +1156,7 @@ function remoteJams(remote: RemoteView | undefined, now: Date): JamView[] {
 
 function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
   const jobs = factoryJobs(ctx, now);
+  const hasKey = ctx.live?.hasKey();
   const sent = coordReady(ctx) ? outbox(ctx.store) : [];
   const box = currentBox(ctx);
   const { merges, outages, billing } = mergeViews(ctx);
@@ -1054,7 +1183,8 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     ...(remote && { remote }),
     ...(installBehind(installFreshness) && { install: installFreshness, selfUpdateEnabled: Boolean(ctx.config.selfUpdate?.enabled) }),
     github: githubStatus(ctx.store, now),
-    ...(ctx.config.distributed && { machines: readMachines(ctx.store) ?? [], linesAway: linesAway(ctx) }),
+    ...(ctx.config.distributed && { machines: factoryMachines(ctx), linesAway: linesAway(ctx) }),
+    ...(ctx.config.distributed && hasKey !== undefined && { panels: { key: hasKey } }),
     ...(failoverWarnings.length && { failoverWarnings }),
     ...(jobs && { jobs }),
     ...(sent.length && { sent }),

@@ -6,14 +6,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { factoryStatus, factoryView, jobElsewhere, jobText, requestsView, requestWork, type FactoryContext } from "../src/app.js";
-import { coordPass, PROBE_KEY } from "../src/coord/pass.js";
-import { claimJob, claimRef, MAX_STATUS_ITEMS, memoryCoord, readStatusRecord, releaseJob, statusRef, type StatusJob, type StatusRecord } from "../src/coord/protocol.js";
+import { coordPass, PROBE_KEY, readMachines } from "../src/coord/pass.js";
+import { claimJob, claimRef, machineRef, MAX_STATUS_ITEMS, MAX_STATUS_REASON, memoryCoord, readStatusRecord, releaseJob, statusRef, type StatusJob, type StatusRecord } from "../src/coord/protocol.js";
 import { STATUS_KEY } from "../src/coord/status.js";
 import { formatStatus } from "../src/format.js";
 import { askOwner, endedOn } from "../src/line/finish.js";
 import { machineIdentity } from "../src/machine.js";
 import { createZeroMcpServer } from "../src/mcp/server.js";
-import { overviewPage, requestsPage } from "../src/panel/html.js";
+import { factoryJobPage, overviewPage, requestsPage } from "../src/panel/html.js";
 import { panelKey, sessionFor } from "../src/panel/key.js";
 import { createPanelServer } from "../src/panel/server.js";
 import { cleanup, gitRepo, testFactory, validSpec } from "./helpers.js";
@@ -138,6 +138,78 @@ describe("publishing the status", () => {
     expect(own.proposals[0]!.id).toBe(proposal.id);
   });
 
+  it("tells why a job ended, its pull request and its cost, with no path or token in the reason", async () => {
+    const coord = memoryCoord();
+    const a = factory("pc-a");
+    const repo = a.config.lines[0]!.repo;
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    const failed = requestWork(a, { text: "Falla" }).job;
+    // The token sits where the cut falls: cutting first would leave half of it.
+    a.store.updateJob(failed.id, { costUsd: 1.23456 });
+    a.store.finishJob(failed.id, "failed", { reason: `No pasó en ${repo}/src/x.ts con ${token}\u001b[31m ${"z".repeat(3000)}` });
+    const cut = requestWork(a, { text: "Cortado" }).job;
+    a.store.finishJob(cut.id, "failed", { reason: `${"y".repeat(1990)} ${token}` });
+    const done = requestWork(a, { text: "Entregado" }).job;
+    a.store.updateJob(done.id, { delivery: { branch: "zero/x", mode: "pull-request", url: "https://github.com/me/tienda/pull/7" } as never });
+    a.store.finishJob(done.id, "delivered");
+    const odd = requestWork(a, { text: "Otra entrega" }).job;
+    a.store.updateJob(odd.id, { delivery: { branch: "zero/y", mode: "pull-request", url: "https://git.example.com/me/tienda/7" } as never });
+    a.store.finishJob(odd.id, "delivered");
+    const queued = requestWork(a, { text: "Nuevo" }).job;
+    await pass(a, coord);
+
+    const data = coord.refs.get(statusRef(me(a).id))!.data;
+    for (const hidden of [repo, JSON.stringify(repo).slice(1, -1), repo.replaceAll("\\", "/"), token.slice(0, 8), "\\u001b"]) expect(data).not.toContain(hidden);
+    const by = (id: string) => published(a, coord).jobs.find((j) => j.id === id)!;
+    expect(by(failed.id)).toMatchObject({ status: "failed", costUsd: 1.23, reason: expect.stringContaining("src/x.ts") });
+    expect(by(failed.id).reason).toHaveLength(MAX_STATUS_REASON);
+    expect(by(cut.id).reason!.length).toBeLessThanOrEqual(MAX_STATUS_REASON);
+    expect(by(done.id).pullRequest).toBe("https://github.com/me/tienda/pull/7");
+    expect(by(odd.id)).not.toHaveProperty("pullRequest");
+    for (const field of ["reason", "pullRequest", "costUsd"]) expect(by(queued.id)).not.toHaveProperty(field);
+  });
+
+  it("does not take a record whose reason, pull request or cost is not one", async () => {
+    const coord = memoryCoord();
+    const b = factory("pc-b");
+    const bad: Partial<Record<keyof StatusJob, unknown>>[] = [
+      { pullRequest: "javascript:alert('https://github.com/me/x/pull/1')" },
+      { pullRequest: "https://example.com/github.com/me/x/pull/1" },
+      { pullRequest: "https://github.com/me/x/pull/1\"><script>" },
+      { pullRequest: "https://github.com/me/x/issues/1" },
+      { pullRequest: 1 },
+      { reason: "z".repeat(MAX_STATUS_REASON + 1) },
+      { reason: "\u001b[2J" },
+      { costUsd: -1 },
+      { costUsd: "1" },
+    ];
+    bad.forEach((over, i) => put(coord, statusRef(`mala${i}`), record({ id: `mala${i}`, jobs: [{ ...statusJob({ id: `t${i}` }), ...over } as StatusJob] })));
+    const good = statusJob({ status: "failed", reason: "Falló\nverify", pullRequest: "https://github.com/me/x/pull/1", costUsd: 0.5 });
+    put(coord, statusRef("buena"), record({ id: "buena", jobs: [good] }));
+    // A machine on the previous version tells none of them.
+    put(coord, statusRef("vieja"), record({ id: "vieja", jobs: [statusJob({ id: "viejo", title: "Sin campos" })] }));
+    await pass(b, coord);
+    expect((JSON.parse(b.store.getKv(STATUS_KEY)!) as { records: StatusRecord[] }).records).toEqual([record({ id: "buena", jobs: [good] }), record({ id: "vieja", jobs: [statusJob({ id: "viejo", title: "Sin campos" })] })]);
+    const old = jobText(b, "viejo");
+    expect(old).not.toMatch(/Motivo|Pull request|Costo/);
+    expect(factoryJobPage(jobElsewhere(b, "viejo")!, "n")).not.toMatch(/Motivo|Pull request|costo/i);
+  });
+
+  it("announces the panel's address in the heartbeat, and the others keep it", async () => {
+    const coord = memoryCoord();
+    const panelUrl = "http://pc-a.mi-red.ts.net:4848";
+    const a = factory("pc-a", { distributed: { repository: REPOSITORY, machine: "pc-a", panelUrl } });
+    const b = factory("pc-b");
+    await pass(a, coord);
+    await pass(b, coord);
+    expect(readMachines(b.store)!.map((m) => [m.name, m.panelUrl])).toEqual([["pc-a", panelUrl], ["pc-b", undefined]]);
+    expect(coord.refs.get(machineRef(me(b).id))!.data).not.toContain("panelUrl");
+    const beat = JSON.parse(coord.refs.get(machineRef(me(a).id))!.data) as object;
+    put(coord, machineRef(me(a).id), { ...beat, panelUrl: "http://169.254.169.254" });
+    await pass(b, coord);
+    expect(readMachines(b.store)!.map((m) => [m.name, m.panelUrl])).toEqual([["pc-a", undefined], ["pc-b", undefined]]);
+  });
+
   it("does nothing while the probe has not passed, nor without distributed", async () => {
     const coord = memoryCoord();
     const a = factory("pc-a");
@@ -245,6 +317,31 @@ describe("the view of the whole factory", () => {
     await pass(b, coord);
     expect(b.store.getJob(job.id)).toBeUndefined();
     expect(block(text(b), "En cola")).toBe(`- ${job.id} · tienda · Solo en A · en pc-a`);
+  });
+
+  it("shows why the others' jobs ended, their pull request and their cost, escaped", async () => {
+    const coord = memoryCoord();
+    const a = factory("pc-a", { lines: [{ name: "tienda", repo: gitRepo() }] });
+    const b = factory("pc-b");
+    const { job } = requestWork(a, { text: "Solo en A" });
+    const url = "https://github.com/me/tienda/pull/7";
+    a.store.updateJob(job.id, { costUsd: 1.239, delivery: { branch: "zero/x", mode: "pull-request", url } as never });
+    a.store.finishJob(job.id, "failed", { reason: `Falló <img src=x>\n${"z".repeat(500)} fin` });
+    await pass(a, coord);
+    await pass(b, coord);
+    const detail = jobText(b, job.id);
+    expect(detail).toContain("Costo: $1.24");
+    expect(detail).toContain(`Pull request: ${url}`);
+    expect(detail).toContain("Motivo: Falló <img src=x>");
+    for (const html of [overviewPage(factoryStatus(b), ["demo"], "n"), factoryJobPage(jobElsewhere(b, job.id)!, "n")]) {
+      expect(html).toContain("Falló &lt;img src=x&gt;");
+      expect(html).not.toContain("<img src=x>");
+      expect(html).toContain(`href="${url}"`);
+      expect(html).toContain("costo $1.24");
+    }
+    // The list has the start of the reason; the job's page, all of it.
+    expect(overviewPage(factoryStatus(b), ["demo"], "n")).not.toContain("zz fin");
+    expect(factoryJobPage(jobElsewhere(b, job.id)!, "n")).toContain("zz fin");
   });
 
   it("marks the jobs of a machine whose lease is over", async () => {

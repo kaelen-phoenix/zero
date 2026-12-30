@@ -2,6 +2,7 @@ import { LINE_PLATFORMS, type LineConfig } from "../config.js";
 import type { QuotaWindow } from "../engines/index.js";
 import type { MachineCapabilities, MachineIdentity } from "../machine.js";
 import { isPriority, type JobPriority } from "../priority.js";
+import { isPrivateUrl } from "../private-url.js";
 import { findSecret } from "../secrets.js";
 import type { JobStatus, Question } from "../state/store.js";
 
@@ -85,6 +86,8 @@ export interface MachineRecord {
   jobs: string[];
   /** Whether this machine can run each station of a list, by `<package>/<station>`; absent from machines that do not publish it. */
   stations?: Record<string, StationReadiness>;
+  /** Where its panel answers the other machines, always private (`isPrivateUrl`); absent when it announces none. */
+  panelUrl?: string;
 }
 
 /** What a machine of a station's list publishes about running it: ready, or what it lacks (a secret's name, `--permitir-codigo`, the package). */
@@ -147,8 +150,8 @@ const readMachine = (ref: CoordRef | undefined): MachineRecord | undefined => {
   // Strict on what leases and readiness say: anything but `true` is a machine that does not understand them.
   const { leases, ...caps } = v.capabilities;
   const stations = readReadiness((v as { stations?: unknown }).stations);
-  const { stations: _raw, ...rest } = v;
-  return { ...rest, capabilities: { ...caps, ...(leases === true && { leases: true as const }) }, ...(stations && { stations }) };
+  const { stations: _raw, panelUrl, ...rest } = v;
+  return { ...rest, capabilities: { ...caps, ...(leases === true && { leases: true as const }) }, ...(stations && { stations }), ...(isPrivateUrl(panelUrl) && { panelUrl }) };
 };
 
 function within(at: string, now: Date, leaseMinutes: number): boolean {
@@ -463,6 +466,12 @@ export interface StatusJob {
   finishedAt?: string;
   /** Only while it waits. */
   question?: Pick<Question, "kind" | "text" | "askedAt" | "expiresAt" | "onTimeout">;
+  /** Why it failed, stopped or waits; up to MAX_STATUS_REASON characters in a record. */
+  reason?: string;
+  /** Its GitHub pull request, as `STATUS_PULL_REQUEST`. */
+  pullRequest?: string;
+  /** What it cost so far, to the cent; absent under half a cent and from machines on an older version. */
+  costUsd?: number;
 }
 
 /** A scout proposal that waits to be decided on its machine. */
@@ -488,6 +497,9 @@ export interface StatusRecord {
 export const MAX_STATUS_ITEMS = 1000;
 export const MAX_STATUS_TITLE = 300;
 export const MAX_STATUS_TEXT = 20_000;
+export const MAX_STATUS_REASON = 2000;
+/** The whole address, unlike `pullRequestOf`: it becomes a link on another machine's panel. */
+export const STATUS_PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,100}\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,10}$/;
 
 const JOB_STATUSES: readonly JobStatus[] = ["queued", "running", "waiting", "delivered", "failed", "stopped"];
 const QUESTION_KINDS: readonly Question["kind"][] = ["spec-ready", "before-integrate", "protected-path", "budget-exceeded", "integration-blocked", "egress-suspicious"];
@@ -519,7 +531,10 @@ export function statusJob(value: unknown): StatusJob | undefined {
     isPriority(v.priority) &&
     isTime(v.createdAt) &&
     (v.finishedAt === undefined || isTime(v.finishedAt)) &&
-    (v.question === undefined || (v.status === "waiting" && isAsked(v.question)));
+    (v.question === undefined || (v.status === "waiting" && isAsked(v.question))) &&
+    (v.reason === undefined || (isText(v.reason) && v.reason.length <= MAX_STATUS_REASON)) &&
+    (v.pullRequest === undefined || (typeof v.pullRequest === "string" && STATUS_PULL_REQUEST.test(v.pullRequest))) &&
+    (v.costUsd === undefined || isUsd(v.costUsd));
   if (!valid) return undefined;
   const { stage, question } = v;
   return {
@@ -534,6 +549,9 @@ export function statusJob(value: unknown): StatusJob | undefined {
     createdAt: v.createdAt,
     ...(v.finishedAt !== undefined && { finishedAt: v.finishedAt }),
     ...(question && { question: { kind: question.kind, text: question.text, askedAt: question.askedAt, expiresAt: question.expiresAt, onTimeout: question.onTimeout } }),
+    ...(v.reason !== undefined && { reason: v.reason }),
+    ...(v.pullRequest !== undefined && { pullRequest: v.pullRequest }),
+    ...(v.costUsd !== undefined && { costUsd: v.costUsd }),
   };
 }
 
@@ -664,7 +682,7 @@ export async function probeCoord(api: CoordApi, id: string): Promise<ProbeResult
 }
 
 /** Writes this machine's heartbeat: public fields only. */
-export async function heartbeat(api: CoordApi, machine: MachineIdentity, capabilities: MachineCapabilities, jobs: string[], now: Date, stations?: Record<string, StationReadiness>): Promise<MachineRecord> {
+export async function heartbeat(api: CoordApi, machine: MachineIdentity, capabilities: MachineCapabilities, jobs: string[], now: Date, stations?: Record<string, StationReadiness>, panelUrl?: string): Promise<MachineRecord> {
   const record: MachineRecord = {
     id: machine.id,
     name: machine.name,
@@ -672,6 +690,7 @@ export async function heartbeat(api: CoordApi, machine: MachineIdentity, capabil
     capabilities: { platform: capabilities.platform, box: capabilities.box, engines: [...capabilities.engines], ...(capabilities.leases && { leases: true as const }) },
     jobs: [...jobs],
     ...(stations && Object.keys(stations).length && { stations }),
+    ...(panelUrl && { panelUrl }),
   };
   await api.write(machineRef(machine.id), JSON.stringify(record));
   return record;

@@ -15,6 +15,27 @@ export function rotatePanelKey(secrets: SecretStore): string {
   return key;
 }
 
+/** What the machines of a distributed factory prove to each other, never the panel's key: the person in charge loads the same one on each. */
+export const FACTORY_KEY = "ZERO_FACTORY_KEY";
+const MIN_FACTORY_KEY = 32;
+
+/** The factory's key, from the secret store only; one too short to sign with counts as absent. */
+export function factoryKey(secrets: SecretStore): string | undefined {
+  const key = secrets.fromStore(FACTORY_KEY);
+  return key && key.length >= MIN_FACTORY_KEY ? key : undefined;
+}
+
+/** The factory's key, created when there is none. An existing one stays: a new one would cut this machine off from the others. */
+export function createFactoryKey(secrets: SecretStore): { key: string; created: boolean } {
+  // A store that cannot be read right now looks empty: say so instead of writing over its key.
+  secrets.check();
+  const existing = factoryKey(secrets);
+  if (existing) return { key: existing, created: false };
+  const key = randomBytes(32).toString("base64url");
+  secrets.set(FACTORY_KEY, key);
+  return { key, created: true };
+}
+
 /** The key travels in the fragment, which browsers never send to the server (or to a tunnel in between). */
 export const panelLink = (base: string, key: string) => `${base.replace(/\/$/, "")}/#k=${key}`;
 

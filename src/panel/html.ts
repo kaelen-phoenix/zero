@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
-import { REQUEST_TYPES, RESEARCH_TOPIC_CHARS, type AgentGuide, type EgressReport, type FactoryGuide, type FactoryJob, type FactoryProposal, type FactoryStatus, type JobMachine, type LineRow, type LineStation, type MonitorPeriod, type MonitorView, type PackageList, type PackageTabLink, type PackageTabView, type ProductionLine, type ProposalLine, type ProposalStage, type ProposalView, type RemoteChatView, type RequestFilter, type RequestsView, type ResearchLine, type ResearchOnDemand, type StationState, type StationView } from "../app.js";
+import { actionProblem, REQUEST_TYPES, RESEARCH_TOPIC_CHARS, type AgentGuide, type EgressReport, type FactoryGuide, type FactoryJob, type FactoryMachine, type FactoryProposal, type FactoryStatus, type JobMachine, type LineRow, type LineStation, type MonitorPeriod, type MonitorView, type PackageList, type PackageTabLink, type PackageTabView, type ProductionLine, type ProposalLine, type ProposalStage, type ProposalView, type RemoteChatView, type RequestFilter, type RequestsView, type ResearchLine, type ResearchOnDemand, type StationState, type StationView } from "../app.js";
 import type { CatalogAddPlan, ProjectPlan, ProjectResult } from "../app.js";
 import type { CatalogEntry } from "../catalog.js";
 import type { Autonomy, StationName } from "../config.js";
 import { keepAwakeLines } from "../keep-awake.js";
-import { billingLine, failoverText, budgetLine, credentialLines, deployText, installAdvice, installLine, jamLine, lineAwayLine, machineLine, trainLine, bytes, describeFactoryJob, describeJobStatus, describeResearchRun, describeStationRun, packageByHandLine, packageInstalled, packageNews, describeUnjamRun, jobCost, jobName, jobOrigin, machineNote, onDemandState, outageLine, planSummary, recentJobs, researchPendingText, resetTime, selfUpdateLines, sentLine, STATUS_TEXT, unjamPendingText } from "../format.js";
+import { billingLine, failoverText, budgetLine, credentialLines, deployText, installAdvice, installLine, jamLine, lineAwayLine, linkText, machineLine, trainLine, bytes, describeFactoryJob, describeJobStatus, describeResearchRun, describeStationRun, packageByHandLine, packageInstalled, packageNews, describeUnjamRun, jobCost, jobName, jobOrigin, machineNote, onDemandState, outageLine, planSummary, recentJobs, researchPendingText, resetTime, selfUpdateLines, sentLine, STATUS_TEXT, unjamPendingText } from "../format.js";
 import { pullRequestOf, type MergeState } from "../line/automerge.js";
 import { discardRefusal } from "../line/discard.js";
 import { describeDelivery } from "../line/finish.js";
 import type { ResearchRunRecord } from "../line/research.js";
 import { bars, gauge, lineChart } from "./charts.js";
+import { FACTORY_KEY } from "./key.js";
+import type { PeerJob, PeerResult } from "./peer.js";
 import type { PolicyEvent } from "../line/policy.js";
 import type { ConnectedClient } from "../mcp/oauth.js";
 import { safeUrl } from "../package-tabs.js";
@@ -70,6 +72,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:var(--code-bg); bo
 form { margin:8px 0 0; } form.inline { display:inline; }
 button { font:inherit; font-weight:500; padding:8px 14px; border-radius:8px; border:1px solid var(--rule); background:var(--surface); color:var(--fg); cursor:pointer; margin:4px 6px 0 0; }
 button:hover { border-color:var(--muted); }
+button:disabled { opacity:.5; cursor:not-allowed; }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); } button.danger { border-color:var(--bad); color:var(--bad); }
 textarea, input, select { font:inherit; width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--rule); background:var(--bg); color:var(--fg); }
 textarea { min-height:90px; } input.check { width:auto; } label { display:block; margin:8px 0 4px; font-size:.92rem; color:var(--muted); }
@@ -333,14 +336,22 @@ const CHIP_TEXT: Record<JobStatus, string> = { queued: "en cola", running: "trab
 const chip = (status: JobStatus) => `<span class="chip" data-status="${status}">${CHIP_TEXT[status]}</span>`;
 
 /** Where a job is, only with other machines in the factory. */
-const onMachine = (m?: JobMachine) => (m ? (m.alive ? esc(machineNote(m)) : `<span class="bad">${esc(machineNote(m))}</span>`) : "");
+const onMachine = (m?: JobMachine) => (m ? (m.alive && m.link?.state !== "offline" ? esc(machineNote(m)) : `<span class="bad">${esc(machineNote(m))}</span>`) : "");
+
+/** The pull request and the cost another machine tells of its job, when it does. */
+const awayFacts = (j: FactoryJob) =>
+  `${j.pullRequest ? ` · <a href="${esc(j.pullRequest)}">${esc(j.pullRequest)}</a>` : ""}${j.costUsd === undefined ? "" : ` · costo ${usd(j.costUsd)}`}`;
+
+/** How much of a reason a list shows; the job's page has all of it. */
+const AWAY_REASON = 200;
+const awayReason = (reason: string) => (reason.length > AWAY_REASON ? `${reason.slice(0, AWAY_REASON)}…` : reason);
 
 /** A job another machine has: its texts come from that machine. */
 const awayLine = (j: FactoryJob) =>
-  `<li><div class="top"><a class="job" href="/job/${esc(j.id)}"><b>${esc(j.title)}</b></a>${chip(j.status)}</div><span class="muted">${esc(j.id)} · ${esc(j.line)} · ${esc(describeFactoryJob(j))}${onMachine(j.machine)}</span></li>`;
+  `<li><div class="top"><a class="job" href="/job/${esc(j.id)}"><b>${esc(j.title)}</b></a>${chip(j.status)}</div><span class="muted">${esc(j.id)} · ${esc(j.line)} · ${esc(describeFactoryJob(j))}${awayFacts(j)}${onMachine(j.machine)}</span>${j.reason ? `<br><span class="muted">Motivo: ${esc(awayReason(j.reason))}</span>` : ""}</li>`;
 
 /** Where an answer goes, or what was already sent from here. */
-const awayNote = (m: JobMachine, note?: string) => `<p class="muted">${note ? `Desde esta máquina: ${esc(note)}.` : `Tu respuesta se entrega en la máquina ${esc(m.name)}${m.alive ? "" : " cuando vuelva"}.`}</p>`;
+const awayNote = (m: JobMachine, note?: string) => `<p class="muted">${note ? `Desde esta máquina: ${esc(note)}.` : `Tu respuesta se entrega en la máquina ${esc(m.name)}${m.alive && m.link?.state !== "offline" ? "" : " cuando vuelva"}.`}</p>`;
 
 /** The question of a job another machine has, with its answer unless one was already sent. */
 const awayQuestion = (j: FactoryJob) =>
@@ -352,8 +363,11 @@ const awayQuestion = (j: FactoryJob) =>
 const jobLine = (j: Job, machine?: JobMachine) =>
   `<li><div class="top"><a class="job" href="/job/${esc(j.id)}"><b>${esc(jobName(j))}</b></a>${chip(j.status)}</div><span class="muted">${esc(j.id)} · ${esc(j.line)}${jobOrigin(j) ? ` · ${esc(jobOrigin(j))}` : ""} · ${esc(describeJobStatus(j))}${j.delivery ? ` · ${esc(describeDelivery(j.delivery))}` : ""}${onMachine(machine)}</span></li>`;
 
-const answerForms = (j: Pick<Job, "id">) =>
-  `<form method="post" action="/job/${esc(j.id)}/answer"><label for="n-${esc(j.id)}">Nota (opcional)</label><input id="n-${esc(j.id)}" type="text" name="note">
+/** Ties an answer to the question the page shows, in case it changes before the button is pressed. */
+const askedField = (question?: { askedAt: string } | null) => (question ? `<input type="hidden" name="askedAt" value="${esc(question.askedAt)}">` : "");
+
+const answerForms = (j: Pick<FactoryJob | Job, "id" | "question">) =>
+  `<form method="post" action="/job/${esc(j.id)}/answer">${askedField(j.question)}<label for="n-${esc(j.id)}">Nota (opcional)</label><input id="n-${esc(j.id)}" type="text" name="note">
 <button class="primary" name="decision" value="approve">Aprobar</button><button class="danger" name="decision" value="reject">Rechazar</button></form>`;
 
 /** The budget tile: the most used subscription window, or the day's spend against its cap. */
@@ -407,6 +421,22 @@ function linesCard(s: FactoryStatus, own: string[]): string {
   return `<div class="card"><h2>Líneas</h2><p class="muted">Una línea en pausa no empieza trabajos nuevos ni funde sus pull requests; los pedidos esperan en la cola.</p><ul>${own.map(row).join("")}</ul></div>`;
 }
 
+/** A machine and, where the panel connects with the others, how it reaches that one. */
+function machineRow(m: FactoryMachine, panels: FactoryStatus["panels"]): string {
+  const text = `${machineLine(m)}${m.link ? ` · ${linkText(m.link)}` : panels && !m.panelUrl ? " · sin dirección de panel" : ""}`;
+  return `<li class="muted">${m.alive && m.link?.state !== "offline" ? esc(text) : `<span class="bad">${esc(text)}</span>`}</li>`;
+}
+
+/** What is missing to see every machine live, and how to look into it. */
+function connectionNotes(machines: FactoryMachine[], panels: FactoryStatus["panels"]): string {
+  if (!panels) return "";
+  return [
+    panels.key ? "" : `<p class="muted"><span class="bad">Falta la clave de la fábrica (${FACTORY_KEY}) en esta máquina, o tiene menos de 32 caracteres: las demás se ven con lo último que publicaron.</span> Creala con <code>zero panel fabrica clave</code> o cargá la de otra máquina con <code>zero secret set ${FACTORY_KEY}</code>.</p>`,
+    machines.some((m) => !m.panelUrl) ? `<p class="muted">Una máquina sin dirección de panel se ve desde las otras con lo último que publicó: configurá <code>distributed.panelUrl</code> en su archivo de la fábrica.</p>` : "",
+    machines.some((m) => m.link?.state === "offline") ? `<p class="muted">De una máquina sin conexión se muestra lo último que publicó. Para ver qué pasa: <code>zero panel fabrica</code>.</p>` : "",
+  ].join("");
+}
+
 /** `own` are this machine's lines, the ones it can pause; `lines` are also the ones a request may name elsewhere. */
 export function overviewPage(s: FactoryStatus, lines: string[], nonce: string, flash?: string, own: string[] = lines): string {
   const t = s.today;
@@ -448,7 +478,7 @@ ${keepAwakeLines(s.keepAwake).map((l) => `<p class="muted">${esc(l)}</p>`).join(
 ${s.install ? `<p class="muted"><span class="bad">${esc(installLine(s.install))}</span></p><p class="muted">${esc(installAdvice(s.install, s.selfUpdateEnabled))}</p>` : ""}
 ${s.outages.map((o) => `<p class="muted"><span class="bad">${esc(outageLine(o))}</span></p>`).join("")}
 ${s.billing.map((b) => `<p class="muted"><span class="bad">${esc(billingLine(b))}</span></p>`).join("")}
-${s.machines ? `<p class="muted">Máquinas:${s.machines.length ? "" : " todavía sin latidos"}</p>${s.machines.length ? `<ul>${s.machines.map((m) => `<li class="muted">${m.alive ? esc(machineLine(m)) : `<span class="bad">${esc(machineLine(m))}</span>`}</li>`).join("")}</ul>` : ""}` : ""}${s.linesAway?.length ? `<p class="muted">Líneas que no están en esta máquina:</p><ul>${s.linesAway.map((l) => `<li class="muted">${l.state === "failed" ? `<span class="bad">${esc(lineAwayLine(l))}</span>` : esc(lineAwayLine(l))}</li>`).join("")}</ul>` : ""}
+${s.machines ? `<p class="muted">Máquinas:${s.machines.length ? "" : " todavía sin latidos"}</p>${s.machines.length ? `<ul>${s.machines.map((m) => machineRow(m, s.panels)).join("")}</ul>` : ""}${connectionNotes(s.machines, s.panels)}` : ""}${s.linesAway?.length ? `<p class="muted">Líneas que no están en esta máquina:</p><ul>${s.linesAway.map((l) => `<li class="muted">${l.state === "failed" ? `<span class="bad">${esc(lineAwayLine(l))}</span>` : esc(lineAwayLine(l))}</li>`).join("")}</ul>` : ""}
 ${s.sent?.length ? `<p class="muted">Para otras máquinas:</p><ul>${s.sent.map((e) => `<li class="muted">${esc(sentLine(e))}</li>`).join("")}</ul>` : ""}${s.trains.map((t) => `<p class="muted">${esc(trainLine(t))}</p>`).join("")}${(s.remote?.lines ?? []).map((l) => `<p class="muted">${s.remote?.stuck && l.startsWith("Sesión remota") ? `<span class="bad">${esc(l)}</span>` : esc(l)}</p>`).join("")}
 ${s.jams.length ? `<p class="muted">Trabas:</p><ul>${s.jams.map((j) => `<li class="muted">${esc(jamLine(j))}</li>`).join("")}</ul>` : ""}
 ${s.selfUpdate ? selfUpdateLines(s.selfUpdate).map((l) => `<p class="muted">${l.bad ? `<span class="bad">${esc(l.text)}</span>` : esc(l.text)}</p>`).join("") : ""}${s.selfUpdate?.offer ? `<form method="post" action="/update"><button>Actualizar ahora</button></form>` : ""}
@@ -475,15 +505,29 @@ ${lines.length > 1 ? `<label for="line">Proyecto</label><select id="line" name="
   );
 }
 
-/** The page of a job another machine has: what that machine tells, and the answer to its question. */
-export function factoryJobPage(job: FactoryJob, nonce: string, flash?: string): string {
+/** Why the page of another machine's job has no trace. */
+function noTrace({ machine }: FactoryJob, detail?: PeerResult<PeerJob>): string {
+  const name = esc(machine.name);
+  if (detail && !detail.ok && detail.kind === "refused") return `<span class="bad">No se pudo traer la traza de la máquina ${name}:</span> ${esc(detail.reason)} Esto es lo último que se sabe del trabajo.`;
+  if (machine.link?.state === "offline") return `<span class="bad">No se pudo traer la traza: la máquina ${name} está sin conexión.</span> Esto es lo último que publicó.`;
+  return `La traza está en la máquina ${name}.`;
+}
+
+/** The page of a job another machine has: what that machine tells, in full when it gave the `detail`, the answer to its question and what else can be asked of it. */
+export function factoryJobPage(job: FactoryJob, nonce: string, flash?: string, detail?: PeerResult<PeerJob>): string {
+  const full = detail?.ok ? detail.result : undefined;
   return page(
     job.title,
     `<div class="card"><h1>${esc(job.title)}</h1>
-<p class="muted">${esc(job.id)} · línea ${esc(job.line)} · prioridad ${esc(job.priority)}${onMachine(job.machine)}</p>
+<p class="muted">${esc(job.id)} · línea ${esc(job.line)} · prioridad ${esc(job.priority)}${awayFacts(job)}${onMachine(job.machine)}</p>
 <p>${chip(job.status)} <b>${esc(describeFactoryJob(job))}</b></p>
+${full?.delivery ? `<p class="ok">Entrega: ${esc(full.delivery)}</p>` : ""}
+${job.reason ? `<h2>Motivo</h2><pre>${esc(job.reason)}</pre>` : ""}
 ${job.question ? `<h2>Pregunta para vos</h2>${awayQuestion(job)}` : ""}
-${job.note && !job.question ? `<p class="muted">Pedido desde esta máquina: ${esc(job.note)}.</p>` : `<p class="muted">La traza y la entrega están en la máquina ${esc(job.machine.name)}.</p>`}</div>`,
+${awayActions(job)}
+${job.note && !job.question ? `<p class="muted">Pedido desde esta máquina: ${esc(job.note)}.</p>` : full ? "" : `<p class="muted">${noTrace(job, detail)}</p>`}${full ? `
+<h2>Pedido</h2><pre>${esc(full.request)}</pre></div>
+<div class="card"><h2>Traza</h2><pre>${esc(full.trace)}</pre>` : ""}</div>`,
     { nonce, flash, refresh: !FINAL_STATUSES.includes(job.status) },
   );
 }
@@ -499,8 +543,26 @@ function discardable(job: Job, mergeStatus?: MergeState["status"]): boolean {
   return !discardRefusal(job) && (job.status !== "delivered" || (mergeable(job, mergeStatus) && !job.delivery?.commit));
 }
 
+const retryForm = (id: string) => `<form method="post" action="/job/${esc(id)}/retry"><button class="primary">Reintentar</button></form>`;
+const stopForm = (id: string) => `<form method="post" action="/job/${esc(id)}/stop"><button class="danger">Detener este trabajo</button></form>`;
+/** A button for what cannot be done now: with no form, there is nothing to send. */
+const offButton = (label: string) => `<button class="danger" disabled>${label}</button>`;
+
+/** What can be asked of the machine that has the job, which has the last word; disabled, saying why, while it is not connected. */
+function awayActions(job: FactoryJob): string {
+  const problem = actionProblem(job);
+  const discards = job.status === "failed" || job.status === "queued" || job.status === "waiting" || (job.status === "delivered" && job.pullRequest !== undefined);
+  const offered = [
+    ...(job.status === "failed" ? [{ label: "Reintentar", form: retryForm(job.id) }] : []),
+    ...(FINAL_STATUSES.includes(job.status) ? [] : [{ label: "Detener este trabajo", form: stopForm(job.id) }]),
+    ...(discards ? [{ label: "Descartar", form: discardForm(job) }] : []),
+  ];
+  if (!problem || !offered.length) return offered.map((o) => o.form).join("");
+  return `<p class="muted">${esc(problem)}</p>${offered.map((o) => offButton(o.label)).join("")}`;
+}
+
 /** Behind `<details>`, so a stray press on the page never discards a job. */
-const discardForm = (j: Job) =>
+const discardForm = (j: Pick<Job, "id">) =>
   `<details class="ins"><summary>Descartar este trabajo</summary><p class="muted">Queda detenido, se cierra su pull request abierto y se borra su rama. No se puede deshacer.</p>
 <form method="post" action="/job/${esc(j.id)}/discard"><label for="d-${esc(j.id)}">Motivo (opcional)</label><input id="d-${esc(j.id)}" type="text" name="motivo">
 <button class="danger">Descartar</button></form></details>`;
@@ -515,7 +577,8 @@ export function jobPage(job: Job, traceText: string, nonce: string, flash?: stri
 ${job.delivery ? `<p class="ok">Entrega: ${job.delivery.url ? `<a href="${esc(job.delivery.url)}">${esc(describeDelivery(job.delivery))}</a>` : esc(describeDelivery(job.delivery))}</p>` : ""}
 ${job.reason ? `<p>Motivo:</p><pre>${esc(job.reason)}</pre>` : ""}
 ${job.question ? `<h2>Pregunta para vos</h2><pre>${esc(job.question.text)}</pre>${answerForms(job)}` : ""}
-${!final ? `<form method="post" action="/job/${esc(job.id)}/stop"><button class="danger">Detener este trabajo</button></form>` : ""}
+${!final ? stopForm(job.id) : ""}
+${job.status === "failed" ? retryForm(job.id) : ""}
 ${mergeable(job, mergeStatus) ? `<form method="post" action="/job/${esc(job.id)}/merge"><button class="primary">Fundir</button></form>` : ""}
 ${discardable(job, mergeStatus) ? discardForm(job) : ""}
 <h2>Pedido</h2><pre>${esc(job.request)}</pre></div>
@@ -758,7 +821,7 @@ function requestRow({ job: j, machine, age }: RequestsView["rows"][number]): str
   const id = esc(j.id);
   const question =
     j.status === "waiting" && j.question
-      ? `<pre>${esc(j.question.text)}</pre><form method="post" action="/requests/${id}/answer"><label for="rn-${id}">Nota (opcional)</label><input id="rn-${id}" type="text" name="note">
+      ? `<pre>${esc(j.question.text)}</pre><form method="post" action="/requests/${id}/answer">${askedField(j.question)}<label for="rn-${id}">Nota (opcional)</label><input id="rn-${id}" type="text" name="note">
 <button class="primary" name="decision" value="approve">Aprobar</button><button class="danger" name="decision" value="reject">Rechazar</button></form>`
       : "";
   const halt = FINAL_STATUSES.includes(j.status) ? "" : `<form method="post" action="/requests/${id}/stop"><button class="danger">Frenar</button></form>`;
@@ -770,9 +833,11 @@ function requestRow({ job: j, machine, age }: RequestsView["rows"][number]): str
 /** One job of the list that another machine has. */
 function awayRow({ job: j, age }: RequestsView["away"][number]): string {
   const id = esc(j.id);
+  const problem = actionProblem(j);
+  const halt = FINAL_STATUSES.includes(j.status) ? "" : problem ? `<p class="muted">${esc(problem)}</p>${offButton("Frenar")}` : `<form method="post" action="/requests/${id}/stop"><button class="danger">Frenar</button></form>`;
   return `<div class="card" id="request-${id}"><h3><a class="job" href="/job/${id}">${esc(j.title)}</a></h3>
 <p class="muted">${id} · ${esc(j.line)} · ${esc(describeFactoryJob(j))} · ${esc(age)}${onMachine(j.machine)}</p>
-<p><a href="/job/${id}">Ver detalle</a></p>${awayQuestion(j)}</div>`;
+<p><a href="/job/${id}">Ver detalle</a></p>${awayQuestion(j)}${halt}</div>`;
 }
 
 /** The "Pedidos" section: a typed request form, then every request with filters and per-request actions. */
@@ -851,10 +916,10 @@ export function projectResultPage(r: ProjectResult, nonce: string): string {
 }
 
 /** The step before stopping a job from the list: the owner confirms it. */
-export function confirmStopPage(j: Job, nonce: string): string {
+export function confirmStopPage(j: { id: string; line: string; title: string }, nonce: string): string {
   return page(
     "Confirmar",
-    `<div class="card"><h1>¿Frenar «${esc(jobName(j))}»?</h1><p>El trabajo ${esc(j.id)} de la línea ${esc(j.line)} se detiene y no sigue.</p>
+    `<div class="card"><h1>¿Frenar «${esc(j.title)}»?</h1><p>El trabajo ${esc(j.id)} de la línea ${esc(j.line)} se detiene y no sigue.</p>
 <form method="post" action="/requests/${esc(j.id)}/stop"><input type="hidden" name="confirm" value="1"><button class="danger">Sí, frenarlo</button></form>
 <p><a href="/requests">Cancelar</a></p></div>`,
     { nonce, active: "/requests" },

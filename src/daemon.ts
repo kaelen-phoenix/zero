@@ -10,7 +10,7 @@ import { syncAutostart, type AutostartResult } from "./autostart.js";
 import { checkInstall } from "./install-freshness.js";
 import { githubCoord } from "./coord/github.js";
 import { linesPass, type LineCloner } from "./coord/lines.js";
-import { coordPass, coordReady } from "./coord/pass.js";
+import { coordPass, coordReady, DECISIONS_READ_KEY } from "./coord/pass.js";
 import { remoteDaemonPark, remoteDaemonPass } from "./remote-session/pass.js";
 import { REMOTE_STATE_KEY, readRemoteState } from "./remote-session/supervisor.js";
 import type { RemoteClient } from "./remote-session/client.js";
@@ -462,10 +462,11 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       });
   };
 
+  const coordinated = () => !(opts.once && !opts.coord) && coordReady(ctx);
   // The protocol the runner relies on to take, check and release jobs: only with `distributed` and a passed probe of its repository, and in `once` runs only when injected.
   const protocol = (): CoordApi | undefined => {
     const distributed = ctx.config.distributed;
-    if (!distributed || (opts.once && !opts.coord) || !coordReady(ctx)) return undefined;
+    if (!distributed || !coordinated()) return undefined;
     return (opts.coord ?? realCoord(meter))(distributed.repository);
   };
   ctx.stationCoord = protocol;
@@ -816,7 +817,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         checkSelfUpdate();
       }
       await importSwitchResult(ctx);
-      await expireQuestions(ctx);
+      await expireQuestions(ctx, coordinated());
       await noticeQuestions(ctx, async (n) => {
         log.warn(n.text, { job: n.job.id, notice: n.kind });
         // The issue already hears of a new question from the intake pass: only the reminder is a new comment there.
@@ -1019,13 +1020,41 @@ export function ownerFirst(jobs: Job[], now: Date = new Date()): Job[] {
     .map((e) => e.job);
 }
 
-/** Questions nobody answered in time get their default answer. */
-async function expireQuestions(ctx: FactoryContext) {
+/** Expired questions held until the decisions are read: when the daemon first saw each one expired. */
+export const OVERDUE_KEY = "coord:overdue";
+const OVERDUE_MAX_MS = 60 * 60_000;
+
+/**
+ * Questions nobody answered in time get their default answer. With the
+ * coordination in use, only after a pass begun past the expiry has read what
+ * other machines decided, or 60 minutes after this daemon first saw it expired.
+ */
+async function expireQuestions(ctx: FactoryContext, coordinated: boolean) {
+  const { store } = ctx;
   const now = (ctx.now ?? (() => new Date()))().getTime();
-  for (const job of ctx.store.listJobs({ status: ["waiting"] })) {
+  const read = Date.parse(store.getKv(DECISIONS_READ_KEY) ?? "");
+  const raw = store.getKv(OVERDUE_KEY);
+  const seen = JSON.parse(raw ?? "{}") as Record<string, number>;
+  const held: Record<string, number> = {};
+  for (const job of store.listJobs({ status: ["waiting"] })) {
     const q = job.question;
     if (!q || Date.parse(q.expiresAt) > now) continue;
+    if (coordinated && !(read > Date.parse(q.expiresAt))) {
+      const key = `${job.id} ${q.askedAt}`;
+      const since = seen[key] ?? now;
+      if (now - since < OVERDUE_MAX_MS) {
+        held[key] = since;
+        continue;
+      }
+    }
+    // A decision of another machine may have come in while an earlier one of the list was being settled.
+    const current = store.getJob(job.id);
+    if (current?.status !== "waiting" || current.question?.askedAt !== q.askedAt) continue;
     log.info("question expired", { job: job.id, kind: q.kind, default: q.onTimeout });
-    await answerJob(ctx, job, q.onTimeout, "venció sin respuesta", { expired: true });
+    await answerJob(ctx, current, q.onTimeout, "venció sin respuesta", { expired: true });
   }
+  const next = Object.keys(held).length ? JSON.stringify(held) : undefined;
+  if (next === raw) return;
+  if (next) store.setKv(OVERDUE_KEY, next);
+  else store.deleteKv(OVERDUE_KEY);
 }

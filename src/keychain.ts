@@ -189,6 +189,11 @@ export class SecretStore {
     return this.fromBackend(name) !== undefined;
   }
 
+  /** The value the store itself holds, whatever the environment or a Docker secret says. */
+  fromStore(name: string): string | undefined {
+    return this.fromBackend(name);
+  }
+
   /** Throws, in the owner's words, when nothing could be stored right now. */
   check() {
     this.backend.check?.();

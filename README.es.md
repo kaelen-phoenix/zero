@@ -262,17 +262,77 @@ distributed:
   machine: cloud                 # opcional: el nombre de esta máquina; si falta, el del host
 ```
 
-- **Quién está.** Cada máquina deja ahí su latido cada `heartbeatSeconds` (60 por defecto) a través del medidor de la cuota de GitHub, sin GitHub Actions, y `zero status` y el panel muestran un bloque `Máquinas:`: cada máquina, `viva` o `caída` (sin latido dentro de `leaseMinutes`, 10 por defecto), su último latido y sus trabajos. Las máquinas nunca se conectan entre sí.
+- **Quién está.** Cada máquina deja ahí su latido cada `heartbeatSeconds` (60 por defecto) a través del medidor de la cuota de GitHub, sin GitHub Actions, y `zero status` y el panel muestran un bloque `Máquinas:`: cada máquina, `viva` o `caída` (sin latido dentro de `leaseMinutes`, 10 por defecto), su último latido y sus trabajos. Las máquinas se coordinan a través de ese repositorio; se conectan entre ellas solo si configurás [un solo panel para toda la fábrica](#un-solo-panel-para-toda-la-fábrica-tailscale).
 - **Una cola común.** Todas las máquinas toman trabajos de la misma cola, cada trabajo en una sola máquina a la vez, y solo los que pueden hacer (la caja y los motores que tienen). Si una se cae, otra retoma sus trabajos desde el último checkpoint subido; lo que no se subió se vuelve a hacer.
 - **Las líneas se clonan solas.** Cada máquina publica sus líneas con remoto de GitHub (nombre, repositorio, rama base, `setup`, `verify` e integración; nunca rutas, secretos ni el resto de su configuración), y las demás las clonan en `ZERO_HOME/lines` al unirse y cuando aparece una nueva, con las credenciales del propio git. Una línea que ya existe en una máquina nunca se cambia, y las líneas de paquetes no se comparten. Con `platforms` (`win32`, `darwin`, `linux`) una línea dice dónde se puede atender: una máquina de otra plataforma, o sin sus motores, no la clona, y `zero status` y el panel dicen por qué.
 - **Las líneas clonadas corren comandos.** Una línea clonada trae los comandos de `setup` y `verify` que esta máquina va a correr: quien puede escribir en el repositorio de coordinación puede agregar líneas. Que sea solo tuyo.
 - **Usá `integrate: pull-request` en las líneas compartidas.** Con `merge` o `branch`, el trabajo se entrega en el clon de la máquina que lo hizo, y las demás no lo ven.
 - **Un solo presupuesto.** Lo que gastan todas las máquinas cuenta contra los mismos límites (`usdPerDay`, `usdPerInitiative`, `usdPerJob`), y una suscripción tiene un solo cupo: un motor pausado en una máquina por su plan o por `reservePercent` se pausa en todas. Esto supone que todas usan la misma cuenta. Lo que gastaron las otras llega con hasta un latido de atraso, así que varias máquinas a la vez pueden pasarse un poco de un tope.
-- **Desde cualquiera.** El chat, la CLI y el panel de cualquier máquina muestran los trabajos de todas, con el nombre de la máquina, y desde ahí podés pedir trabajos (también para una línea que esa máquina no tiene), responder, aprobar y decidir propuestas. Lo que es para otra máquina sale con el próximo latido y se aplica con el de ella, no al instante; si está caída, cuando vuelva. Detener, descartar y fusionar un trabajo, y su traza, siguen siendo de la máquina que lo tiene.
+- **Desde cualquiera.** El chat, la CLI y el panel de cualquier máquina muestran los trabajos de todas, con el nombre de la máquina, y desde ahí podés pedir trabajos (también para una línea que esa máquina no tiene), responder, aprobar y decidir propuestas. Lo que es para otra máquina sale con el próximo latido y se aplica con el de ella, no al instante; si está caída, cuando vuelva. Con [los paneles conectados](#un-solo-panel-para-toda-la-fábrica-tailscale), el panel además muestra la traza de un trabajo de otra máquina y lo responde, reintenta, descarta o detiene en el momento. Desde la terminal y el chat eso, y fusionar desde cualquier lado, sigue siendo de la máquina que lo tiene.
 - **Paquetes.** No se copian entre máquinas, y sus estaciones se pueden fijar a una (ver [Paquetes de agentes](#paquetes-de-agentes)).
 - **Failover de estaciones.** La estación de un paquete puede listar varias máquinas y correr en la primera que está viva, y si se cae la toma otra (ver [Paquetes de agentes](#paquetes-de-agentes)).
 
 Sin `distributed`, una fábrica de una sola máquina funciona como siempre y no manda nada. Las razones y el protocolo están en `docs/adr/0007-fabrica-distribuida.md`.
+
+#### Un solo panel para toda la fábrica (Tailscale)
+
+El panel de cualquier máquina puede conectarse con los de las otras y mostrar en vivo toda la fábrica: el estado de cada trabajo, por qué falló, su pregunta, pull request, costo y traza. Desde ahí respondés, reintentás, descartás o detenés cualquier trabajo; lo hace la máquina que lo tiene, con las mismas validaciones que si lo pidieras ahí. Para eso las máquinas tienen que alcanzarse por una red privada. [Tailscale](https://tailscale.com) es una que no abre puertos; zero no instala Tailscale ni ningún otro programa, lo instalás vos.
+
+Hacé los pasos 1 a 6 en cada máquina.
+
+1. Instalá Tailscale desde https://tailscale.com/download, con tu propia cuenta. Pide administrador.
+2. Iniciá sesión, con la misma cuenta en todas las máquinas (en Linux, `tailscale` pide `sudo`):
+
+```sh
+tailscale up                   # abre el navegador, o muestra un link, para iniciar sesión
+tailscale status               # tus máquinas, con sus nombres y direcciones
+```
+
+3. En la página DNS de la consola de administración de Tailscale, revisá que MagicDNS esté activado. Le da a cada máquina un nombre como `pc-vieja.mi-red.ts.net`.
+4. Publicá el puerto local del panel, solo dentro de tu red privada. El panel sigue escuchando en `127.0.0.1`, y `--bg` lo deja publicado después de reiniciar:
+
+```sh
+tailscale serve --bg --http=4848 http://127.0.0.1:4848
+tailscale serve status         # muestra la dirección de esta máquina
+```
+
+No uses `tailscale funnel`: publica en toda internet. La dirección es `http`, y Tailscale cifra lo que viaja entre las máquinas.
+
+5. Escribí esa dirección, la propia de esta máquina, en su archivo de la fábrica:
+
+```yaml
+distributed:
+  repository: me/zero-coord
+  panelUrl: http://pc-vieja.mi-red.ts.net:4848   # solo la dirección: sin ruta, usuario ni contraseña
+```
+
+6. Cargá la misma clave de la fábrica en todas: creala en una, copiala a las demás y reiniciá cada fábrica:
+
+```sh
+zero panel fabrica clave               # en la primera máquina: crea la clave y la muestra
+zero secret set ZERO_FACTORY_KEY       # en cada una de las otras: la pide sin mostrarla
+zero shutdown                          # en cada una, para que lea la dirección nueva
+zero start
+```
+
+7. Después de uno o dos latidos, comprobá la conexión desde cualquiera:
+
+```sh
+zero panel fabrica             # cada otra máquina: conectada, sin dirección, sin respuesta o firma rechazada
+```
+
+8. Para entrar desde el celular, abrí el acceso remoto en una sola máquina, mejor una que esté siempre encendida. Desde ahí ves y manejás toda la fábrica: el navegador habla solo con esa máquina, y ella con las demás.
+
+```sh
+zero panel remote on           # solo en esa máquina
+```
+
+- **La clave de la fábrica.** No es la clave del link de tu panel. Vive en el almacén de secretos de cada máquina, firma cada pedido y cada respuesta, y nunca viaja ni va en el repositorio de coordinación. Quien la tenga puede actuar en todas las máquinas. Para cambiarla, cargá la nueva en todas: mientras tanto, las que no coinciden figuran sin conexión.
+- **Si una máquina no responde** (dormida, sin red), el panel la marca `sin conexión`, muestra lo último que publicó y sigue con las demás. Tus respuestas esperan en el repositorio de coordinación y se aplican cuando vuelva: una pregunta no vence hasta que esa máquina las haya leído (o haya pasado 60 minutos sin poder llegar a GitHub). Si nadie respondió, se aplica su respuesta por defecto. Reintentar, descartar y detener quedan deshabilitados hasta que se conecte.
+- **Si no se conecta.** Con la firma rechazada, revisá que la clave sea la misma y que los relojes estén en hora: con más de 5 minutos de diferencia no se aceptan. Sin respuesta, revisá `tailscale status`, `tailscale serve status` y que `panelUrl` sea exactamente la dirección publicada, con el puerto.
+- **Sin Tailscale.** `panelUrl` acepta cualquier dirección privada: una IP privada, un nombre sin puntos, o uno que termine en `.ts.net`, `.local` o `.internal`. Con `http` la firma impide cambios pero no oculta el contenido, así que usalo solo dentro de una red cifrada, no en una red local compartida.
+
+Una máquina sin `panelUrl` o sin la clave sigue como antes: sus trabajos se ven con su último latido, y las respuestas salen por el repositorio de coordinación. Las razones están en `docs/adr/0011-panel-entre-maquinas.md`.
 
 ### Máquina Linux en la nube
 
@@ -650,7 +710,7 @@ zero panel remote off          # lo cierra
 zero panel rotate              # clave nueva: los links anteriores dejan de servir
 ```
 
-- El panel escucha solo en tu PC (`127.0.0.1:4848`), salvo que cambies `panel.host`.
+- El panel escucha solo en tu PC (`127.0.0.1:4848`), salvo que cambies `panel.host`. Con varias máquinas, cualquier panel puede mostrar y manejar toda la fábrica (ver [Un solo panel para toda la fábrica](#un-solo-panel-para-toda-la-fábrica-tailscale)).
 - La clave viaja en el link después de `#`, así que el navegador no la envía en la dirección. Se canjea por una cookie de sesión.
 - La clave vive en el llavero del sistema (en Docker, en `secrets.enc`).
 - El acceso remoto usa `cloudflared` (Apache-2.0). zero lo descarga con tu permiso de sus releases oficiales y, en Windows, verifica la firma de Cloudflare.
@@ -1525,7 +1585,6 @@ Todo orquestador de IA parte del mismo supuesto: el código es el producto y los
 
 ## Próximas etapas
 
-- Red privada para el panel (Tailscale/Headscale)
 - Cortar envíos grandes a sitios no habituales
 - Servicio del sistema
 - API de plugins y especialistas

@@ -17,6 +17,9 @@ export const MACHINES_KEY = "coord:machines";
 /** The last probe of the coordination repository: {repository, at, ok, problem?}. */
 export const PROBE_KEY = "coord:probe";
 
+/** When the last pass that read and applied the decisions to the end began (ISO): what was decided before then is no longer waiting. */
+export const DECISIONS_READ_KEY = "coord:decisions-read";
+
 /** A failed probe is tried again at most this often. */
 export const PROBE_RETRY_MS = 60 * 60_000;
 
@@ -78,13 +81,14 @@ export async function coordPass(
   const machine = machineIdentity(ctx.store, ctx.config);
   await probeOnce(ctx, api, distributed.repository, machine.id, now);
   const jobs = ctx.store.listJobs({ status: ["running"] }).map((j) => j.id);
-  await heartbeat(api, machine, machineCapabilities(ctx.config, box), jobs, now, stationReadiness(ctx));
+  await heartbeat(api, machine, machineCapabilities(ctx.config, box), jobs, now, stationReadiness(ctx), distributed.panelUrl);
   const machines = await listMachines(api, now, distributed.leaseMinutes);
   ctx.store.setKv(MACHINES_KEY, JSON.stringify(machines));
   if (coordReady(ctx)) {
     await spendPass(ctx.store, api, machine, now);
     const claims = await queuePass(ctx, api, machine, box?.ready === true);
     const decisions = await decisionsPass(ctx, api, machine, claims);
+    ctx.store.setKv(DECISIONS_READ_KEY, now.toISOString());
     await statusPass(ctx, api, machine, claims, now);
     for (const name of decisions.attended) await api.delete(name);
     await outboxPass(ctx, api, machine, decisions.refs, now);

@@ -96,7 +96,7 @@ async function sendDecision(ctx: FactoryContext, api: CoordApi, machine: Machine
     if (now.getTime() - Date.parse(entry.at) > TOLD_MS) dropOutbox(ctx.store, entry);
     return;
   }
-  if (!stillWaits(ctx, record)) return save({ ...entry, state: "late" });
+  if (!stillWaits(ctx, entry)) return save({ ...entry, state: "late" });
   try {
     await api.create(name, JSON.stringify(record));
     save({ ...entry, state: "published" });
@@ -110,7 +110,10 @@ async function sendDecision(ctx: FactoryContext, api: CoordApi, machine: Machine
 }
 
 /** Whether the machine it goes to still waits for that very decision, as the view of the whole factory says. */
-function stillWaits(ctx: FactoryContext, { target, to }: DecisionRecord): boolean {
+function stillWaits(ctx: FactoryContext, { record: { target, to }, seen }: OutboxDecision): boolean {
+  // Its panel told it and it published nothing since: its status cannot deny it, and that machine checks it anyway.
+  const published = readStatus(ctx.store).records.find((r) => r.id === to)?.at;
+  if (seen && (!published || Date.parse(published) < Date.parse(seen))) return true;
   if ("proposal" in target) return proposalElsewhere(ctx, target.proposal)?.machine.id === to;
   const job = jobElsewhere(ctx, target.job);
   return job?.machine.id === to && job.question?.askedAt === target.askedAt;

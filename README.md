@@ -262,17 +262,77 @@ distributed:
   machine: cloud                 # optional: this machine's name; without it, the host's
 ```
 
-- **Who is there.** Each machine writes its heartbeat there every `heartbeatSeconds` (60 by default) through the GitHub quota meter, without GitHub Actions, and `zero status` and the panel show a `Máquinas:` block: each machine, `viva` or `caída` (no heartbeat within `leaseMinutes`, 10 by default), its last heartbeat and its jobs. The machines never connect to each other.
+- **Who is there.** Each machine writes its heartbeat there every `heartbeatSeconds` (60 by default) through the GitHub quota meter, without GitHub Actions, and `zero status` and the panel show a `Máquinas:` block: each machine, `viva` or `caída` (no heartbeat within `leaseMinutes`, 10 by default), its last heartbeat and its jobs. The machines coordinate through that repository; they connect to each other only if you set up [one panel for the whole factory](#one-panel-for-the-whole-factory-tailscale).
 - **A shared queue.** Every machine takes jobs from the same queue, each job on one machine at a time, and only those it can do (the box and the engines it has). If one goes down, another takes its jobs over from the last checkpoint pushed; what was not pushed is done again.
 - **Lines cloned on their own.** Each machine publishes its lines that have a GitHub remote (name, repository, base branch, `setup`, `verify` and integration; never paths, secrets or the rest of its configuration), and the others clone them into `ZERO_HOME/lines` when they join and whenever a new one appears, with git's own credentials. A line that already exists on a machine is never changed, and package lines are not shared. With `platforms` (`win32`, `darwin`, `linux`) a line says where it can be worked on: a machine with another platform, or without its engines, does not clone it, and `zero status` and the panel say why.
 - **Cloned lines run commands.** A cloned line brings the `setup` and `verify` commands that this machine will run: whoever can write in the coordination repository can add lines. Keep it yours alone.
 - **Use `integrate: pull-request` in shared lines.** With `merge` or `branch`, the work is delivered in the clone of the machine that did it, and the others do not see it.
 - **One budget.** What every machine spends counts against the same limits (`usdPerDay`, `usdPerInitiative`, `usdPerJob`), and a subscription has one quota: an engine paused on one machine by its plan or by `reservePercent` is paused on all. This assumes that they all use the same account. What the others spent arrives up to a heartbeat late, so several machines working at once can go a little over a cap.
-- **From any of them.** The chat, the CLI and the panel of any machine show the jobs of all, with the machine's name, and from there you can ask for work (also for a line that machine does not have), answer, approve, and decide proposals. What is for another machine goes out with the next heartbeat and is applied with that machine's, not at once; if it is down, when it comes back. Stopping, discarding and merging a job, and its trace, are still for the machine that has it.
+- **From any of them.** The chat, the CLI and the panel of any machine show the jobs of all, with the machine's name, and from there you can ask for work (also for a line that machine does not have), answer, approve, and decide proposals. What is for another machine goes out with the next heartbeat and is applied with that machine's, not at once; if it is down, when it comes back. With [the panels connected](#one-panel-for-the-whole-factory-tailscale), the panel also shows the trace of another machine's job and answers, retries, discards or stops it at once. From the terminal and the chat those, and merging from anywhere, are still for the machine that has it.
 - **Packages.** They are not copied between machines, and their stations can be pinned to one (see [Agent packages](#agent-packages)).
 - **Station failover.** A package's station can list several machines and run on the first one that is alive, with another taking it over if it goes down (see [Agent packages](#agent-packages)).
 
 Without `distributed`, a single-machine factory works as always and sends nothing. The reasons and the protocol are in `docs/adr/0007-fabrica-distribuida.md`.
+
+#### One panel for the whole factory (Tailscale)
+
+The panel of any machine can connect to the others' and show the whole factory live: the state of every job, why it failed, its question, pull request, cost and trace. From there you answer, retry, discard or stop any job; the machine that has it does it, with the same checks as if you had asked there. For that the machines have to reach each other over a private network. [Tailscale](https://tailscale.com) is one that opens no ports; zero does not install Tailscale or any other program, you do.
+
+Do steps 1 to 6 on every machine.
+
+1. Install Tailscale from https://tailscale.com/download, with your own account. It asks for administrator rights.
+2. Sign in, with the same account on every machine (on Linux, `tailscale` asks for `sudo`):
+
+```sh
+tailscale up                   # opens the browser, or shows a link, to sign in
+tailscale status               # your machines, with their names and addresses
+```
+
+3. In the DNS page of Tailscale's admin console, check that MagicDNS is on. It gives each machine a name like `pc-vieja.mi-red.ts.net`.
+4. Publish the panel's local port, only inside your private network. The panel keeps listening on `127.0.0.1`, and `--bg` keeps it published after a restart:
+
+```sh
+tailscale serve --bg --http=4848 http://127.0.0.1:4848
+tailscale serve status         # shows this machine's address
+```
+
+Do not use `tailscale funnel`: it publishes to the whole internet. The address is `http`, and Tailscale encrypts what travels between the machines.
+
+5. Write that address, this machine's own, in its factory file:
+
+```yaml
+distributed:
+  repository: me/zero-coord
+  panelUrl: http://pc-vieja.mi-red.ts.net:4848   # only the address: no path, user or password
+```
+
+6. Load the same factory key on all of them: create it on one, copy it to the others, and restart each factory:
+
+```sh
+zero panel fabrica clave               # on the first machine: creates the key and shows it
+zero secret set ZERO_FACTORY_KEY       # on each of the others: asks for it without showing it
+zero shutdown                          # on each one, to read the new address
+zero start
+```
+
+7. After a heartbeat or two, check the connection from any of them:
+
+```sh
+zero panel fabrica             # each other machine: connected, no address, no answer or signature rejected
+```
+
+8. To get in from your phone, open remote access only on one machine, ideally one that is always on. You see and handle the whole factory from there: the browser talks only to that machine, and that one to the others.
+
+```sh
+zero panel remote on           # only on that machine
+```
+
+- **The factory key.** It is not the key of your panel link. It lives in each machine's secret store, signs every request and answer, and never travels nor goes in the coordination repository. Whoever has it can act on every machine. To change it, load the new one on all: meanwhile, those that do not match show as not connected.
+- **If a machine does not answer** (asleep, no network), the panel marks it `sin conexión`, shows the last thing it published and goes on with the others. Your answers wait in the coordination repository and are applied when it comes back: a question does not expire until that machine has read them (or has tried for 60 minutes without reaching GitHub). If nobody answered, its default answer applies. Retrying, discarding and stopping stay disabled until it connects.
+- **If it does not connect.** With the signature rejected, check that the key is the same and that the clocks are right: more than 5 minutes apart, they do not accept each other. With no answer, check `tailscale status`, `tailscale serve status` and that `panelUrl` is exactly the published address, port included.
+- **Without Tailscale.** `panelUrl` takes any private address: a private IP, a name without dots, or one ending in `.ts.net`, `.local` or `.internal`. With `http` the signature prevents changes but does not hide the content, so use it only inside an encrypted network, not on a shared local one.
+
+A machine without `panelUrl` or without the key goes on as before: its jobs show with its last heartbeat, and answers go through the coordination repository. The reasons are in `docs/adr/0011-panel-entre-maquinas.md`.
 
 ### Linux machine in the cloud
 
@@ -651,7 +711,7 @@ zero panel remote off          # closes it
 zero panel rotate              # new key: previous links stop working
 ```
 
-- The panel only listens on your PC (`127.0.0.1:4848`), unless you change `panel.host`.
+- The panel only listens on your PC (`127.0.0.1:4848`), unless you change `panel.host`. With several machines, any panel can show and handle the whole factory (see [One panel for the whole factory](#one-panel-for-the-whole-factory-tailscale)).
 - The key travels in the link after `#`, so the browser does not send it in the address. It is exchanged for a session cookie.
 - The key lives in the system keychain (in Docker, in `secrets.enc`).
 - Remote access uses `cloudflared` (Apache-2.0). zero downloads it with your permission from its official releases and, on Windows, verifies Cloudflare's signature.
@@ -1526,7 +1586,6 @@ Every AI orchestrator starts from the same assumption: code is the product and a
 
 ## Next steps
 
-- Private network for the panel (Tailscale/Headscale)
 - Cutting large uploads to unusual sites
 - System service
 - Plugin and specialist API

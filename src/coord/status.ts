@@ -1,5 +1,6 @@
 import type { FactoryConfig } from "../config.js";
 import { jobName } from "../format.js";
+import { pullRequestOf } from "../line/automerge.js";
 import { endedElsewhere } from "../line/finish.js";
 import { scrubLocal } from "../line/research.js";
 import { jobStage } from "../line/spec.js";
@@ -7,7 +8,7 @@ import type { MachineIdentity } from "../machine.js";
 import { storedPriority } from "../priority.js";
 import { FINAL_STATUSES, type Job, type Store } from "../state/store.js";
 import { outbox } from "./outbox.js";
-import { CONTROL, MAX_STATUS_ITEMS, MAX_STATUS_TEXT, MAX_STATUS_TITLE, readStatusRecord, statusJob, statusProposal, statusRef, TEXT_CONTROL, type ClaimRecord, type CoordApi, type StatusJob, type StatusRecord } from "./protocol.js";
+import { CONTROL, MAX_STATUS_ITEMS, MAX_STATUS_REASON, MAX_STATUS_TEXT, MAX_STATUS_TITLE, readStatusRecord, STATUS_PULL_REQUEST, statusJob, statusProposal, statusRef, TEXT_CONTROL, type ClaimRecord, type CoordApi, type StatusJob, type StatusRecord } from "./protocol.js";
 
 /** What the other machines said of their jobs, and who holds them, as the last coordination pass read it. */
 export const STATUS_KEY = "coord:status";
@@ -30,10 +31,19 @@ interface StatusCtx {
 
 const order = (a: { id: string }, b: { id: string }): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+/** The address of a job's GitHub pull request, without whatever follows its number. */
+function deliveredPullRequest(job: Job): string | undefined {
+  const pr = job.delivery?.url ? pullRequestOf(job.delivery.url) : undefined;
+  const url = pr && `https://github.com/${pr.repository}/pull/${pr.number}`;
+  return url && STATUS_PULL_REQUEST.test(url) ? url : undefined;
+}
+
 /** A job as this machine shows it, with its texts as they are. */
 export function ownStatusJob(job: Job): StatusJob {
   const stage = FINAL_STATUSES.includes(job.status) ? undefined : jobStage(job);
   const question = job.status === "waiting" ? job.question : undefined;
+  const pullRequest = deliveredPullRequest(job);
+  const costUsd = Math.round(job.costUsd * 100) / 100;
   return {
     id: job.id,
     line: job.line,
@@ -46,29 +56,39 @@ export function ownStatusJob(job: Job): StatusJob {
     createdAt: job.createdAt,
     ...(job.finishedAt && { finishedAt: job.finishedAt }),
     ...(question && { question }),
+    ...(job.reason && { reason: job.reason }),
+    ...(pullRequest && { pullRequest }),
+    ...(costUsd > 0 && { costUsd }),
   };
+}
+
+/** Text fit for another machine: no local paths, no secrets and nothing a terminal obeys. Whole texts first, so a cut never leaves half a secret behind. */
+export function toldText(ctx: Omit<StatusCtx, "store">, line: string, value: string, max = MAX_STATUS_TEXT, control = TEXT_CONTROL): string {
+  const repos = [ctx.config.lines.find((l) => l.name === line)?.repo, ctx.home?.root].filter((r) => r !== undefined);
+  const shown = value.replace(/\r\n?/g, "\n").replace(control, " ");
+  return repos.reduce((out, repo) => scrubLocal(out, { repo }), shown).trim().slice(0, max);
+}
+
+const toldTitle = (ctx: StatusCtx, line: string, value: string) => toldText(ctx, line, value, MAX_STATUS_TITLE, CONTROL);
+
+/** A job as the other machines are told of it, with its texts clean; undefined when it does not fit a record. */
+export function toldJob(ctx: StatusCtx, job: Job): StatusJob | undefined {
+  const title = (value: string) => toldTitle(ctx, job.line, value);
+  const clean = ownStatusJob({ ...job, request: title(job.request), title: job.title && title(job.title) });
+  const { stage, question, reason: why, ...rest } = clean;
+  const reason = why && toldText(ctx, job.line, why, MAX_STATUS_REASON);
+  return statusJob({
+    ...rest,
+    title: clean.title || job.id,
+    ...(stage && { stage: { ...stage, title: title(stage.title) } }),
+    ...(question && { question: { ...question, text: toldText(ctx, job.line, question.text) } }),
+    ...(reason && { reason }),
+  });
 }
 
 /** What this machine tells the others: its jobs, but not those another machine finished, and the proposals that wait. */
 export function ownStatus(ctx: StatusCtx, id: string, now: Date): StatusRecord {
-  const { store, config } = ctx;
-  // No local paths, no secrets and nothing a terminal obeys. Whole texts first, so a cut never leaves half a secret behind.
-  const text = (line: string, value: string, control = TEXT_CONTROL, max = MAX_STATUS_TEXT): string => {
-    const repos = [config.lines.find((l) => l.name === line)?.repo, ctx.home?.root].filter((r) => r !== undefined);
-    const shown = value.replace(/\r\n?/g, "\n").replace(control, " ");
-    return repos.reduce((out, repo) => scrubLocal(out, { repo }), shown).trim().slice(0, max);
-  };
-  const title = (line: string, value: string) => text(line, value, CONTROL, MAX_STATUS_TITLE);
-  const told = (job: Job): StatusJob | undefined => {
-    const clean = ownStatusJob({ ...job, request: title(job.line, job.request), title: job.title && title(job.line, job.title) });
-    const { stage, question } = clean;
-    return statusJob({
-      ...clean,
-      title: clean.title || job.id,
-      ...(stage && { stage: { ...stage, title: title(job.line, stage.title) } }),
-      ...(question && { question: { ...question, text: text(job.line, question.text) } }),
-    });
-  };
+  const { store } = ctx;
   const listed = (status: Job["status"]) => store.listJobs({ status: [status], limit: -1 });
   const finished = store
     .finishedSince(new Date(now.getTime() - STATUS_DAYS * 86_400_000))
@@ -78,11 +98,11 @@ export function ownStatus(ctx: StatusCtx, id: string, now: Date): StatusRecord {
   return {
     id,
     at: now.toISOString(),
-    jobs: [...open, ...finished].map(told).filter((j) => j !== undefined).sort(order),
+    jobs: [...open, ...finished].map((j) => toldJob(ctx, j)).filter((j) => j !== undefined).sort(order),
     proposals: store
       .listProposals({ status: ["pending"] })
       .slice(-MAX_STATUS_ITEMS)
-      .map((p) => statusProposal({ ...p, title: title(p.line, p.title) || p.id, why: text(p.line, p.why), change: text(p.line, p.change) }))
+      .map((p) => statusProposal({ ...p, title: toldTitle(ctx, p.line, p.title) || p.id, why: toldText(ctx, p.line, p.why), change: toldText(ctx, p.line, p.change) }))
       .filter((p) => p !== undefined)
       .sort(order),
   };

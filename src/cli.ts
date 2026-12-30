@@ -17,13 +17,15 @@ import { archiveLine, removeLine, restoreLine } from "./line/archive.js";
 import { discardJob } from "./line/discard.js";
 import { gitCredential, githubToken } from "./line/integrate.js";
 import { runDaemon } from "./daemon.js";
-import { formatAdoptions, formatArchive, formatRemove, formatRestore, formatTrain, formatDiscard, formatDrill, formatEgress, formatGuestLog, formatGuests, formatInvitation, formatJob, formatMerge, formatPendingActions, formatProposalDecision, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
+import { formatAdoptions, formatArchive, formatConnection, formatRemove, formatRestore, formatTrain, formatDiscard, formatRetry, formatDrill, formatEgress, formatGuestLog, formatGuests, formatInvitation, formatJob, formatMerge, formatPendingActions, formatProposalDecision, formatProposals, formatRemoteChat, formatRequest, formatResearchNotes, formatAgents, formatCatalog, formatPackages, formatSkills, formatStatus, shutdownOutcome } from "./format.js";
 import { factoryHome } from "./home.js";
 import { addLine, initFactory } from "./init.js";
 import { pauseLine, resumeLine } from "./line-pause.js";
 import { install } from "./install.js";
 import { log } from "./log.js";
 import { serveStdio } from "./mcp/server.js";
+import { createFactoryKey, FACTORY_KEY } from "./panel/key.js";
+import { checkConnection } from "./panel/live.js";
 import { downloadCloudflared, downloadPlan, findCloudflared } from "./panel/tunnel.js";
 import { monthlyMarkdown } from "./report.js";
 import { factoryConfig } from "./packages.js";
@@ -113,6 +115,9 @@ Panel en el navegador:
   zero panel invitados           Invitados activos: qué ven y qué pueden pedir, desde cuándo, su último uso y su id
   zero panel revocar <nombre>    Corta el acceso de un invitado en el momento (también por su id)
   zero panel registro [<nombre>]   Qué hizo cada invitado, lo más nuevo primero (también por su id)
+  zero panel fabrica             Comprueba la conexión del panel con cada una de las otras máquinas de la fábrica
+  zero panel fabrica clave       Crea la clave con la que se conectan los paneles de una fábrica distribuida, o muestra la
+                                 que ya hay, para cargarla en las otras máquinas
 
 Fábrica:
   zero line add [ruta]           Agrega un repositorio como línea   [--name <nombre>]
@@ -402,8 +407,7 @@ async function main(argv: string[]): Promise<number> {
       }
       case "reintentar": {
         if (!rest[0]) throw new Error("Indicá el trabajo: zero reintentar <trabajo>");
-        const r = retryJob(ctx, rest[0]);
-        console.log(r.kind === "queued" ? `El trabajo ${r.job.id} volvió a la cola desde su checkpoint (${r.job.checkpoint}).` : `El trabajo ${r.job.id} tiene sus intentos de nuevo: la fábrica volverá a actualizar su pull request con la rama base.`);
+        console.log(formatRetry(retryJob(ctx, rest[0])));
         const started = await ensureDaemon(ctx);
         if (started) console.log("La fábrica estaba apagada: la encendí.");
         return 0;
@@ -635,6 +639,16 @@ async function main(argv: string[]): Promise<number> {
           const events = guestLog(ctx, arg);
           console.log(events ? formatGuestLog(events) : `Nunca hubo un invitado con el nombre o el id "${arg}".`);
           return events ? 0 : 1;
+        }
+        if (action === "fabrica" && !arg) {
+          console.log(formatConnection(await checkConnection(ctx)));
+          return 0;
+        }
+        if (action === "fabrica" && arg === "clave" && rest.length === 2) {
+          const { key, created } = createFactoryKey(ctx.secrets);
+          console.log(`${created ? `Clave de la fábrica creada y guardada en ${ctx.secrets.place}` : "Esta máquina ya tiene la clave de la fábrica"}:\n\n${key}\n`);
+          console.log(`Cargá la misma en cada una de las otras máquinas con \`zero secret set ${FACTORY_KEY}\` (la pide sin mostrarla). No es la clave de tu link del panel. Quien la tenga puede actuar en todas las máquinas: no la compartas.`);
+          return 0;
         }
         if (action && action !== "rotate") break;
         const started = await ensureDaemon(ctx);
