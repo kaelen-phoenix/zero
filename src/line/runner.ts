@@ -17,7 +17,7 @@ import type { Tracer } from "../telemetry/tracer.js";
 import { memoryBlock, type Learning, type NewPost, type Townhall } from "../townhall/index.js";
 import type { PullRequestsFactory } from "../tracker.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
-import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
+import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, pinRequest, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
@@ -329,9 +329,11 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     });
     if (!result.ok && refresh) return await fail(result.reason);
     // What zero pushed to a pull request it did not open is what its line's train may merge.
-    if (result.ok && refresh && job!.source?.kind === "pull-request") {
+    // A merge asked for before the update covers that tip too, and nothing pushed after it.
+    if (result.ok && refresh) {
       const tip = tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${copy.branch}^{commit}`], line.repo);
-      if (tip) pinTrainHead(deps, line.name, jobId, tip);
+      if (tip) pinRequest(store, jobId, tip);
+      if (tip && job!.source?.kind === "pull-request") pinTrainHead(deps, line.name, jobId, tip);
     }
     if (!result.ok) {
       return askOwner(deps, reload(), { kind: "integration-blocked", text: `${result.reason}\n\nCuando esté resuelto, aprobá para reintentar la integración, o rechazá para dejar la rama como está.` });

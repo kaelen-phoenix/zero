@@ -84,7 +84,15 @@ El tren SHALL actuar sobre la primera entrada que no está en borrador, conserva
 - **THEN** Vuelve a ser la cabeza según su orden
 
 ### Requirement: zero fusionar actualiza antes de fundir
-Cuando zero fusionar, zero_merge o mergePullRequest recibe un pull request entregado por la fábrica, listo pero atrás de su base, SHALL responder merged false explicando que lo está actualizando, iniciar la actualización (o dejarlo en turno) y fundirlo después, sin otro pedido y aunque la línea no tenga autoMerge, cuando los checks nuevos estén en verde y esté al día.
+Cuando zero fusionar, zero_merge o mergePullRequest recibe un pull request entregado por la fábrica, listo pero atrás de su base, SHALL responder merged false explicando que lo está actualizando, iniciar la actualización (o dejarlo en turno) y fundirlo después, sin otro pedido y aunque la línea no tenga autoMerge, cuando los checks nuevos estén en verde y esté al día. Sin autoMerge ni tren MUST NOT fundir otra punta que la pedida o la que subió su actualización; con cualquier otra, o si la actualización falla, SHALL olvidar el pedido y quedar blocked.
+
+#### Scenario: Alguien empuja después del pedido
+- **WHEN** La rama de un pull request pedido recibe un commit que no es el pedido ni el de su actualización, y sus checks quedan en verde
+- **THEN** No se funde ni se actualiza, queda blocked diciendo que alguien empujó y se olvida el pedido
+
+#### Scenario: La actualización se rinde
+- **WHEN** El trabajo que actualiza un pull request pedido falla o se detiene
+- **THEN** El pedido se olvida y el pull request queda blocked
 
 #### Scenario: Línea sin autoMerge
 - **WHEN** mergePullRequest recibe un pull request verde y atrasado de una línea sin autoMerge, el trabajo se actualiza y vuelve entregado, y los checks nuevos pasan

@@ -9,7 +9,7 @@ import { FACTORY_MARK } from "../intake/keys.js";
 import { spawnGit, tryGit } from "../shell.js";
 import type { Job } from "../state/store.js";
 import { cleanupKey } from "./cleanup.js";
-import { prRefreshKey, type PrRefresh } from "./finish.js";
+import { mergeKey, prRefreshKey, type PrRefresh } from "./finish.js";
 import { scrubLocal } from "./research.js";
 import { advanceTrains, headOf, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
 import { readKvJson } from "../state/kv.js";
@@ -284,6 +284,11 @@ export interface MergeState {
   trainHead?: true;
   /** The person in charge asked, from here, to merge it while it was not ready to: watched until merged or blocked. */
   requested?: MergeVia;
+  /**
+   * The only commit that request merges on a line without `autoMerge` or a train: the head asked for, then the
+   * one its update pushed (`pinRequest`).
+   */
+  requestedHead?: string;
   /** When it was first seen blocked, kept while it stays blocked and gone in any other state (see `urgentUnjamPass`). */
   blockedSince?: string;
 }
@@ -295,7 +300,7 @@ export function stampBlocked(prev: MergeState, next: MergeState, at: string): Me
   return { ...rest, blockedSince: (prev.status === "blocked" && prev.blockedSince) || at };
 }
 
-export const mergeKey = (jobId: string) => `automerge:${jobId}`;
+export { mergeKey };
 
 /** The merge state of a job, or undefined when it has none or it cannot be read. */
 export const readMergeState = (store: Pick<import("./../state/store.js").Store, "getKv">, jobId: string): MergeState | undefined => readKvJson<MergeState>(store, mergeKey(jobId));
@@ -859,7 +864,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     ...(state.billingRerun && { billingRerun: state.billingRerun }),
     ...(state.cancelledReruns && { cancelledReruns: state.cancelledReruns }),
     ...(state.trainHead && { trainHead: state.trainHead }),
-    ...(state.requested && { requested: state.requested }),
+    ...(state.requested && { requested: state.requested, requestedHead: state.requestedHead }),
   });
   // What the checks of this look left queued: saved with whatever comes next, until a look that reads none.
   let queued: string[] = [];
@@ -921,6 +926,15 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
       saveTrain(ctx, rest);
     }
   }
+  // What the request covers ends at the commit asked for, or the one zero pushed updating it: anything else is unseen and unverified.
+  // `updating` is the tip before the update, which GitHub may show for a moment after it.
+  if (onlyRequested && pr.open && !pr.merged && pr.headSha !== state.requestedHead && pr.headSha !== state.updating) {
+    const why = "alguien empujó a la rama después de tu pedido: revisalo y pedilo de nuevo";
+    log.info("requested merge dropped: the pull request moved after it was asked for", { job: job.id, asked: state.requestedHead, head: pr.headSha });
+    delete state.requested;
+    delete state.requestedHead;
+    return save({ status: "blocked", why, reported: state.reported });
+  }
   const backoff = state.backoff;
   const unchanged = backoff && backoff.sha === pr.headSha && backoff.mergeable === pr.mergeable ? backoff : undefined;
   if (pr.open && !pr.merged && unchanged && now < Date.parse(unchanged.nextChecksAt)) {
@@ -967,6 +981,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
   // What was asked for failed: the request is over, and nothing is done about it on its own.
   const forget = (why: string) => {
     delete state.requested;
+    delete state.requestedHead;
     return save({ status: "blocked", why, reported: state.reported });
   };
   if (onlyRequested && (decision.kind === "blocked" || decision.kind === "cancelled")) return forget(decision.why);
@@ -1187,7 +1202,7 @@ export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi
   const repository = pullRequestOf(url)!.repository;
   const later = (why: string): MergeOutcome => {
     const { turn: _turn, train: _train, queued: _queued, ...rest } = state;
-    ctx.store.setKv(key, JSON.stringify(stampBlocked(state, { ...rest, status: "waiting", why, requested: via }, iso(now))));
+    ctx.store.setKv(key, JSON.stringify(stampBlocked(state, { ...rest, status: "waiting", why, requested: via, requestedHead: pr.headSha }, iso(now))));
     return { ...not(why), pending: true };
   };
   const holder = updateHolder(ctx, repository, job.id, now);
@@ -1204,6 +1219,7 @@ export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi
     const stuck = (cause: string) => {
       const why = `está ${BEHIND} ${cause}`;
       delete state.requested;
+      delete state.requestedHead;
       save("blocked", why);
       return not(why);
     };
@@ -1216,8 +1232,9 @@ export async function mergeRequested(ctx: FactoryContext, job: Job, gh: MergeApi
     if (head && head.job !== job.id) return later(`está ${BEHIND}; en el tren: espera a ${head.url} y después lo actualizo y lo fundo`);
     if (linePaused(ctx.store, job.line)) return later(`está ${BEHIND} y su línea está en pausa: lo actualizo y lo fundo cuando se reanude`);
     if (elsewhere(ctx, job, repository).some((other) => holds(other.state, now))) return later(`está ${BEHIND}; espera su turno para actualizarse y después lo fundo`);
-    const store = (next: MergeState) => ctx.store.setKv(key, JSON.stringify(stampBlocked(state, { ...state, requested: via, ...next }, iso(now))));
-    const taken = takeBack(ctx, job, pr.headSha, { ...state, requested: via }, store, Boolean(train), true);
+    const asked = { ...state, requested: via, requestedHead: pr.headSha };
+    const store = (next: MergeState) => ctx.store.setKv(key, JSON.stringify(stampBlocked(state, { ...asked, ...next }, iso(now))));
+    const taken = takeBack(ctx, job, pr.headSha, asked, store, Boolean(train), true);
     if (taken !== true && taken.why) return not(`está ${BEHIND} y ${taken.why}`);
     if (taken !== true) return later(`está ${BEHIND}; espera actualizarse y después lo fundo`);
     return { ...not(`está ${BEHIND}: lo estoy actualizando y lo fundo cuando sus checks nuevos estén en verde`), pending: true };

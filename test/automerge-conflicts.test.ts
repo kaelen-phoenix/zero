@@ -1476,7 +1476,7 @@ describe("zero fusionar on a pull request behind its base", () => {
 
   it("is forgotten without a comment when the update of its tip failed", async () => {
     const f = await requested();
-    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "waiting", requested: "cli", refreshes: 1, updating: f.head } satisfies MergeState));
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "waiting", requested: "cli", requestedHead: f.head, refreshes: 1, updating: f.head } satisfies MergeState));
     await f.pass();
     expect(f.merge()).toMatchObject({ status: "blocked", why: expect.stringContaining("falló la actualización") });
     expect(f.merge().requested).toBeUndefined();
@@ -1507,5 +1507,62 @@ describe("zero fusionar on a pull request behind its base", () => {
     f.ctx.store.deleteKv("update-hold:kaelen/demo");
     await f.pass();
     expect(f.status()).toBe("queued");
+  });
+
+  /** Someone else pushes a commit to the pull request's branch, and GitHub shows it. */
+  const push = (f: Awaited<ReturnType<typeof requested>>) => {
+    gitIn(f.other, "fetch", "-q", "origin");
+    gitIn(f.other, "checkout", "-q", "-B", "theirs", `origin/${f.branch}`);
+    writeTree(f.other, { "sneaked.txt": "unseen\n" });
+    gitIn(f.other, "add", "-A");
+    gitIn(f.other, "commit", "-q", "-m", "sneaked in");
+    gitIn(f.other, "push", "-q", "origin", `theirs:${f.branch}`);
+    f.state.pr = { ...f.state.pr, headSha: f.remoteTip() };
+  };
+  const expectRefused = (f: Awaited<ReturnType<typeof requested>>) => {
+    expect(f.did).toEqual([]);
+    expect(f.merge()).toMatchObject({ status: "blocked", why: expect.stringContaining("después de tu pedido") });
+    expect(f.merge().requested).toBeUndefined();
+    expect(f.merge().requestedHead).toBeUndefined();
+    expect(watchedJobs(f.ctx)).toEqual([]);
+  };
+
+  it("does not merge a commit pushed on top of the updated tip after the request", async () => {
+    const f = await requested();
+    await f.ask();
+    await f.updated(running);
+    expect(f.merge().requestedHead).toBe(f.remoteTip());
+    push(f);
+    f.state.checks = green;
+    await f.pass();
+    expectRefused(f);
+
+    // Asked again, it is the new commit that was asked for.
+    expect(await f.ask()).toMatchObject({ merged: true });
+  });
+
+  it("does not merge or update a commit pushed while the request waited its turn", async () => {
+    const f = await requested({ behind: false });
+    const other = f.ctx.store.createJob({ line: "demo", kind: "request", request: "otro", budgetUsd: 3 });
+    await finalizeJob(f.ctx, other, "delivered", { delivery: { mode: "pull-request", branch: `zero/${other.id}`, url: "https://github.com/kaelen/demo/pull/11" } });
+    f.ctx.store.setKv("update-hold:kaelen/demo", JSON.stringify({ job: other.id, at: new Date().toISOString() }));
+    expect(await f.ask()).toMatchObject({ pending: true });
+    f.ctx.store.deleteKv("update-hold:kaelen/demo");
+    push(f);
+    await f.pass();
+    expect(f.status()).toBe("delivered");
+    expectRefused(f);
+  });
+
+  it("drops the request when the update gives up", async () => {
+    const f = await requested();
+    await f.ask();
+    await finalizeJob(f.ctx, f.ctx.store.getJob(f.job.id)!, "failed", { reason: "verify falló" });
+    expect(f.status()).toBe("delivered");
+    expect(f.merge()).toMatchObject({ status: "blocked", why: expect.stringContaining("falló la actualización") });
+    expect(f.merge().requested).toBeUndefined();
+    expect(watchedJobs(f.ctx)).toEqual([]);
+    await f.pass();
+    expect(f.did).toEqual([]);
   });
 });
