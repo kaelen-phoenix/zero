@@ -68,7 +68,7 @@ import { detectCommands, slug } from "./init.js";
 import { creationErrorText, gitCloner, githubCreator, invalidNameText, validRepositoryName, type CreatedRepository, type RepoCloner, type RepoCreator } from "./project.js";
 import { checkedOutAt } from "./workspace.js";
 import { AGENT_SPAN, computeMetrics, startOfDay, summarizeEgress, type EgressSummary, type Metrics } from "./telemetry/metrics.js";
-import { renderTrace, spanEngineWhy, spanTime, Tracer, traceUsd } from "./telemetry/tracer.js";
+import { deniedText, renderTrace, spanEngineWhy, spanTime, Tracer, traceUsd } from "./telemetry/tracer.js";
 import { renderBriefing, type Briefing } from "./townhall/briefing.js";
 import type { RemoteClient } from "./remote-session/client.js";
 import { REMOTE_CLIENTS, remoteClient, unsupportedMessage } from "./remote-session/registry.js";
@@ -2216,7 +2216,7 @@ export interface StationView {
   /** Why it failed, in one short line. */
   reason?: string;
   /** What `zero trace` says about its last run; absent when it never ran. */
-  detail?: { time: string; cost?: string; engines: string[]; error?: string };
+  detail?: { time: string; cost?: string; engines: string[]; denied?: string; error?: string };
 }
 
 export interface LineRow {
@@ -2295,6 +2295,7 @@ function lineRow(ctx: FactoryContext, job: Job): LineRow {
       time: spanTime(sp),
       cost: costs.length ? traceUsd(costs.reduce((sum, x) => sum + (x.attrs["zero.cost.usd"] as number), 0)) : undefined,
       engines,
+      denied: deniedText(below.map((x) => x.attrs)),
       error: spanError,
     };
     let state: StationState = "pending";

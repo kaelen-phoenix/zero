@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Store } from "../src/state/store.js";
 import { computeMetrics, dailyBudgetReached, spentToday, AGENT_SPAN, APPROVAL_SPAN } from "../src/telemetry/metrics.js";
-import { renderTrace, Tracer } from "../src/telemetry/tracer.js";
+import { deniedText, renderTrace, Tracer } from "../src/telemetry/tracer.js";
 import { cleanup, tempDir } from "./helpers.js";
 
 afterEach(cleanup);
@@ -97,6 +97,33 @@ describe("tracing and metrics", () => {
     expect(out).toContain("✓ zero.job");
     expect(out).toContain("  ✓ zero.station.build");
     expect(out).toMatch(/    ✓ gen_ai\.invoke_agent  1\.0 s  build vía claude · \$0\.250/);
+  });
+
+  it("writes the denied tools of one or more spans in Spanish", () => {
+    const denied = (count: number, tools?: string) => ({ "zero.engine.denied.count": count, ...(tools && { "zero.engine.denied.tools": tools }) });
+    expect(deniedText([denied(3, "Bash, WebFetch")])).toBe("3 herramientas negadas: Bash, WebFetch");
+    expect(deniedText([denied(1, "Bash")])).toBe("1 herramienta negada: Bash");
+    expect(deniedText([denied(2, "Bash, WebFetch"), {}, denied(1, "Bash")])).toBe("3 herramientas negadas: Bash, WebFetch");
+    expect(deniedText([denied(2)])).toBe("2 herramientas negadas");
+    expect(deniedText([{ "zero.engine": "claude" }])).toBeUndefined();
+    expect(deniedText([denied(0, "Bash")])).toBeUndefined();
+    expect(deniedText([])).toBeUndefined();
+  });
+
+  it("shows an agent's denied tools on its own line of the trace only", () => {
+    const render = (attrs: Record<string, string | number>) => {
+      const store = new Store(":memory:");
+      const tracer = new Tracer(store);
+      const station = tracer.start("zero.station.spec", { jobId: "1" });
+      tracer.start(AGENT_SPAN, { jobId: "1", parentId: station.id, attrs: { "gen_ai.agent.name": "spec", "zero.engine": "claude" } }).end("ok", { "zero.cost.usd": 0.25, ...attrs });
+      station.end();
+      return renderTrace(store.spansForJob("1"));
+    };
+    const [station, agent] = render({ "zero.engine.denied.count": 3, "zero.engine.denied.tools": "Bash, WebFetch" }).split("\n");
+    expect(agent).toContain("$0.250 · 3 herramientas negadas: Bash, WebFetch");
+    expect(station).toContain("zero.station.spec");
+    expect(station).not.toContain("negada");
+    expect(render({})).not.toContain("negada");
   });
 
   it("computes metrics once from jobs and spans", () => {

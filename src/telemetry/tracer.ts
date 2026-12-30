@@ -72,6 +72,20 @@ export const spanEngine = (a: Record<string, unknown>) => `${a["zero.engine"]}${
 /** The engine with why it replaced the station's own, when it did: "codex (claude pausado hasta 23:20)". */
 export const spanEngineWhy = (a: Record<string, unknown>) => `${spanEngine(a)}${a["zero.engine.reason"] ? ` (${a["zero.engine.reason"]})` : ""}`;
 
+/** The tools denied across these spans, added up: "3 herramientas negadas: Bash, WebFetch". Undefined when there were none. */
+export function deniedText(attrs: Record<string, unknown>[]): string | undefined {
+  let count = 0;
+  const names = new Set<string>();
+  for (const a of attrs) {
+    const n = a["zero.engine.denied.count"];
+    if (typeof n !== "number" || !(n > 0)) continue;
+    count += n;
+    for (const name of String(a["zero.engine.denied.tools"] ?? "").split(", ")) if (name) names.add(name);
+  }
+  if (!count) return undefined;
+  return `${count} ${count === 1 ? "herramienta negada" : "herramientas negadas"}${names.size ? `: ${[...names].join(", ")}` : ""}`;
+}
+
 /** A job's trace as an indented tree, for `zero trace`. */
 export function renderTrace(spans: SpanRow[]): string {
   const children = new Map<string | undefined, SpanRow[]>();
@@ -100,6 +114,8 @@ function describe(s: SpanRow): string {
   if (a["zero.attempt"] !== undefined) parts.push(`intento ${a["zero.attempt"]}`);
   if (a["gen_ai.agent.name"]) parts.push(`${a["gen_ai.agent.name"]} vía ${spanEngineWhy(a)}`);
   if (typeof a["zero.cost.usd"] === "number") parts.push(a["zero.cost.source"] === "unknown" ? "costo desconocido" : traceUsd(a["zero.cost.usd"] as number));
+  const denied = deniedText([a]);
+  if (denied) parts.push(denied);
   if (a["zero.skills"]) parts.push(`skills: ${a["zero.skills"]}`);
   if (a["zero.skills.missing"]) parts.push(`skills faltantes: ${a["zero.skills.missing"]}`);
   if (a["process.command_line"]) parts.push(`\`${a["process.command_line"]}\` → ${a["process.exit.code"]}`);
