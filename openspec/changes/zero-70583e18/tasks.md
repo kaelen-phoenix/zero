@@ -11,10 +11,10 @@
 
 ## 2. Etapa 2: Borradores
 
-- [ ] 2.1 draft en PullRequestState, githubMerges, mergeDecision y watch
-- [ ] 2.2 El tren saltea las entradas en borrador
-- [ ] 2.3 Tests de borrador suelto, en tren y en zero fusionar
-- [ ] 2.4 Documentar
+- [x] 2.1 draft en PullRequestState, githubMerges, mergeDecision y watch
+- [x] 2.2 El tren saltea las entradas en borrador
+- [x] 2.3 Tests de borrador suelto, en tren y en zero fusionar
+- [x] 2.4 Documentar
 
 ## 3. Etapa 3: zero fusionar y demonio
 

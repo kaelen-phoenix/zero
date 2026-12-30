@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answer, factoryStatus, startTrain, briefing } from "../src/app.js";
+import { answer, factoryStatus, startTrain, trainViews, briefing } from "../src/app.js";
 import { formatStatus } from "../src/format.js";
 import { mergeKey, pollMerges, type Check, type MergeApi, type MergeState, type PullRequestState } from "../src/line/automerge.js";
 import { finalizeJob } from "../src/line/finish.js";
@@ -182,6 +182,46 @@ async function withForeign() {
   };
   return { ctx, repo, bare, other, head, mine, prs, gh, pass };
 }
+
+describe("a draft in a train", () => {
+  const WHY = "en espera porque es borrador";
+  const draft = (p: FakePr, draft = true): FakePr => ({ ...p, pr: { ...p.pr, draft } });
+
+  it("does not hold up the next one, and is the head again once published", async () => {
+    const { ctx, state, pass } = await factoryWith([1, 2, 3]);
+    await startTrain(ctx, { line: "demo" });
+    const prs = { 1: draft(pull("a", [ok("ci")])), 2: pull("b", [ok("ci")]), 3: pull("c", [{ name: "ci", done: false, ok: false }]) };
+    const gh = fakeGitHub(prs);
+    await pass(gh);
+    expect(gh.did).toEqual(["merge #2 @b"]);
+    expect(state(1)).toMatchObject({ status: "waiting", why: WHY });
+    expect(readTrain(ctx, "demo")!.entries.map((e) => e.url)).toEqual([url(1), url(2), url(3)]);
+    await pass(gh);
+    expect(readTrain(ctx, "demo")!.entries.map((e) => e.url)).toEqual([url(1), url(3)]);
+    expect(trainViews(ctx)[0]).toMatchObject({ head: url(3) });
+    prs[1] = draft(prs[1]!, false);
+    prs[3]!.checks = [ok("ci")];
+    await pass(gh);
+    expect(gh.did).toEqual(["merge #2 @b", "merge #1 @a"]);
+    expect(state(3)).toMatchObject({ status: "waiting", train: url(1) });
+  });
+
+  it("gives the entry behind it what a head gets, and leaves the train once closed", async () => {
+    const { ctx, state, jobs, pass } = await factoryWith([1, 2]);
+    await startTrain(ctx, { line: "demo" });
+    ctx.store.setKv(mergeKey(jobs[2]!), JSON.stringify({ status: "waiting", refreshes: 3 } satisfies MergeState));
+    const prs = { 1: draft(pull("a", [ok("ci")])), 2: pull("b", [failed("ci", 7)]) };
+    const gh = fakeGitHub(prs);
+    await pass(gh);
+    expect(state(2)).toMatchObject({ trainHead: true });
+    expect(state(2).refreshes).toBeUndefined();
+    expect(gh.did).toEqual(["rerun 7"]);
+    prs[1] = { pr: { ...prs[1]!.pr, open: false }, checks: [] };
+    await pass(gh);
+    await pass(gh);
+    expect(readTrain(ctx, "demo")!.entries.map((e) => e.url)).toEqual([url(2)]);
+  });
+});
 
 describe("pull requests the factory did not open, in a train", () => {
   it("adopts a given number the factory did not deliver, with no head until its job verifies one", async () => {

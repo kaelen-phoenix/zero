@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergePullRequest, trace, type FactoryContext } from "../src/app.js";
 import { mergeKey, pollMerges, watchedJobs, type Check, type MergeApi, type MergeState, type PullRequestState } from "../src/line/automerge.js";
 import { finalizeJob } from "../src/line/finish.js";
@@ -170,6 +170,14 @@ describe("when it is not ready", () => {
     const gh = fakeGitHub([{ name: "ci", done: false, ok: false }]);
     expect(await mergePullRequest(ctx, job.id, { via: "cli", api: () => gh.api })).toMatchObject({ merged: false, why: "esperando checks" });
     expect(writes(gh.did)).toEqual([]);
+  });
+
+  it("says a draft waits, without calling merge", async () => {
+    const { ctx, job } = await delivered();
+    const gh = fakeGitHub(green, { draft: true });
+    const merge = vi.spyOn(gh.api, "merge");
+    expect(await mergePullRequest(ctx, job.id, { via: "cli", api: () => gh.api })).toMatchObject({ merged: false, why: "en espera porque es borrador" });
+    expect(merge).not.toHaveBeenCalled();
   });
 
   it("says it has conflicts", async () => {

@@ -37,7 +37,7 @@ import { switchLockHeldAt } from "./self-update-switch.js";
 import { parseReleaseRequest, publishRelease, releaseTag, type ReleaseResult, type ReleaseTarget } from "./releases.js";
 import { describeDelivery, finalizeJob, prRefreshKey, rejectedByYou, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./line/finish.js";
 import { lineRepository } from "./intake/github.js";
-import { allTrains, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
+import { allTrains, headOf, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
 import { intakeProblemKey, jiraProblemKey, linearProblemKey, securityAlertsKey, securityAlertsProblemKey } from "./intake/keys.js";
 import type { AlertEntry } from "./intake/security-alerts.js";
 import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, readMergeState, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia, type PullRequestState } from "./line/automerge.js";
@@ -788,7 +788,7 @@ export interface TrainView {
 /** Every train under way, with what its head's last look said. */
 export function trainViews(ctx: FactoryContext): TrainView[] {
   return allTrains(ctx).flatMap((t) => {
-    const head = t.entries[0];
+    const head = headOf(ctx, t) ?? t.entries[0];
     if (!head) return [];
     const why = readMergeState(ctx.store, head.job)?.why;
     return [{ line: t.line, pulls: t.entries.length, head: head.url, ...(why && { why }), ...(t.block && { block: t.block }) }];

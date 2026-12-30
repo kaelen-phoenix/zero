@@ -11,7 +11,7 @@ import type { Job } from "../state/store.js";
 import { cleanupKey } from "./cleanup.js";
 import { prRefreshKey, type PrRefresh } from "./finish.js";
 import { scrubLocal } from "./research.js";
-import { advanceTrains, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
+import { advanceTrains, headOf, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
 import { readKvJson } from "../state/kv.js";
 import { checkedOutAt } from "../workspace.js";
 
@@ -38,6 +38,8 @@ export interface PullRequestState {
   /** `null` while GitHub is still working it out. */
   mergeable: boolean | null;
   headSha: string;
+  /** Still a draft: GitHub does not merge it, and nothing is done to it until it is published. */
+  draft?: boolean;
   /** The commit GitHub merged it with (merge or squash), once merged. */
   mergeCommitSha?: string;
   /** The branch it would be merged into. */
@@ -100,7 +102,7 @@ export function githubMerges(token: string, repository: string, client?: Octokit
   return {
     async pullRequest(number) {
       const { data } = await gh.pulls.get({ owner, repo, pull_number: number });
-      return { open: data.state === "open", merged: data.merged, mergeable: data.mergeable, headSha: data.head.sha, mergeCommitSha: data.merged ? (data.merge_commit_sha ?? undefined) : undefined, base: (data.base as { ref?: string } | undefined)?.ref, headRef: data.head.ref, headRepository: data.head.repo?.full_name, author: (data.user as { login?: string } | null | undefined)?.login };
+      return { open: data.state === "open", merged: data.merged, mergeable: data.mergeable, headSha: data.head.sha, draft: data.draft, mergeCommitSha: data.merged ? (data.merge_commit_sha ?? undefined) : undefined, base: (data.base as { ref?: string } | undefined)?.ref, headRef: data.head.ref, headRepository: data.head.repo?.full_name, author: (data.user as { login?: string } | null | undefined)?.login };
     },
     async checks(sha) {
       const runs = await gh.paginate(gh.checks.listForRef, { owner, repo, ref: sha, per_page: 100 });
@@ -199,6 +201,7 @@ const RERUN_SHOWS_MS = 2 * 60_000;
 /** How many times the factory runs the cancelled runs of one pull request tip again. */
 export const MAX_CANCELLED_RERUNS = 3;
 
+const DRAFT = "en espera porque es borrador";
 const CONFLICT = "en conflicto con la rama base";
 const BEHIND = "atrás de la rama base";
 const LOCAL_MISMATCH = "la rama local no coincide con la del pull request";
@@ -217,6 +220,7 @@ export type MergeDecision =
 /** What to do with a pull request now. Pure, so every case is tested without GitHub. */
 export function mergeDecision(pr: PullRequestState, checks: Check[], sinceDeliveryMs: number): MergeDecision {
   if (pr.merged || !pr.open) return { kind: "gone", merged: pr.merged };
+  if (pr.draft) return { kind: "wait", why: DRAFT };
   // No check or rerun gets a branch in conflict merged: only resolving it does.
   if (pr.mergeable === false) return { kind: "blocked", key: `conflict:${pr.headSha}`, why: CONFLICT };
   const failedChecks = checks.filter((c) => c.done && !c.ok && !c.cancelled);
@@ -270,6 +274,8 @@ export interface MergeState {
   queued?: string[];
   /** Every check of its tip ended and it only waits its turn (to run its cancelled runs again, or for another to be updated): nothing of its own is waiting to be cancelled. */
   turn?: true;
+  /** Last seen as a draft: its train passes over it, and nothing of it is under way. */
+  draft?: true;
   /** Waits behind the head of its line's train, whose url this is: nothing of its own is under way. */
   train?: string;
   /** Given back, once, what conflicts and refreshes spent on it when it became the head of its line's train (see `advanceTrains`). */
@@ -427,7 +433,7 @@ function refreshedElsewhere(ctx: FactoryContext, job: Job, repository: string, n
  * first checks: a run started now could cancel the one it has waiting. Read from what is saved, without asking GitHub.
  */
 function firstChecksElsewhere(ctx: FactoryContext, job: Job, repository: string, now: number): boolean {
-  return elsewhere(ctx, job, repository).some((other) => other.state.status === "waiting" && !other.state.turn && !other.state.train && now - Date.parse(other.job.finishedAt ?? other.job.updatedAt) < REFRESH_HOLD_MS);
+  return elsewhere(ctx, job, repository).some((other) => other.state.status === "waiting" && !other.state.turn && !other.state.train && !other.state.draft && now - Date.parse(other.job.finishedAt ?? other.job.updatedAt) < REFRESH_HOLD_MS);
 }
 
 /** Another watched pull request of the repository last seen with checks queued but not started, which the run a merge starts on the base could cancel. */
@@ -847,17 +853,36 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
   let queued: string[] = [];
   const save = (next: MergeState) => {
     ctx.store.setKv(key, JSON.stringify(stampBlocked(state, { ...kept(), ...(queued.length && { queued }), ...next }, iso(now))));
-    if (next.status !== "waiting") releaseUpdate(ctx, repository, job.id);
+    if (next.status !== "waiting" || next.draft) releaseUpdate(ctx, repository, job.id);
   };
   const now = (ctx.now ?? (() => new Date()))().getTime();
   const since = now - Date.parse(job.finishedAt ?? job.updatedAt);
 
-  // In a train only its head is acted on: the others wait, asking GitHub nothing.
+  // In a train only its head, the first entry that is not a draft, is acted on: the others wait, asking GitHub
+  // nothing, except the drafts, which are asked about to know when they are published.
   const train = trainOf(ctx, job);
-  const trainHead = train?.entries[0];
-  if (train && trainHead!.job !== job.id) return save({ reported: state.reported, status: "waiting", why: `en el tren: espera a ${trainHead!.url}`, train: trainHead!.url });
+  let trainHead = train && headOf(ctx, train);
+  const behindHead = () => save({ reported: state.reported, status: "waiting", why: `en el tren: espera a ${trainHead!.url}`, train: trainHead!.url });
+  if (train && !state.draft && trainHead?.job !== job.id) return behindHead();
 
   const pr = await gh.pullRequest(number);
+  if (pr.open && !pr.merged && pr.draft) {
+    if (since > WATCH_MS) return save({ status: "expired", why: EXPIRED });
+    delete state.refreshing;
+    save({ reported: state.reported, status: "waiting", why: DRAFT, draft: true });
+    if (!train) return;
+    if (train.block?.pull === job.delivery!.url) {
+      const { block: _block, ...rest } = train;
+      saveTrain(ctx, rest);
+    }
+    // The next entry is the head from this same pass on.
+    return advanceTrains(ctx);
+  }
+  // Just published: back in its place, which is the head only when nothing that is not a draft goes before it.
+  if (train && state.draft) {
+    trainHead = headOf(ctx, train, job.id)!;
+    if (trainHead.job !== job.id) return behindHead();
+  }
   // A pull request the factory did not open is acted on only at the head zero verified: a later push is unchecked.
   const pinned = train ? trainHead!.head : undefined;
   // One whose job never passed verify and the reviews (it gave up, or was stopped, back at the head adopted) has
@@ -1228,7 +1253,9 @@ export async function pollMerges(ctx: FactoryContext, api: (repository: string, 
     const repository = pullRequestOf(job.delivery!.url!)?.repository;
     if (repository && holds((readMergeState(ctx.store, job.id) ?? ({} as MergeState)), now)) refreshing.add(repository);
   }
-  for (const job of watchedJobs(ctx)) {
+  // A train's entries are looked at in its order, so a draft found at the front frees the next one in the same pass.
+  const place = (job: Job) => trainOf(ctx, job)?.entries.findIndex((e) => e.job === job.id) ?? 0;
+  for (const job of watchedJobs(ctx).map((job) => ({ job, at: place(job) })).sort((a, b) => a.at - b.at).map((w) => w.job)) {
     // A paused line's pull requests stay as they are: no merge, refresh or retry until it resumes.
     if (linePaused(ctx.store, job.line)) continue;
     const pr = pullRequestOf(job.delivery!.url!);
@@ -1321,13 +1348,13 @@ async function followBilling(ctx: FactoryContext, api: (repository: string, line
   }
 
   if (!gh.rerun) return;
-  const busy = refreshing.has(repository) || watched.some((w) => holds(w.state, now) || (w.state.status === "waiting" && !w.state.train && now - Date.parse(w.job.finishedAt ?? w.job.updatedAt) < REFRESH_HOLD_MS));
+  const busy = refreshing.has(repository) || watched.some((w) => holds(w.state, now) || (w.state.status === "waiting" && !w.state.train && !w.state.draft && now - Date.parse(w.job.finishedAt ?? w.job.updatedAt) < REFRESH_HOLD_MS));
   if (busy) return;
   const released = new Set<string>();
   for (const { job, state } of held) {
     const number = pullRequestOf(job.delivery!.url!)!.number;
     const pr = await gh.pullRequest(number);
-    if (!pr.open || pr.merged) continue;
+    if (!pr.open || pr.merged || pr.draft) continue;
     const checks = await gh.checks(pr.headSha);
     if (checks.some((c) => !c.done)) continue;
     const runs = [...new Set(checks.filter((c) => c.billing && !c.ok).flatMap((c) => (c.run ? [c.run] : [])))].filter((run) => !state.billingRerun?.includes(run));
@@ -1402,12 +1429,12 @@ async function followOutage(ctx: FactoryContext, api: (repository: string, line?
     save();
   }
   if (outage.probe || !gh.rerun || (outage.nextProbeAt && now < Date.parse(outage.nextProbeAt))) return;
-  const busy = refreshing.has(repository) || watched.some((w) => holds(w.state, now) || (w.state.status === "waiting" && !w.state.train && now - Date.parse(w.job.finishedAt ?? w.job.updatedAt) < REFRESH_HOLD_MS));
+  const busy = refreshing.has(repository) || watched.some((w) => holds(w.state, now) || (w.state.status === "waiting" && !w.state.train && !w.state.draft && now - Date.parse(w.job.finishedAt ?? w.job.updatedAt) < REFRESH_HOLD_MS));
   if (busy) return;
   for (const { job, state } of held) {
     const number = pullRequestOf(job.delivery!.url!)!.number;
     const pr = await gh.pullRequest(number);
-    if (!pr.open || pr.merged) continue;
+    if (!pr.open || pr.merged || pr.draft) continue;
     const checks = await gh.checks(pr.headSha);
     if (checks.some((c) => !c.done)) continue;
     const runs = [...new Set(checks.filter((c) => !c.ok).flatMap((c) => (c.run ? [c.run] : [])))];

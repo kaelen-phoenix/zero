@@ -10,6 +10,7 @@ import { cleanupKey } from "../src/line/cleanup.js";
 import { saveTrain } from "../src/line/train.js";
 import { finalizeJob, prRefreshKey } from "../src/line/finish.js";
 import { runJob, type RunnerDeps } from "../src/line/runner.js";
+import { log } from "../src/log.js";
 import { conflictMarkers, workCopyAt } from "../src/workspace.js";
 import { memoryCoord, claimJob } from "../src/coord/protocol.js";
 import { pushProgress, pushedKey } from "../src/coord/progress.js";
@@ -1301,6 +1302,38 @@ describe("a ready pull request behind its base", () => {
     f.state.pr = { ...f.state.pr, headSha: tip };
     await first.pass();
     expect(f.did).toEqual(["merge eleven", `merge ${tip}`]);
+  });
+
+  it("is left alone while it is a draft, and merged once published", async () => {
+    const f = await ready();
+    const warn = vi.spyOn(log, "warn");
+    f.gh.checks = async () => (f.did.push("checks"), green);
+    f.gh.rerun = async () => void f.did.push("rerun");
+    for (const mergeable of [true, false]) {
+      f.state.pr = { ...f.state.pr, draft: true, mergeable };
+      await f.pass();
+      await f.pass();
+      expect(f.merge()).toMatchObject({ status: "waiting", why: "en espera porque es borrador" });
+    }
+    expect(f.did).toEqual([]);
+    expect(status(f)).toBe("delivered");
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+
+    f.state.pr = { ...f.state.pr, draft: false, mergeable: true };
+    await f.pass();
+    expect(f.did).toEqual(["checks", `merge ${f.head}`]);
+  });
+
+  it("frees the repository when it becomes a draft during its update", async () => {
+    const f = await ready();
+    f.moveBase("other.txt", "new\n");
+    await f.pass();
+    await f.again();
+    f.state.pr = { ...f.state.pr, headSha: f.remoteTip(), draft: true };
+    const second = await another(f, false);
+    await second.pass();
+    expect(f.did).toEqual(["merge eleven"]);
   });
 
   it("is not merged when GitHub cannot say whether it is behind", async () => {

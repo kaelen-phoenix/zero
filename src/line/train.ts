@@ -4,8 +4,8 @@ import type { Job } from "../state/store.js";
 import { mergeKey, readMergeState, type MergeState } from "./automerge.js";
 
 /**
- * The integration train of a line: its pull requests merged one at a time, in order. Only the head is acted on
- * (merged, updated with its base, rerun or taken back); the others wait without anything written to GitHub, so
+ * The integration train of a line: its pull requests merged one at a time, in order. Only the head, the first
+ * entry that is not a draft, is acted on (merged, updated with its base, rerun or taken back); the others wait without anything written to GitHub, so
  * merging one never leaves the next in conflict or behind a base it was not checked against. Once the head is
  * merged or closed the next one becomes the head, with what earlier conflicts spent on it given back once.
  */
@@ -83,6 +83,21 @@ export function allTrains(ctx: FactoryContext): Train[] {
 
 const GONE = new Set<MergeState["status"]>(["merged", "closed", "expired"]);
 
+/** Whether an entry's pull request is out for good: merged, closed, expired, or its job ended without delivering. */
+function gone(ctx: Pick<FactoryContext, "store">, entry: TrainEntry): boolean {
+  const job = ctx.store.getJob(entry.job);
+  const status = readMergeState(ctx.store, entry.job)?.status;
+  return !job || job.status === "failed" || job.status === "stopped" || (status !== undefined && GONE.has(status));
+}
+
+/**
+ * The head of a train: its first entry not last seen as a draft, or undefined when all are. A draft that is gone
+ * counts, so it leaves the train. `published` is an entry just seen out of draft.
+ */
+export function headOf(ctx: Pick<FactoryContext, "store">, train: Train, published?: string): TrainEntry | undefined {
+  return train.entries.find((e) => e.job === published || !readMergeState(ctx.store, e.job)?.draft || gone(ctx, e));
+}
+
 /**
  * Takes out of each train the head pull requests that are gone (merged, closed, expired, or whose job ended
  * without delivering), deletes an empty train, and gives the new head back, once, what conflicts and refreshes
@@ -91,16 +106,11 @@ const GONE = new Set<MergeState["status"]>(["merged", "closed", "expired"]);
 export function advanceTrains(ctx: FactoryContext): void {
   for (const train of allTrains(ctx)) {
     let changed = false;
-    while (train.entries.length) {
-      const head = train.entries[0]!;
-      const job = ctx.store.getJob(head.job);
-      const state = readMergeState(ctx.store, head.job);
-      const gone = !job || job.status === "failed" || job.status === "stopped" || (state !== undefined && GONE.has(state.status));
-      if (!gone) break;
-      train.entries.shift();
+    for (let head = headOf(ctx, train); head && gone(ctx, head); head = headOf(ctx, train)) {
+      train.entries.splice(train.entries.indexOf(head), 1);
       if (train.block?.pull === head.url) delete train.block;
       changed = true;
-      log.info("pull request left its line's train", { line: train.line, job: head.job, url: head.url, status: state?.status ?? job?.status });
+      log.info("pull request left its line's train", { line: train.line, job: head.job, url: head.url, status: readMergeState(ctx.store, head.job)?.status ?? ctx.store.getJob(head.job)?.status });
     }
     if (!train.entries.length) {
       ctx.store.deleteKv(trainKey(train.line));
@@ -108,7 +118,8 @@ export function advanceTrains(ctx: FactoryContext): void {
       continue;
     }
     if (changed) ctx.store.setKv(trainKey(train.line), JSON.stringify(train));
-    const head = train.entries[0]!;
+    const head = headOf(ctx, train);
+    if (!head) continue;
     const state: MergeState = readMergeState(ctx.store, head.job) ?? { status: "waiting" };
     if (state.trainHead) continue;
     const { resolutions: _r, refreshes: _f, updating: _u, resolving: _s, conflict: _c, backoff: _b, train: _t, ...rest } = state;
