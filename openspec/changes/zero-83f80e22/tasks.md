@@ -2,10 +2,10 @@
 
 ## 1. Etapa 1: Detectar y traer las referencias
 
-- [ ] 1.1 Crear `src/line/job-refs.ts` con la detección pura: PR en sus formas, solo del repositorio de la línea; ramas por coincidencia de palabra; menciones explícitas con la exclusión de creación; palabra `fork`.
-- [ ] 1.2 Resolver y traer: `git ls-remote --heads <remoto>` con respaldo en ramas locales, API de PR (agregar `title?` a `PullRequestState` y a `githubMerges`), 404 como inexistente, fetch con `--no-tags` a `refs/zero/refs/<trabajo>/{pr,branch}/`, nombres validados con `check-ref-format`, máximo 10 referencias, lista guardada en kv.
-- [ ] 1.3 En `openCloneCopy` (`src/workspace.ts`), traer esas referencias del repositorio de la línea al clon.
-- [ ] 1.4 Tests con un remoto bare temporal (incluido `refs/pull/N/head`) y GitHub falso: detección, copia worktree y copia de la caja.
+- [x] 1.1 Crear `src/line/job-refs.ts` con la detección pura: PR en sus formas, solo del repositorio de la línea; ramas por coincidencia de palabra; menciones explícitas con la exclusión de creación; palabra `fork`.
+- [x] 1.2 Resolver y traer: `git ls-remote --heads <remoto>` con respaldo en ramas locales, API de PR (agregar `title?` a `PullRequestState` y a `githubMerges`), 404 como inexistente, fetch con `--no-tags` a `refs/zero/refs/<trabajo>/{pr,branch}/`, nombres validados con `check-ref-format`, máximo 10 referencias, lista guardada en kv.
+- [x] 1.3 En `openCloneCopy` (`src/workspace.ts`), traer esas referencias del repositorio de la línea al clon.
+- [x] 1.4 Tests con un remoto bare temporal (incluido `refs/pull/N/head`) y GitHub falso: detección, copia worktree y copia de la caja.
 
 ## 2. Etapa 2: Usarlas en la línea
 
