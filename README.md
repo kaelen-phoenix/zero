@@ -264,6 +264,7 @@ distributed:
 
 - **Who is there.** Each machine writes its heartbeat there every `heartbeatSeconds` (60 by default) through the GitHub quota meter, without GitHub Actions, and `zero status` and the panel show a `Máquinas:` block: each machine, `viva` or `caída` (no heartbeat within `leaseMinutes`, 10 by default), its last heartbeat and its jobs. The machines coordinate through that repository; they connect to each other only if you set up [one panel for the whole factory](#one-panel-for-the-whole-factory-tailscale).
 - **A shared queue.** Every machine takes jobs from the same queue, each job on one machine at a time, and only those it can do (the box and the engines it has). If one goes down, another takes its jobs over from the last checkpoint pushed; what was not pushed is done again.
+- **Order holds across machines.** A job [that goes after other work](#work-that-goes-after-other-work) is not put on the shared queue until it can start, so no machine takes it early (an older version neither). The machine you asked from holds it: while that one is off, the job waits. A dependency that another machine finished is checked with the pull request or commit that machine left; if it left none (an older version, or a `branch` delivery), the job keeps waiting and says so: discard it and ask again with `#N`.
 - **Lines cloned on their own.** Each machine publishes its lines that have a GitHub remote (name, repository, base branch, `setup`, `verify` and integration; never paths, secrets or the rest of its configuration), and the others clone them into `ZERO_HOME/lines` when they join and whenever a new one appears, with git's own credentials. A line that already exists on a machine is never changed, and package lines are not shared. With `platforms` (`win32`, `darwin`, `linux`) a line says where it can be worked on: a machine with another platform, or without its engines, does not clone it, and `zero status` and the panel say why.
 - **Cloned lines run commands.** A cloned line brings the `setup` and `verify` commands that this machine will run: whoever can write in the coordination repository can add lines. Keep it yours alone.
 - **Use `integrate: pull-request` in shared lines.** With `merge` or `branch`, the work is delivered in the clone of the machine that did it, and the others do not see it.
@@ -470,6 +471,20 @@ zero priority <id> alta        # change it while the job has not finished
 ```
 
 `zero status`, `zero status <id>` and the chat show the priority; `zero_request` takes it as `priority`.
+
+## Work that goes after other work
+
+When a request has to wait for others, say so while asking: with job ids, `#N` or pull request URLs, one or several.
+
+```sh
+zero request "use the new API in the panel" --despues-de 1a2b3c4d --despues-de "#12"
+```
+
+In `zero request`, `#12` goes in quotes, because the shell reads `#` as a comment. In the chat, `zero_request` takes the same list as `after`. A dependency that does not exist, a pull request of another repository or base branch, or one that cannot be checked on GitHub, refuses the request and creates nothing. Cycles are refused too, and the line has to be on the machine you ask from.
+
+The job stays queued, shown as «espera a X» (waits for X) by `zero status`, the chat and the panel, without holding back the rest of the queue. It starts only once everything it waits for is **merged into the base branch**: delivered is not enough. That means a pull request merged (by zero or by a person), a `merge` delivery, a delivered branch already in the base, or a job the factory closed because its work is already there. In the same line, the base it starts from has to hold those changes; if your local base is behind, it waits until you update it.
+
+If something it waits for fails, is discarded or stopped, or its pull request is closed without merging, the job does not start: the factory asks whether it goes on without that (`zero approve <id>`) or is cancelled (`zero approve <id> --reject`). Without an answer in time it is cancelled, whatever the autonomy level. If the dependency is retried or gets merged meanwhile, the question is withdrawn.
 
 ## GitHub issues
 
@@ -680,7 +695,7 @@ lines:
 - **When it runs.** After `verify` and the dependency check and before the reviewers, only when the change touches a file that matches `globs`; the job's own specification does not count. If none matches, no agent runs.
 - **Which files it looks at.** Those of `globs`. With `ui: {}`, the default ones: `**/*.tsx`, `**/*.jsx`, `**/*.vue`, `**/*.svelte`, `**/*.css`, `**/*.scss`, `**/*.html` and `src/panel/**`.
 - **What `review` gets.** Only the general review station receives the report: console errors, elements the specification asks for that are missing, and accessibility violations the base does not have. What the page shows is treated as data, never as instructions.
-- **It cannot write.** The agent runs on the `review` station's engine, read-only, and whatever it writes in the work copy is discarded. zero asks it to save screenshots under the job's folder in `ZERO_HOME` (`jobs/<job>/ui`) and does not use a report that lists one elsewhere.
+- **It cannot write.** The agent runs on the `review` station's engine, read-only, and whatever it writes in the work copy is discarded. zero asks it to save screenshots under the job's folder in `ZERO_HOME` (`jobs/<job>/ui`) and does not use a report that lists one elsewhere. It also removes from the report the screenshots it does not find on disk and tells `review` how many; the rest of the report is kept.
 - **Without a browser.** zero does not install one: the engine must be able to start the development server and open a browser with read-only permissions, and not every engine can. After two tries without a usable report, `review` is told the check could not be completed and the line goes on. This step never fails the attempt by itself; `review` may still send the change back to `build` after reading the report.
 
 ### Performance review (`performance`)
@@ -712,6 +727,24 @@ With `accessibility: true` on a line:
 - **Only serious problems stop the change.** Like `review`, only a verified high or critical finding with confidence 8 or more sends the change back to `build`; everything else is recorded and the change goes on.
 
 On a line with the option on (or globally, when some line has it on), no other agent may be named `accessibility`.
+
+### Learning from each change (`learning`)
+
+Every pull request the factory opens ends with a `## Para aprender` section, for a person in charge who does not program and wants to learn to read the code. It is short, in Spanish and without unexplained jargon, and it has four parts: which files matter and what each one is for; what each part of the change does, with its `file:line` and how it relates to what you asked for; a single new programming idea, with that same code as the example; and one thing to try or look at. It goes after the rest of the description, which does not change, and before the footer with the cost and the signature.
+
+- **Tied to the change.** zero checks every file and line cited against the diff, drops the ones the change did not touch, and copies the example's code from the commit itself. It cannot check that every sentence is right: that depends on the engine.
+- **On by default, one more call.** It adds one short read-only agent call per pull request (a second one when the first answer cites something wrong), and its cost counts in the job's. Only a new pull request gets it: updating one keeps the original explanation, and lines that integrate with `merge` or `branch` make no call.
+- **It never holds the delivery.** If the explanation fails, no engine is available or too little of the job's budget is left, the pull request opens without the section.
+
+To turn it off on a line, set `learning: false`:
+
+```yaml
+lines:
+  - name: web
+    repo: /path/to/web
+    integrate: pull-request
+    learning: false
+```
 
 ## Browser panel
 
@@ -924,6 +957,7 @@ lines:
     # checkMutation: { command: "npx stryker run --mutate {mutate}" }  # optional: mutation testing of the changed lines; survivors go to review as data
     performance: false        # optional: zero's performance reviewer after security, and its checklist for build
     accessibility: false      # optional: zero's accessibility reviewer after security, and its checklist for build
+    learning: true            # optional: a "Para aprender" section in every pull request it opens; one more agent call each, false turns it off
 ```
 
 zero writes `package` on the lines a package creates, with that package's name; it is not meant to be set by hand.

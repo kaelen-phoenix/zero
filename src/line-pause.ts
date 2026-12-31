@@ -1,4 +1,5 @@
 import { findLine } from "./config.js";
+import { pendingDependencies } from "./line/after.js";
 import type { FactoryContext } from "./app.js";
 import type { Job, Store } from "./state/store.js";
 import { migrationHolds } from "./line/migration-delivery.js";
@@ -15,8 +16,9 @@ export function linePaused(store: Store, line: string): string | undefined {
 export const pausedProblem = (line: string) => `la línea "${line}" está en pausa: reanudala con zero line resume ${line}`;
 
 /**
- * Queued or running jobs that keep the factory busy: queued jobs of a paused line wait for it to resume, and
- * those held by a migration wait for their first pull request, so they never hold back other lines' work, the initiative or the daytime unjam.
+ * Queued or running jobs that keep the factory busy: queued jobs of a paused line wait for it to resume, ones
+ * held by a migration wait for their first pull request and ones with pending dependencies wait for those, so
+ * none of them holds back other lines' work, the initiative or the daytime unjam.
  */
 export function activeJobs(store: Store, status: ("queued" | "running")[] = ["queued", "running"]): Job[] {
   const paused = new Map<string, boolean>();
@@ -25,7 +27,7 @@ export function activeJobs(store: Store, status: ("queued" | "running")[] = ["qu
     return paused.get(line)!;
   };
   const held = migrationHolds(store);
-  return store.listJobs({ status, limit: -1 }).filter((j) => j.status !== "queued" || (!isPaused(j.line) && !held.has(j.id)));
+  return store.listJobs({ status, limit: -1 }).filter((j) => j.status !== "queued" || (!isPaused(j.line) && !held.has(j.id) && !pendingDependencies(j).length));
 }
 
 export interface PausedLine {

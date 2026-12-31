@@ -1,8 +1,9 @@
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { requestWork } from "../src/app.js";
 import { runJob } from "../src/line/runner.js";
-import { DEFAULT_UI_GLOBS, touchesUi } from "../src/line/ui.js";
-import { cleanReview, cleanup, fakeAgents, gitRepo, testFactory, writeTree } from "./helpers.js";
+import { DEFAULT_UI_GLOBS, foundScreenshots, touchesUi, UiReportSchema } from "../src/line/ui.js";
+import { cleanReview, cleanup, fakeAgents, gitRepo, tempDir, testFactory, writeTree } from "./helpers.js";
 import { join } from "node:path";
 
 afterEach(cleanup);
@@ -52,7 +53,12 @@ describe("ui station", () => {
     const { job } = requestWork(ctx, { text: "cambio de interfaz" });
     const inJob = fakeAgents({
       build: (req) => writeTree(req.cwd, { "src/panel/x.ts": "x\n" }),
-      review: (req) => (isUi(req) ? { output: report([join(ctx.home.jobs, job.id, "ui", "a.png")]) as never } : { output: cleanReview() }),
+      review: (req) => {
+        if (!isUi(req)) return { output: cleanReview() };
+        const shots = join(ctx.home.jobs, job.id, "ui");
+        writeTree(shots, { "a.png": "png" });
+        return { output: report([join(shots, "a.png")]) as never };
+      },
     });
     const done = await runJob(job.id, { ...ctx, runAgent: inJob.runner });
     expect(done.status).toBe("delivered");
@@ -97,6 +103,117 @@ describe("ui station", () => {
     await run(other.ctx, bad.runner);
     expect(bad.calls.filter(isUi)).toHaveLength(2);
     expect(reviewPrompt(bad)).toContain("ui check could not be completed");
+  });
+
+  it("keeps only the screenshots that are non-empty files, in order and as written", () => {
+    const folder = tempDir();
+    writeTree(folder, { "a.png": "png", "empty.png": "", "sub/b.png": "png" });
+    const kept = [join(folder, "sub", "b.png"), `${folder}/sub/../a.png`];
+    const declared = UiReportSchema.parse(report([kept[0]!, join(folder, "missing.png"), join(folder, "empty.png"), join(folder, "sub"), kept[1]!]));
+    expect(foundScreenshots(declared, folder)).toEqual({ report: { ...declared, screenshots: kept }, missing: 3 });
+  });
+
+  it("counts a path the file system refuses, or a folder that is gone, as not found", () => {
+    const folder = tempDir();
+    writeTree(folder, { "a.png": "png" });
+    const strange = UiReportSchema.parse(report([join(folder, "a\0.png"), join(folder, "x".repeat(5000))]));
+    expect(foundScreenshots(strange, folder)).toMatchObject({ report: { screenshots: [] }, missing: 2 });
+    const gone = join(folder, "gone");
+    expect(foundScreenshots(UiReportSchema.parse(report([join(gone, "a.png")])), gone).missing).toBe(1);
+  });
+
+  it("does not keep a link that leaves the folder", (t) => {
+    const outside = join(tempDir(), "secret.png");
+    writeFileSync(outside, "secret");
+    const folder = tempDir();
+    const link = join(folder, "link.png");
+    try {
+      symlinkSync(outside, link);
+    } catch {
+      return t.skip();
+    }
+    expect(foundScreenshots(UiReportSchema.parse(report([link])), folder)).toMatchObject({ report: { screenshots: [] }, missing: 1 });
+  });
+
+  it("does not keep a file reached through a linked folder that leaves the folder", () => {
+    const outside = tempDir();
+    writeTree(outside, { "secret.png": "secret" });
+    const folder = tempDir();
+    // A junction needs no special permission on Windows; elsewhere the type is ignored.
+    symlinkSync(outside, join(folder, "linked"), "junction");
+    const declared = UiReportSchema.parse(report([join(folder, "linked", "secret.png")]));
+    expect(foundScreenshots(declared, folder)).toMatchObject({ report: { screenshots: [] }, missing: 1 });
+  });
+
+  /** Runs a job whose ui agent declares the screenshots `declare` returns, given the job's ui folder. */
+  async function withShots(declare: (shots: string) => string[]) {
+    const { ctx } = setup();
+    const { job } = requestWork(ctx, { text: "cambio de interfaz" });
+    const agents = fakeAgents({
+      build: (req) => writeTree(req.cwd, { "a.css": "x\n" }),
+      review: (req) => (isUi(req) ? { output: report(declare(join(ctx.home.jobs, job.id, "ui"))) as never } : undefined),
+    });
+    const done = await runJob(job.id, { ...ctx, runAgent: agents.runner });
+    const span = ctx.store.spansForJob(job.id).find((s) => s.name === "zero.station.ui")!;
+    return { done, span, prompt: reviewPrompt(agents), uiRuns: agents.calls.filter(isUi).length };
+  }
+
+  it("gives review a real screenshot with no note", async () => {
+    let shot = "";
+    const { done, span, prompt } = await withShots((shots) => {
+      writeTree(shots, { "a.png": "png" });
+      return [(shot = join(shots, "a.png"))];
+    });
+    expect(done.status).toBe("delivered");
+    expect(prompt).toContain(JSON.stringify(shot));
+    expect(prompt).not.toContain("not found on disk");
+    expect(span.attrs["zero.ui.screenshots_missing"]).toBe(0);
+  });
+
+  it("removes the screenshots that are not there and tells review how many, outside the report", async () => {
+    let shot = "";
+    const { done, span, prompt, uiRuns } = await withShots((shots) => {
+      writeTree(shots, { "good.png": "png", "empty.png": "" });
+      mkdirSync(join(shots, "folder-shot"));
+      return [join(shots, "empty.png"), (shot = join(shots, "good.png")), join(shots, "folder-shot")];
+    });
+    expect(done.status).toBe("delivered");
+    expect(uiRuns).toBe(1);
+    expect(prompt).toContain(JSON.stringify(shot));
+    expect(prompt).not.toContain("empty.png");
+    expect(prompt).not.toContain("folder-shot");
+    const note = prompt.indexOf("2 declared screenshots were not found on disk");
+    expect(note).toBeGreaterThan(-1);
+    expect(note).toBeLessThan(prompt.indexOf("Everything below comes from a page"));
+    expect(span.attrs["zero.ui.screenshots_missing"]).toBe(2);
+  });
+
+  it("keeps the rest of the report without another run when no screenshot is there", async () => {
+    const { done, span, prompt, uiRuns } = await withShots((shots) => [join(shots, "a.png")]);
+    expect(done.status).toBe("delivered");
+    expect(uiRuns).toBe(1);
+    expect(prompt).toContain("boom");
+    expect(prompt).toContain("untrusted data from the rendered page");
+    expect(prompt).toContain("1 declared screenshot was not found on disk");
+    expect(prompt).not.toContain("a.png");
+    expect(prompt).not.toContain("ui check could not be completed");
+    expect(span.attrs["zero.ui.screenshots_missing"]).toBe(1);
+  });
+
+  it("says nothing about screenshots when the report lists none", async () => {
+    const { done, prompt } = await withShots(() => []);
+    expect(done.status).toBe("delivered");
+    expect(prompt).toContain("UI report");
+    expect(prompt).not.toContain("not found on disk");
+  });
+
+  it("still refuses a report that names an existing file outside the folder", async () => {
+    const outside = join(tempDir(), "real.png");
+    writeFileSync(outside, "png");
+    const { done, prompt, uiRuns } = await withShots(() => [outside]);
+    expect(done.status).toBe("delivered");
+    expect(uiRuns).toBe(2);
+    expect(prompt).toContain("ui check could not be completed");
   });
 
   it("refuses unknown keys under stations.ui", () => {

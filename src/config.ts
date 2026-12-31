@@ -491,6 +491,8 @@ export const LineSchema = z.object({
   performance: z.boolean().optional(),
   /** Run zero's accessibility reviewer on every change, after security, and give build the `zero:accessibility` skill. Absent: off. */
   accessibility: z.boolean().optional(),
+  /** End every pull request the line opens with a `## Para aprender` section that explains the change to someone who does not program: one more agent call each. */
+  learning: z.boolean().default(true),
   /** The package that created this line on a local repository of its own (`ctx.repos.create`); idle stations leave it alone. */
   package: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "use lowercase letters, digits and dashes").optional(),
 });
@@ -889,6 +891,21 @@ const accessibilityAgent = (): LineAgent => ({
   maxTurns: 40,
   timeoutMinutes: 15,
   skills: [ACCESSIBILITY_SKILL],
+  origin: "zero",
+});
+
+/** Zero's agent that explains a change in its pull request. It never stops a change, so it is not one of `lineAgents` and its name is not reserved. */
+export const learningAgent = (): LineAgent => ({
+  name: "learning",
+  instructions: "learning.md",
+  type: "review",
+  after: "review",
+  access: "read",
+  blocking: false,
+  files: [],
+  maxTurns: 15,
+  timeoutMinutes: 5,
+  skills: [],
   origin: "zero",
 });
 

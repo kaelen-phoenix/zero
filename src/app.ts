@@ -43,6 +43,7 @@ import { intakeProblemKey, jiraProblemKey, linearProblemKey, securityAlertsKey, 
 import type { AlertEntry } from "./intake/security-alerts.js";
 import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, readMergeState, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia } from "./line/automerge.js";
 import { githubToken } from "./line/integrate.js";
+import { resolveDependencies, type PullRequestReader } from "./line/after.js";
 import { signedMerges } from "./signature.js";
 import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationRouteKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
 import { applyAdoption, makeBranches, readAdoption } from "./line/adopt.js";
@@ -56,7 +57,7 @@ import { auditProblem, PERFORMANCE_AUDIT_REQUEST_KEY, readPerformanceAuditReques
 import { readResearchRequest, readResearchRuns, RESEARCH_REQUEST_KEY, researchBudgetReached, researchOnDemandProblem, scrubLocal, type ResearchRequest, type ResearchRunRecord } from "./line/research.js";
 import { isPriority, PRIORITIES, storedPriority, type JobPriority } from "./priority.js";
 import { linePaused, pausedLines, type PausedLine } from "./line-pause.js";
-import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow } from "./state/store.js";
+import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow, type Dependency } from "./state/store.js";
 import { ageText, billingLine, formatArchive, formatDiscard, formatEgressSites, formatFactoryJob, formatJob, formatMerge, formatProposalDecision, formatRequest, formatResearchNotes, formatRetry, guestAccessText, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END, selfUpdateTargetText, sentLine, sentState } from "./format.js";
 import { log } from "./log.js";
 import { createGuest, guestLabel, guestNameKey, guestView, listGuests, MAX_GUEST_NAME, MAX_SCOPE_VALUE, recordGuestEvent, removeGuest, type GuestGrant, type GuestView } from "./panel/guests.js";
@@ -353,11 +354,11 @@ function checkRequest(ctx: FactoryContext, input: RequestInput): { text: string;
   return { text, budgetUsd, priority };
 }
 
-export function requestWork(ctx: FactoryContext, input: RequestInput): RequestResult {
+export function requestWork(ctx: FactoryContext, input: RequestInput, after?: Dependency[]): RequestResult {
   const { text, budgetUsd, priority } = checkRequest(ctx, input);
   const line = findLine(ctx.config, input.line);
   const level = currentLevel(ctx);
-  const job = ctx.store.createJob({ line: line.name, kind: input.kind ?? "request", request: text, budgetUsd, source: input.source, priority });
+  const job = ctx.store.createJob({ line: line.name, kind: input.kind ?? "request", request: text, budgetUsd, source: input.source, priority, after });
   ctx.tracer.start("zero.job", {
     id: ctx.tracer.jobSpanId(job.id),
     jobId: job.id,
@@ -395,22 +396,39 @@ export function requestLines(ctx: FactoryContext): string[] {
   return [...ctx.config.lines.map((l) => l.name), ...publishedElsewhere(ctx).map((r) => r.name)];
 }
 
-/**
- * The person in charge's request, also for a line another machine published and
- * this one does not have: then it waits in the outbox for the coordination pass,
- * which puts it on the shared queue with what the line needs.
- */
-export function requestAnywhere(ctx: FactoryContext, input: RequestInput): RequestResult | RequestSent {
+/** The published line another machine has that a request names; undefined for one of this machine's. Throws for a line that takes none. */
+function lineElsewhere(ctx: FactoryContext, input: RequestInput) {
   const { lines } = ctx.config;
   const published = publishedElsewhere(ctx);
   const name = input.line ?? (!lines.length && published.length === 1 ? published[0]!.name : undefined);
   // Archived here, it stays out of work: not even another machine's copy takes it.
   if (name && isArchived(ctx.config, name)) throw new Error(archivedMessage(name));
   const away = published.find((r) => r.name === name);
-  if (!away) {
-    if (name && published.length && !lines.some((l) => l.name === name)) throw new Error(`No existe la línea "${name}". Líneas: ${requestLines(ctx).join(", ")}.`);
-    return requestWork(ctx, input);
-  }
+  if (!away && name && published.length && !lines.some((l) => l.name === name)) throw new Error(`No existe la línea "${name}". Líneas: ${requestLines(ctx).join(", ")}.`);
+  return away;
+}
+
+/**
+ * The person in charge's request that goes after other jobs or pull requests (`after`, as written). Every
+ * dependency is checked before the job exists, and only a line of this machine takes them. Without any it is `requestAnywhere`.
+ */
+export async function requestWithDependencies(ctx: FactoryContext, input: RequestInput, after: string[] = [], api: PullRequestReader = directMerges(ctx)): Promise<RequestResult | RequestSent> {
+  if (!after.length) return requestAnywhere(ctx, input);
+  const away = lineElsewhere(ctx, input);
+  if (away) throw new Error(`La línea "${away.name}" no está en esta máquina: no puedo anotar dependencias para un pedido suyo. Pedilo sin dependencias o desde una máquina que la tenga.`);
+  checkRequest(ctx, input);
+  const line = findLine(ctx.config, input.line);
+  return requestWork(ctx, input, await resolveDependencies(ctx.store, line, after, api));
+}
+
+/**
+ * The person in charge's request, also for a line another machine published and
+ * this one does not have: then it waits in the outbox for the coordination pass,
+ * which puts it on the shared queue with what the line needs.
+ */
+export function requestAnywhere(ctx: FactoryContext, input: RequestInput): RequestResult | RequestSent {
+  const away = lineElsewhere(ctx, input);
+  if (!away) return requestWork(ctx, input);
   const { text, priority } = checkRequest(ctx, input);
   let id = newId();
   while (ctx.store.getJob(id)) id = newId();

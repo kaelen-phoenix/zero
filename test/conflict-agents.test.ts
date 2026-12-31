@@ -42,7 +42,7 @@ async function delivered(opts: { agents?: unknown[]; files?: Record<string, stri
   const ctx = testFactory({
     level: "L2",
     isolation: "worktree",
-    lines: [{ name: "demo", repo, integrate: "pull-request", autoMerge: true, maxAttempts: 3, verify: [`node -e "process.exit(0)"`], agents: opts.agents ?? [{ name: "resolver", type: "conflict" }] }],
+    lines: [{ name: "demo", repo, integrate: "pull-request", learning: false, autoMerge: true, maxAttempts: 3, verify: [`node -e "process.exit(0)"`], agents: opts.agents ?? [{ name: "resolver", type: "conflict" }] }],
   });
   const handlers: Record<string, Handler> = { build: (req) => void writeTree(req.cwd, opts.change ?? { "shared.txt": "job\n" }) };
   const agents = fakeAgents(new Proxy({}, { get: (_t, name: string) => (req: AgentRequest<any>, n: number) => handlers[name]?.(req, n) }));

@@ -65,6 +65,8 @@ function dropRequest(store: Pick<Store, "getKv" | "setKv">, job: Job, at: string
 export const prRefreshKey = (jobId: string) => `pr-refresh:${jobId}`;
 /** The verified findings of zero's performance reviewer that did not block its last passing run: the pull request lists them. */
 export const performanceFindingsKey = (jobId: string) => `performance-findings:${jobId}`;
+/** The `## Para aprender` section made for a commit of the job (`{ head, section }`, empty when it could not be made), so resuming the integration does not ask again. */
+export const learningKey = (jobId: string) => `learning:${jobId}`;
 
 export function prRefresh(store: Pick<Store, "getKv">, jobId: string): PrRefresh | undefined {
   const raw = store.getKv(prRefreshKey(jobId));
@@ -118,6 +120,9 @@ export const discardedByYou = (reason?: string) => `Lo descartaste vos${reason ?
 
 /** The stored reason of a failed job the factory closed on its own because its work is already in. */
 export const discardedByFactory = (why: string) => `Descartado por la fábrica: ${why}.`;
+
+/** Whether the factory closed the job because its work is already in the base branch. */
+export const closedAsAlreadyIn = (job: Pick<Job, "status" | "reason">) => job.status === "stopped" && !!job.reason?.startsWith("Descartado por la fábrica: ");
 
 /** The stored reason of a job whose claim another machine of a distributed factory took over: this copy ends without pushing, integrating or telling its origin. */
 export const LOST_TO_ANOTHER = "Lo retomó otra máquina de la fábrica.";
@@ -217,6 +222,7 @@ export async function finalizeJob(
   deps.store.deleteKv(performanceFindingsKey(job.id));
   // A failed or stopped job keeps it: retried, it still waits for that first pull request instead of opening another.
   if (outcome === "delivered") deps.store.deleteKv(migrationHoldKey(job.id));
+  deps.store.deleteKv(learningKey(job.id));
   if (line) dropJobRefs(line.repo, job.id);
   deps.store.deleteKv(jobRefsKey(job.id));
 

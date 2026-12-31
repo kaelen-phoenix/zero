@@ -3,7 +3,7 @@ import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { answerAnywhere, decideProposal, holdRemoteAction, type RemoteAction, briefing, listProposals, listResearchNotes, requestFromResearchNote, requestInvestigation, requestStationRun, requestUnjam, requestUpdate, uploadToStation, type UploadContent, waitResearchStart, waitStationStart, waitUnjamStart, waitUpdate, egressReport, ensureDaemon as startDaemon, factoryStatus, getJob, jobElsewhere, jobText, linesWithSkills, mergePullRequest, monthlyReport, openFactory, proposalsElsewhere, remoteSessionText, requestAnywhere, resume, reviveDaemon, setEgressRule, stop, trace, type FactoryContext, type MergeApiFactory } from "../app.js";
+import { answerAnywhere, decideProposal, holdRemoteAction, type RemoteAction, briefing, listProposals, listResearchNotes, requestFromResearchNote, requestInvestigation, requestStationRun, requestUnjam, requestUpdate, uploadToStation, type UploadContent, waitResearchStart, waitStationStart, waitUnjamStart, waitUpdate, egressReport, ensureDaemon as startDaemon, factoryStatus, getJob, jobElsewhere, jobText, linesWithSkills, mergePullRequest, monthlyReport, openFactory, proposalsElsewhere, remoteSessionText, requestWithDependencies, resume, reviveDaemon, setEgressRule, stop, trace, type FactoryContext, type MergeApiFactory } from "../app.js";
 import { onSubscription } from "../budget.js";
 import { formatArchive, formatDiscard, formatEgress, formatJob, formatMerge, formatProposalDecision, formatProposals, formatRequest, formatResearchNotes, formatStatus, researchNotice } from "../format.js";
 import type { FactoryHome } from "../home.js";
@@ -153,11 +153,12 @@ export function createZeroMcpServer(home: FactoryHome, opts: ZeroMcpOptions = {}
           .enum(["baja", "media", "alta", "urgente"])
           .optional()
           .describe("Priority; default 'media'. 'alta' goes ahead of the queue. Use 'urgente' (for example a security patch) only when the owner explicitly asks for it."),
+        after: z.array(z.string()).optional().describe("What this work goes after, only when the owner says so: job ids, '#N' or pull request URLs of the project. It starts once all of them are merged into the base branch."),
       },
     },
-    ({ text: request, line, kind, priority }) =>
+    ({ text: request, line, kind, priority, after }) =>
       withFactory(home, async (ctx) => {
-        const result = requestAnywhere(ctx, { text: request, line, kind, priority });
+        const result = await requestWithDependencies(ctx, { text: request, line, kind, priority }, after);
         const started = autoStart && (await ensureDaemon(ctx));
         return formatRequest(result) + (started ? "\nLa fábrica estaba apagada: la encendí." : "");
       }),

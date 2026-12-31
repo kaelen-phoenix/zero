@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { answerAnywhere, confirmRemoteAction, decideProposal, factoryStatus, factoryView, jobText, LAUNCH_KEY, pendingRemoteActions, proposalsElsewhere, requestAnywhere, requestLines, requestsView, requestWork, type FactoryContext, type RequestSent } from "../src/app.js";
+import { answerAnywhere, confirmRemoteAction, decideProposal, factoryStatus, factoryView, jobText, LAUNCH_KEY, pendingRemoteActions, proposalsElsewhere, requestAnywhere, requestLines, requestsView, requestWithDependencies, requestWork, type FactoryContext, type RequestSent } from "../src/app.js";
 import { linesPass } from "../src/coord/lines.js";
 import { outbox, type OutboxEntry } from "../src/coord/outbox.js";
 import { coordPass, PROBE_KEY } from "../src/coord/pass.js";
@@ -570,6 +570,14 @@ describe("asking for work on a line of another machine", () => {
     expect(() => ask(b, { priority: "ya" })).toThrow("No conozco la prioridad");
     expect(() => ask(b, { text: "x".repeat(100_001) })).toThrow("100000 caracteres");
     expect(outbox(b.store)).toEqual([]);
+  });
+
+  it("takes no dependencies for a line that is not here, and notes nothing", async () => {
+    const { b } = await published();
+    const here = requestWork(b, { text: "Acá", line: "demo" }).job;
+    await expect(requestWithDependencies(b, { text: "Un buscador", line: "tienda" }, [here.id])).rejects.toThrow('La línea "tienda" no está en esta máquina');
+    expect(outbox(b.store)).toEqual([]);
+    expect(b.store.listJobs()).toHaveLength(1);
   });
 
   it("leaves this machine's lines as always, and everything as always without distributed", async () => {

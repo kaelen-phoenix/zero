@@ -1,4 +1,5 @@
-import type { Approvals, Job } from "../state/store.js";
+import type { Approvals, Dependency, Job } from "../state/store.js";
+import { dependencyName } from "./after.js";
 import { closeQuestion, finalizeJob, rejectedByYou, type LedgerDeps } from "./finish.js";
 
 export type Decision = "approve" | "reject";
@@ -33,6 +34,12 @@ function granted(job: Job): Approvals {
   return a;
 }
 
+/** The job's dependencies once the broken ones it asked about are waived. */
+function waived(job: Job): Dependency[] {
+  const asked = (job.question!.data?.dependencies as string[] | undefined) ?? [];
+  return (job.after ?? []).map(({ note: _note, ...d }) => (!d.done && asked.includes(dependencyName(d)) ? { ...d, done: "waived" } : d));
+}
+
 /**
  * Applies the owner's answer to a waiting job. Approving puts it back in the
  * queue to continue after the approved point; rejecting stops it.
@@ -50,5 +57,5 @@ export async function answerJob(deps: LedgerDeps, job: Job, decision: Decision, 
 export function approveJob(deps: LedgerDeps, job: Job): Job {
   if (job.status !== "waiting" || !job.question) throw new Error(`El trabajo ${job.id} no está esperando una respuesta (estado: ${job.status}).`);
   closeQuestion(deps, job, "approve");
-  return deps.store.updateJob(job.id, { status: "queued", question: null, approvals: granted(job) });
+  return deps.store.updateJob(job.id, { status: "queued", question: null, approvals: granted(job), ...(job.question.kind === "dependency" && { after: waived(job) }) });
 }

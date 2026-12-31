@@ -58,6 +58,8 @@ import { detectReverts } from "./line/reverts.js";
 import { scoutPass } from "./line/scout.js";
 import { recruitPass } from "./line/recruit.js";
 import { discardResolved } from "./line/discard.js";
+import { pendingDependencies } from "./line/after.js";
+import { dependencyPass } from "./line/after-pass.js";
 import { closeInterruptedUnjam, resendAfterCapability, unjamOnDemandPass, unjamOnDemandReady, unjamPass, urgentUnjamPass } from "./line/unjam.js";
 import { switchLockHeldAt } from "./self-update-switch.js";
 import { afterFailure, closeInterruptedUpdate, importSwitchResult, isMachineFailure, launchSwitch, ofChannel, readSelfUpdate, readUpdateRequest, realSelfUpdateDeps, recordSelfUpdate, retriesAlone, selfUpdateCheck, selfUpdateWanted, type SelfUpdateDeps, type SwitchLauncher } from "./self-update.js";
@@ -470,6 +472,22 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       });
   };
 
+  // What held jobs wait for. A GitHub pause only holds back asking about pull requests.
+  let dependenciesAt = 0;
+  let following: Promise<void> | undefined;
+  const followDependencies = () => {
+    if (following || Date.now() - dependenciesAt < (opts.once ? 0 : INTAKE_MS)) return following;
+    dependenciesAt = Date.now();
+    const merges = githubPaused() ? undefined : (opts.merges ?? realMerges(ctx, meter, "dependencies"));
+    following = dependencyPass(ctx, merges)
+      .catch((err) => log.warn("dependency pass failed", { error: String(err) }))
+      .finally(() => {
+        meter.endRun("dependencies");
+        following = undefined;
+      });
+    return following;
+  };
+
   // A distributed factory's heartbeat and machine list, through the meter, at most every heartbeatSeconds; a single-machine factory sends nothing.
   let coordAt = 0;
   let coordinating: Promise<unknown> | undefined;
@@ -526,7 +544,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     const ended = FINAL_STATUSES.includes(end.status) && end.reason !== LOST_TO_ANOTHER;
     const shutDown = end.status === "queued" && signal.aborted && signal.reason === ("shutdown" satisfies StopReason);
     if (!ended && !shutDown) return;
-    await releaseJob(api, end.id, machine, end.status, now()).catch((err) => log.warn("releasing the job's claim failed", { job: end.id, error: String(err) }));
+    await releaseJob(api, end.id, machine, end.status, now(), end.delivery).catch((err) => log.warn("releasing the job's claim failed", { job: end.id, error: String(err) }));
   };
 
   // What the lines' external services cost this month; the pass itself keeps each service to once a local day.
@@ -828,6 +846,9 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       lookAtInstall();
       resendRefused();
       closeResolved();
+      // A `once` run sees what it released before it decides there is nothing to start.
+      const followed = followDependencies();
+      if (opts.once) await followed;
       exportTraces();
       // A package update under way is about to turn this daemon off: what it would cut waits for the next one.
       let packageBusy = packageUpdating();
@@ -900,6 +921,8 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
             await finalizeJob(ctx, job, "failed", { reason: `La línea "${job.line}" ya no existe en la fábrica.` });
             continue;
           }
+          // What it goes after is not in the base yet: it takes no turn and no slot.
+          if (pendingDependencies(job).length) continue;
           if (boxWait) continue;
           // A paused line's jobs stay queued, as they are, until it is resumed.
           if (linePaused(store, line.name)) continue;
@@ -992,6 +1015,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     await checkingInstall;
     await resending;
     await closingResolved;
+    await following;
     await exporting;
     await scheduling;
     await demanding;
