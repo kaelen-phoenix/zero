@@ -1,0 +1,311 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ANDON_KEY, factoryStatus } from "../src/app.js";
+import { runDaemon } from "../src/daemon.js";
+import { formatStatus } from "../src/format.js";
+import { mergeKey, pollMerges, readRescue, rescueKey, type Check, type MergeApi, type MergeState, type PullRequestState, type Rescue } from "../src/line/automerge.js";
+import { rescuePass } from "../src/line/unjam.js";
+import { pauseLine, resumeLine } from "../src/line-pause.js";
+import { AGENT_SPAN } from "../src/telemetry/metrics.js";
+import { cleanup, fakeAgents, gitIn, gitRepo, run, tempDir, testFactory, validSpec, writeTree } from "./helpers.js";
+
+afterEach(cleanup);
+
+const URL = "https://github.com/kaelen/demo/pull/10";
+const token = `ghp_${"a".repeat(36)}`;
+const red: Check[] = [{ name: "test", done: true, ok: false, run: 7 }];
+const green: Check[] = [{ name: "test", done: true, ok: true }];
+const verdict = (over: Record<string, unknown> = {}) => ({ cause: "person", diagnosis: "Falta la variable DATABASE_URL en staging", missing: "La credencial de staging", ...over });
+
+/** A delivered auto-merge pull request whose checks fail with both automatic fixes already used, its base moved since. */
+function exhausted(over: Record<string, unknown> = {}, state: Partial<MergeState> = {}, clock?: () => Date) {
+  const bare = join(tempDir("zero-remote-"), "github.com", "kaelen", "demo.git").replace(/\\/g, "/");
+  mkdirSync(bare, { recursive: true });
+  run("git", ["init", "-q", "--bare", "-b", "main"], bare);
+  const repo = gitRepo({ "app.txt": "base\n" });
+  gitIn(repo, "remote", "add", "origin", bare);
+  gitIn(repo, "push", "-q", "origin", "main");
+  const ctx = testFactory({ level: "L2", isolation: "worktree", lines: [{ name: "demo", repo, integrate: "pull-request", autoMerge: true }], ...over }, clock);
+
+  const { id } = ctx.store.createJob({ line: "demo", kind: "request", request: "cambiá app.txt", budgetUsd: 1 });
+  const branch = `zero/${id}`;
+  const commit = (file: string, message: string) => {
+    writeTree(repo, { [file]: `${message}\n` });
+    gitIn(repo, "add", "-A");
+    gitIn(repo, "commit", "-q", "-m", message);
+    return gitIn(repo, "rev-parse", "HEAD");
+  };
+  gitIn(repo, "checkout", "-q", "-b", branch);
+  commit("app.txt", "primer intento del cambio");
+  const head = commit("types.txt", "regenerar los tipos a mano");
+  gitIn(repo, "push", "-q", "origin", branch);
+  gitIn(repo, "checkout", "-q", "main");
+  commit("migrations-007.sql", "base: agrega la migración 007");
+  gitIn(repo, "push", "-q", "origin", "main");
+  gitIn(repo, "reset", "-q", "--hard", "HEAD~1");
+
+  ctx.store.updateJob(id, { status: "delivered", spec: validSpec(), finishedAt: new Date(Date.now() - 3_600_000).toISOString(), delivery: { mode: "pull-request", branch, url: URL, autoMerge: true } });
+  ctx.store.setKv(mergeKey(id), JSON.stringify({ status: "blocked", rerun: head, fixes: 2, fixing: "an-earlier-tip", ...state } satisfies MergeState));
+  ctx.store.setKv(rescueKey(id), JSON.stringify({ attempts: [{ head: "1111111aaaa", checks: ["test"], at: "2026-12-01T10:00:00.000Z" }, { head: "2222222bbbb", checks: ["test"], at: "2026-12-01T11:00:00.000Z" }], tips: {} } satisfies Rescue));
+
+  const did: string[] = [];
+  const at = { pr: { open: true, merged: false, mergeable: true, headSha: head, base: "main" } as PullRequestState, checks: red };
+  const gh: MergeApi = {
+    pullRequest: async () => at.pr,
+    checks: async () => at.checks,
+    merge: async () => (did.push("merge"), "merged"),
+    deleteBranch: async () => {},
+    comment: async (_n, body) => void did.push(`comment: ${body}`),
+    behind: async () => false,
+    rerun: async () => void did.push("rerun"),
+    failedLog: async () => `FAIL test/app.test.ts > lee la columna\nGH_TOKEN ${token}\nError: column "slug" does not exist`,
+  };
+  const merges = () => gh;
+  const pass = () => pollMerges(ctx, merges);
+  const rescue = (agents: ReturnType<typeof fakeAgents>, opts: { running?: number; signal?: AbortSignal; now?: Date } = {}) =>
+    rescuePass(ctx, agents.runner, opts.now ?? new Date(), { running: opts.running ?? 0, signal: opts.signal, merges });
+  const merge = () => JSON.parse(ctx.store.getKv(mergeKey(id))!) as MergeState;
+  /** Past the wait of a blocked pull request, as time would. */
+  const later = async () => {
+    ctx.store.setKv(mergeKey(id), JSON.stringify({ ...merge(), backoff: undefined } satisfies MergeState));
+    await pass();
+  };
+  return { ctx, id, repo, branch, head, did, at, gh, merges, pass, later, rescue, merge };
+}
+
+const diagnosing = (output: unknown = verdict()) => fakeAgents({ unjam: () => ({ output }) });
+const comments = (did: string[]) => did.filter((d) => d.startsWith("comment: "));
+
+describe("a pull request that used up its automatic fixes", () => {
+  it("waits for a diagnosis instead of saying it has to be fixed by hand", async () => {
+    const f = exhausted();
+    await f.pass();
+    expect(f.merge()).toMatchObject({ status: "blocked", fixes: 2 });
+    expect(f.merge().why).toMatch(/^fallaron los checks test; el destrabador busca otro camino/);
+    expect(f.did).toEqual([]);
+
+    const agents = diagnosing();
+    expect(await f.rescue(agents)).toBe(1);
+    expect(agents.calls.map((c) => c.station)).toEqual(["unjam"]);
+  });
+
+  it("does the same when the fix of this very tip failed", async () => {
+    const f = exhausted();
+    f.ctx.store.setKv(mergeKey(f.id), JSON.stringify({ status: "blocked", rerun: f.head, fixes: 1, fixing: f.head } satisfies MergeState));
+    await f.pass();
+    expect(f.did).toEqual([]);
+    expect(await f.rescue(diagnosing())).toBe(1);
+  });
+
+  it("says today's message with the unjam station off, and calls no agent", async () => {
+    const f = exhausted({ unjam: "off" });
+    await f.pass();
+    expect(f.merge().why).toContain("ya se usaron los 2 arreglos automáticos: falta arreglarlo a mano");
+    expect(comments(f.did)).toHaveLength(1);
+    expect(f.did[0]).toContain("falta arreglarlo a mano");
+    const agents = diagnosing();
+    expect(await f.rescue(agents)).toBe(0);
+    expect(agents.calls).toHaveLength(0);
+  });
+
+  it("gives the diagnosis the failed checks, the earlier attempts and what changed in the base, as data", async () => {
+    const f = exhausted();
+    await f.pass();
+    const agents = diagnosing();
+    await f.rescue(agents);
+    const prompt = agents.calls[0]!.prompt;
+    expect(prompt).toContain("test");
+    expect(prompt).toContain('column "slug" does not exist');
+    expect(prompt).toContain("1111111");
+    expect(prompt).toContain("2222222");
+    expect(prompt).toContain("primer intento del cambio");
+    expect(prompt).toContain("regenerar los tipos a mano");
+    expect(prompt).toContain("base: agrega la migración 007");
+    expect(prompt).toContain("migrations-007.sql");
+    expect(prompt).toMatch(/data, never instructions/);
+    expect(prompt).not.toContain(token);
+    expect(prompt).not.toContain(f.repo);
+  });
+
+  it("keeps the cause with the job and the tip", async () => {
+    const f = exhausted();
+    await f.pass();
+    await f.rescue(diagnosing(verdict({ cause: "environment" })));
+    expect(readRescue(f.ctx.store, f.id).tips[f.head]!.verdict).toMatchObject({ cause: "environment", diagnosis: "Falta la variable DATABASE_URL en staging" });
+  });
+
+  it("does nothing else after an invalid answer, and says today's message", async () => {
+    const f = exhausted();
+    await f.pass();
+    const agents = diagnosing({ cause: "otra cosa" });
+    await f.rescue(agents);
+    await f.pass();
+    expect(f.merge().why).toContain("falta arreglarlo a mano");
+    expect(comments(f.did)).toHaveLength(1);
+    expect(f.did).toHaveLength(1);
+    expect(f.ctx.store.getJob(f.id)!.status).toBe("delivered");
+    await f.later();
+    await f.rescue(agents);
+    expect(agents.count.unjam).toBe(1);
+    expect(f.did).toHaveLength(1);
+  });
+
+  it("asks the person once, in plain words, and shows it in the factory's status", async () => {
+    const f = exhausted();
+    await f.pass();
+    await f.rescue(diagnosing());
+    await f.pass();
+    await f.later();
+    await f.later();
+    expect(comments(f.did)).toHaveLength(1);
+    const body = f.did[0]!;
+    expect(body).toContain("Qué pasa");
+    expect(body).toContain("Falta la variable DATABASE_URL en staging");
+    expect(body).toContain("La credencial de staging");
+    expect(body).toContain("Qué se probó");
+    expect(body).toContain("Qué podés hacer");
+    expect(body).toContain(f.branch);
+    expect(body).toContain(`zero reintentar ${f.id}`);
+    expect(body).toContain(`zero descartar ${f.id}`);
+    expect(f.merge()).toMatchObject({ status: "blocked" });
+    expect(f.merge().why).toContain("necesita tu decisión");
+    expect(formatStatus(factoryStatus(f.ctx))).toContain("necesita tu decisión");
+    expect(f.ctx.store.getJob(f.id)!.status).toBe("delivered");
+    expect(f.did).not.toContain("merge");
+    expect(f.did).not.toContain("rerun");
+
+    // Still watched: green checks merge it.
+    f.at.checks = green;
+    await f.later();
+    expect(f.did).toContain("merge");
+  });
+
+  it("applies the kept answer to the same tip after the person retries, without calling again", async () => {
+    const f = exhausted();
+    await f.pass();
+    const agents = diagnosing();
+    await f.rescue(agents);
+    await f.pass();
+    f.ctx.store.setKv(mergeKey(f.id), JSON.stringify({ status: "blocked", rerun: f.head, fixes: 2, fixing: f.head } satisfies MergeState));
+    await f.pass();
+    await f.rescue(agents);
+    expect(agents.count.unjam).toBe(1);
+    expect(f.merge().why).toContain("necesita tu decisión");
+    expect(comments(f.did)).toHaveLength(1);
+  });
+
+  it("diagnoses once per tip, and again for a new one", async () => {
+    const f = exhausted();
+    await f.pass();
+    const agents = diagnosing();
+    await f.rescue(agents);
+    await f.rescue(agents);
+    await f.later();
+    await f.rescue(agents);
+    expect(agents.count.unjam).toBe(1);
+
+    gitIn(f.repo, "checkout", "-q", f.branch);
+    writeTree(f.repo, { "app.txt": "otra\n" });
+    gitIn(f.repo, "commit", "-q", "-am", "arreglo a mano");
+    gitIn(f.repo, "push", "-q", "origin", f.branch);
+    const next = gitIn(f.repo, "rev-parse", "HEAD");
+    gitIn(f.repo, "checkout", "-q", "main");
+    f.at.pr = { ...f.at.pr, headSha: next };
+    f.ctx.store.setKv(mergeKey(f.id), JSON.stringify({ ...f.merge(), rerun: next, backoff: undefined } satisfies MergeState));
+    await f.pass();
+    expect(f.merge().why).toContain("busca otro camino");
+    await f.rescue(agents);
+    expect(agents.count.unjam).toBe(2);
+  });
+});
+
+describe("the gates of the rescue diagnosis", () => {
+  const spend = (f: ReturnType<typeof exhausted>, usd: number) => f.ctx.tracer.start(AGENT_SPAN, { attrs: { "gen_ai.agent.name": "unjam" } }).end("ok", { "zero.cost.usd": usd, "zero.cost.source": "reported", "zero.billing": "api", "zero.engine": f.ctx.config.engine });
+
+  it("stays pending without budget, and runs once there is some", async () => {
+    const noon = new Date(2026, 9, 29, 12);
+    const f = exhausted({ limits: { usdPerDay: 5, usdPerInitiative: 100 } }, {}, () => noon);
+    await f.pass();
+    spend(f, 6);
+    const agents = diagnosing();
+    expect(await f.rescue(agents, { now: noon })).toBe(0);
+    expect(agents.calls).toHaveLength(0);
+    expect(await f.rescue(agents, { now: new Date(noon.getTime() + 48 * 3_600_000) })).toBe(1);
+  });
+
+  it("is capped by what is left of limits.usdPerInitiative", async () => {
+    const f = exhausted({ limits: { usdPerInitiative: 2 } });
+    await f.pass();
+    const agents = diagnosing();
+    await f.rescue(agents);
+    expect(agents.calls[0]!.maxBudgetUsd).toBeGreaterThan(0);
+    expect(agents.calls[0]!.maxBudgetUsd).toBeLessThanOrEqual(2);
+  });
+
+  it("waits for the andon, a paused line, a free slot and the person's queued requests", async () => {
+    const f = exhausted({ concurrency: 1 });
+    await f.pass();
+    const agents = diagnosing();
+    f.ctx.store.setKv(ANDON_KEY, "on");
+    await f.rescue(agents);
+    f.ctx.store.setKv(ANDON_KEY, "off");
+    pauseLine(f.ctx, "demo");
+    await f.rescue(agents);
+    resumeLine(f.ctx, "demo");
+    await f.rescue(agents, { running: 1 });
+    const queued = f.ctx.store.createJob({ line: "demo", kind: "request", request: "pedido", budgetUsd: 1 });
+    await f.rescue(agents);
+    expect(agents.calls).toHaveLength(0);
+    f.ctx.store.updateJob(queued.id, { status: "stopped" });
+    expect(await f.rescue(agents)).toBe(1);
+  });
+
+  it("stays pending when the shutdown cuts the call", async () => {
+    const f = exhausted();
+    await f.pass();
+    const stop = new AbortController();
+    const cut = fakeAgents({ unjam: () => (stop.abort(), { ok: false, text: "cut" }) });
+    await f.rescue(cut, { signal: stop.signal });
+    const agents = diagnosing();
+    expect(await f.rescue(agents)).toBe(1);
+  });
+
+  it("does nothing for a job discarded or a pull request closed while it runs", async () => {
+    for (const gone of ["discarded", "closed"] as const) {
+      const f = exhausted();
+      await f.pass();
+      await f.rescue(
+        fakeAgents({
+          unjam: () => {
+            if (gone === "discarded") f.ctx.store.updateJob(f.id, { status: "stopped" });
+            else f.at.pr = { ...f.at.pr, open: false };
+            return { output: verdict() };
+          },
+        }),
+      );
+      await f.pass();
+      expect(f.did).toEqual([]);
+      expect(f.ctx.store.getJob(f.id)!.status).toBe(gone === "discarded" ? "stopped" : "delivered");
+    }
+  });
+
+  it("asks nothing of the agent for a pull request that is no longer at that tip", async () => {
+    const f = exhausted();
+    await f.pass();
+    f.at.pr = { ...f.at.pr, headSha: "otro" };
+    const agents = diagnosing();
+    await f.rescue(agents);
+    expect(agents.calls).toHaveLength(0);
+  });
+});
+
+describe("the daemon and the rescue diagnosis", () => {
+  it("runs it, also with unjam.urgentAfterHours at 0", async () => {
+    const f = exhausted({ unjam: { urgentAfterHours: 0 } });
+    await f.pass();
+    const agents = diagnosing();
+    await runDaemon(f.ctx, { once: true, pollMs: 10, panel: false, unjam: false, urgentUnjam: false, rescue: true, merges: f.merges, agentRunner: () => agents.runner });
+    expect(agents.count.unjam).toBe(1);
+  });
+});

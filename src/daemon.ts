@@ -56,7 +56,7 @@ import { detectReverts } from "./line/reverts.js";
 import { scoutPass } from "./line/scout.js";
 import { recruitPass } from "./line/recruit.js";
 import { discardResolved } from "./line/discard.js";
-import { closeInterruptedUnjam, resendAfterCapability, unjamOnDemandPass, unjamOnDemandReady, unjamPass, urgentUnjamPass } from "./line/unjam.js";
+import { closeInterruptedUnjam, rescuePass, rescuePending, resendAfterCapability, unjamOnDemandPass, unjamOnDemandReady, unjamPass, urgentUnjamPass } from "./line/unjam.js";
 import { switchLockHeldAt } from "./self-update-switch.js";
 import { afterFailure, closeInterruptedUpdate, importSwitchResult, isMachineFailure, launchSwitch, ofChannel, readSelfUpdate, readUpdateRequest, realSelfUpdateDeps, recordSelfUpdate, retriesAlone, selfUpdateCheck, selfUpdateWanted, type SelfUpdateDeps, type SwitchLauncher } from "./self-update.js";
 import { signedDeploys, signedIssues, signedMerges } from "./signature.js";
@@ -106,6 +106,8 @@ export interface DaemonOptions {
   unjam?: boolean;
   /** Run the unjam station during the day for a line with a pull request blocked too long (`unjam.urgentAfterHours`), busy factory or not. Defaults to on, except in `once` runs. */
   urgentUnjam?: boolean;
+  /** Diagnose pull requests whose automatic fixes are used up, busy factory or not. Defaults to on, except in `once` runs. */
+  rescue?: boolean;
   /** Run the unjam station when the person in charge asks for it, busy factory or not. Defaults to on, except in `once` runs. */
   unjamOnDemand?: boolean;
   /** Run the research station while the factory is idle. Defaults to on, except in `once` runs. */
@@ -721,6 +723,19 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       });
   };
 
+  // A pull request out of automatic fixes waits for its one diagnosis, taking the daytime pass's place so two never run at once.
+  let rescueAt = 0;
+  const runRescue = () => {
+    if (urgent || idle || unjamming || !(opts.rescue ?? !opts.once) || ctx.config.unjam === "off" || (opts.once ? rescueAt > 0 : Date.now() - rescueAt < INTAKE_MS) || githubPaused() || !rescuePending(store).length) return;
+    rescueAt = Date.now();
+    urgent = rescuePass(ctx, passRunner(ctx.config), now(), { running: running.size, signal: researchStop.signal, merges: opts.merges ?? realMerges(ctx, meter, "unjam") })
+      .catch((err) => log.warn("rescue diagnosis failed", { error: String(err) }))
+      .finally(() => {
+        meter.endRun("unjam");
+        urgent = undefined;
+      });
+  };
+
   // An unjam run the person in charge asked for: its own background pass, which takes no job slot and waits for no job. Never two diagnoses at
   // once, and limits.usdPerInitiative is shared: it waits for the daytime pass to end and runs between the idle run's steps, never along with one.
   let unjamming: Promise<void> | undefined;
@@ -810,6 +825,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         runOnDemand();
         runBusyStations();
         runUnjamOnDemand();
+        runRescue();
         runUrgentUnjam();
         runResearchOnDemand();
         runPerformanceAudit();

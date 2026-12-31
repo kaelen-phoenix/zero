@@ -2,12 +2,12 @@
 
 ## 1. Etapa 1: Diagnóstico y pregunta
 
-- [ ] 1.1 Crear el cambio de OpenSpec openspec/changes/zero-fcd36438/ y validarlo
-- [ ] 1.2 En automerge.ts, registrar el historial de arreglos en fixChecks y, al agotarse con unjam encendido, guardar el pedido kv rescue:<job> y dejar el pull request blocked sin comentar
-- [ ] 1.3 En unjam.ts, agregar RescueOutput (causa, diagnóstico, enfoque, dependsOn, paths, qué falta), el prompt de rescate y rescuePass con topes (uno por punta, presupuesto, andon, pausa, concurrency, prioridad); actualizar agents/unjam.md
-- [ ] 1.4 Conectar rescuePass en daemon.ts con test de cableado
-- [ ] 1.5 Al haber veredicto, publicar una sola vez la pregunta (en esta etapa para todas las causas) y mostrarla en el estado; con salida inválida, el mensaje de hoy
-- [ ] 1.6 Tests en test/rescue.test.ts y ajuste de los existentes
+- [x] 1.1 Crear el cambio de OpenSpec openspec/changes/zero-fcd36438/ y validarlo
+- [x] 1.2 En automerge.ts, registrar el historial de arreglos en fixChecks y, al agotarse con unjam encendido, guardar el pedido kv rescue:<job> y dejar el pull request blocked sin comentar
+- [x] 1.3 En unjam.ts, agregar RescueOutput (causa, diagnóstico, enfoque, dependsOn, paths, qué falta), el prompt de rescate y rescuePass con topes (uno por punta, presupuesto, andon, pausa, concurrency, prioridad); actualizar agents/unjam.md
+- [x] 1.4 Conectar rescuePass en daemon.ts con test de cableado
+- [x] 1.5 Al haber veredicto, publicar una sola vez la pregunta (en esta etapa para todas las causas) y mostrarla en el estado; con salida inválida, el mensaje de hoy
+- [x] 1.6 Tests en test/rescue.test.ts y ajuste de los existentes
 
 ## 2. Etapa 2: Actualizar, relanzar y esperar
 
