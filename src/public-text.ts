@@ -12,15 +12,37 @@ const OTHER_PATHS = [
   /(?<![\w\\])\\\\?[\w.$-]+\\[\w.$-]/,
 ];
 
-/** From the first local path to the end of its line: a path with spaces has no other known end. */
+/** Where the first local path, or the mark `reportText` left for one, starts; -1 without any. */
+function firstPath(text: string): number {
+  const found = [text.indexOf(LOCAL_PATH), ...OTHER_PATHS.map((p) => text.search(p))].filter((i) => i >= 0);
+  return found.length ? Math.min(...found) : -1;
+}
+
+/**
+ * A path with spaces has no known end, so it goes to the end of its line.
+ * Between a pair of backticks the end is known: the whole content of the pair
+ * goes and the line is read on. With an odd count or two in a row nobody knows
+ * which ones pair, so the line counts as having no pairs.
+ */
 function dropPaths(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => {
-      const at = Math.min(...[...OTHER_PATHS, new RegExp(LOCAL_PATH.replace(/[()]/g, "\\$&"))].map((p) => line.search(p)).filter((i) => i >= 0));
-      return Number.isFinite(at) ? `${line.slice(0, at)}${LOCAL_PATH}` : line;
-    })
-    .join("\n");
+  return text.split("\n").map(dropLinePaths).join("\n");
+}
+
+function dropLinePaths(line: string): string {
+  const pieces = line.split("`");
+  // An odd number of backticks leaves an even number of pieces.
+  const spans = pieces.length % 2 && !line.includes("``") ? pieces : [line];
+  const out: string[] = [];
+  for (const [i, span] of spans.entries()) {
+    const at = firstPath(span);
+    if (at < 0) out.push(span);
+    else if (i % 2) out.push(LOCAL_PATH);
+    else {
+      out.push(`${span.slice(0, at)}${LOCAL_PATH}`);
+      break;
+    }
+  }
+  return out.join("`");
 }
 
 /**

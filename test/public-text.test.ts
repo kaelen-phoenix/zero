@@ -63,4 +63,39 @@ describe("public text filter", () => {
     expect(out.text).toContain("https://zerointheloop.com/a");
     expect(out.text).not.toContain("/opt/app");
   });
+
+  it.each([
+    ["a web route", "La ruta `/api/orders` devuelve 404 si no hay pedido", "La ruta `(ruta local)` devuelve 404 si no hay pedido"],
+    ["two paths", "Entre `/api/orders` y `/opt/app/x` hay un `README.md` más", "Entre `(ruta local)` y `(ruta local)` hay un `README.md` más"],
+    ["a path inside a command", "Corré `cat /opt/mi app/x` y seguí", "Corré `(ruta local)` y seguí"],
+    ["only the line that has it", "Mirá `/opt/mi app/x y seguí\nLa ruta `/api/orders` anda", "Mirá `(ruta local)\nLa ruta `(ruta local)` anda"],
+  ])("hides only what is between backticks: %s", (_name, text, expected) => {
+    expect(clean(text)).toEqual({ text: expected, removed: true });
+  });
+
+  it.each([
+    ["Windows", "C:\\Program Files\\zero\\x"],
+    ["home", "/home/ana maria/obra/x"],
+    ["file URL", "file:///home/ana maria/obra/x"],
+    ["folder with spaces in a repository with spaces", `${WIN_REPO}\\mis notas\\x`],
+    ["sibling of that repository", `${WIN_REPO}-viejo\\mis notas\\x`],
+  ])("leaves no rest of a path with spaces between backticks: %s", (_name, path) => {
+    expect(clean(`Mirá \`${path}\` y seguí`)).toEqual({ text: "Mirá `(ruta local)` y seguí", removed: true });
+  });
+
+  it.each([
+    ["a path outside the pairs", "Entre `/api/orders` y /opt/mi app/x queda `algo` más", "Entre `(ruta local)` y (ruta local)"],
+    ["an unclosed backtick", "Mirá `/home/ana maria/obra/x y seguí", "Mirá `(ruta local)"],
+    ["a stray backtick next to a pair", "Una ` suelta y `/opt/mi app/obra` y seguí", "Una ` suelta y `(ruta local)"],
+    ["double backticks", "Mirá ``/opt/mi app/obra`` y seguí", "Mirá ``(ruta local)"],
+    ["a file URL that takes its closing backtick", "Mirá `file:///etc/hosts` y `/opt/mi app/x` y seguí", "Mirá `(ruta local)"],
+  ])("still cuts to the end of the line with %s", (_name, text, expected) => {
+    expect(clean(text)).toEqual({ text: expected, removed: true });
+  });
+
+  it("changes nothing the second time", () => {
+    const { text } = clean("La ruta `/api/orders` devuelve 404 si no hay pedido");
+    expect(text).toBe("La ruta `(ruta local)` devuelve 404 si no hay pedido");
+    expect(clean(text)).toEqual({ text, removed: false });
+  });
 });
