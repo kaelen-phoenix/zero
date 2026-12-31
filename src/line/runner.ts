@@ -27,7 +27,7 @@ import { lineRepository } from "../intake/github.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
-import { DEFAULT_UI_GLOBS, reportInside, touchesUi, UI_UNAVAILABLE_BLOCK, uiBlock, uiRequest, UiReportSchema } from "./ui.js";
+import { DEFAULT_UI_GLOBS, foundScreenshots, reportInside, touchesUi, UI_UNAVAILABLE_BLOCK, uiBlock, uiRequest, UiReportSchema } from "./ui.js";
 import { baseRules, blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
 import { publicText } from "../public-text.js";
 import {
@@ -1412,7 +1412,7 @@ async function buildLoop(
       } else {
         const shots = join(deps.home.jobs, jobId, "ui");
         await mkdir(shots, { recursive: true });
-        const report = await tracer.within("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }, async (span) => {
+        const found = await tracer.within("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }, async (span) => {
           let switched = 0;
           for (let tryNo = 1; tryNo <= 2; tryNo++) {
             const choice = choose(deps, "review");
@@ -1440,12 +1440,16 @@ async function buildLoop(
             if (engineOut(run)) attemptSpan.end("error", { "error.message": "engine quota or credit used up" });
             quotaStop(run);
             if (signal.aborted) return undefined;
-            if (run.ok && run.output && reportInside(run.output, shots)) return run.output;
+            if (run.ok && run.output && reportInside(run.output, shots)) {
+              const found = foundScreenshots(run.output, shots);
+              span.set({ "zero.ui.screenshots_missing": found.missing });
+              return found;
+            }
           }
           return undefined;
         });
         if (signal.aborted) throw new Interrupted(reasonOf(signal));
-        uiData = report ? uiBlock(report) : UI_UNAVAILABLE_BLOCK;
+        uiData = found ? uiBlock(found.report, found.missing) : UI_UNAVAILABLE_BLOCK;
       }
     }
 
