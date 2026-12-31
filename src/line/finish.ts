@@ -3,6 +3,7 @@ import { log } from "../log.js";
 import { tryGit } from "../shell.js";
 import { recordCleanup } from "./cleanup.js";
 import { dropJobRefs, jobRefsKey } from "./job-refs.js";
+import { migrationHoldKey } from "./migration-delivery.js";
 import { readKvJson } from "../state/kv.js";
 import type { MergeState } from "./automerge.js";
 import { FINAL_STATUSES, type Delivery, type Job, type Question, type Store } from "../state/store.js";
@@ -120,6 +121,9 @@ export const discardedByYou = (reason?: string) => `Lo descartaste vos${reason ?
 /** The stored reason of a failed job the factory closed on its own because its work is already in. */
 export const discardedByFactory = (why: string) => `Descartado por la fábrica: ${why}.`;
 
+/** Whether the factory closed the job because its work is already in the base branch. */
+export const closedAsAlreadyIn = (job: Pick<Job, "status" | "reason">) => job.status === "stopped" && !!job.reason?.startsWith("Descartado por la fábrica: ");
+
 /** The stored reason of a job whose claim another machine of a distributed factory took over: this copy ends without pushing, integrating or telling its origin. */
 export const LOST_TO_ANOTHER = "Lo retomó otra máquina de la fábrica.";
 
@@ -216,6 +220,8 @@ export async function finalizeJob(
   }
   if (refresh) deps.store.deleteKv(prRefreshKey(job.id));
   deps.store.deleteKv(performanceFindingsKey(job.id));
+  // A failed or stopped job keeps it: retried, it still waits for that first pull request instead of opening another.
+  if (outcome === "delivered") deps.store.deleteKv(migrationHoldKey(job.id));
   deps.store.deleteKv(learningKey(job.id));
   if (line) dropJobRefs(line.repo, job.id);
   deps.store.deleteKv(jobRefsKey(job.id));

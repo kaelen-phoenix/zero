@@ -455,3 +455,32 @@ describe("distributed.panelUrl", () => {
     expect(() => load("http://quien:clave-mia@pc")).not.toThrow(/clave-mia/);
   });
 });
+
+describe("line migrations", () => {
+  const line = (extra: string) => `lines:\n  - { name: api, repo: /x, ${extra} }\n`;
+
+  it("fills the defaults with only deliver: first", () => {
+    const cfg = parseFactory(line("integrate: pull-request, migrations: { deliver: first }"));
+    expect(cfg.lines[0]!.migrations).toEqual({ deliver: "first", paths: ["**/migrations/**/*.sql"], alongside: [] });
+    expect(cfg.lines[0]!.migrations?.applied).toBeUndefined();
+  });
+
+  it("gives applied 60 minutes unless it says otherwise", () => {
+    const cfg = parseFactory(line("integrate: pull-request, migrations: { deliver: first, applied: { workflows: [Migraciones] } }"));
+    expect(cfg.lines[0]!.migrations?.applied).toEqual({ workflows: ["Migraciones"], timeoutMinutes: 60 });
+  });
+
+  it("is off when absent", () => {
+    expect(parseFactory(line("integrate: pull-request")).lines[0]!.migrations).toBeUndefined();
+  });
+
+  it("requires integrate: pull-request, naming the line and the key", () => {
+    expect(() => parseFactory(line("integrate: merge, migrations: { deliver: first }"))).toThrow(/migrations needs integrate: pull-request \(line "api"\)/);
+  });
+
+  it("rejects unknown keys, other deliveries and applied without workflows", () => {
+    for (const bad of ["{ deliver: last }", "{}", "{ deliver: first, extra: 1 }", "{ deliver: first, paths: [] }", "{ deliver: first, applied: { workflows: [] } }"]) {
+      expect(() => parseFactory(line(`integrate: pull-request, migrations: ${bad}`)), bad).toThrow(/migrations/);
+    }
+  });
+});

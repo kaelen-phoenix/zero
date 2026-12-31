@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createAgentRunner, runHere, type AgentRunner, type EngineExecute } from "./agent.js";
 import { activeJobs, linePaused } from "./line-pause.js";
+import { migrationHolds } from "./line/migration-delivery.js";
+import { migrationPass, type MigrationApi } from "./line/migration-wait.js";
 import { ANDON_KEY, currentBox, daemonInfo, DAEMON_KEY, LAUNCH_KEY, readGate, SHUTDOWN_KEY, STOPPED_KEY, waitsForBox, type DaemonStopReason, type FactoryContext, type StopRecord } from "./app.js";
 import { egressPolicy } from "./box/egress.js";
 import { budgetState } from "./budget.js";
@@ -56,6 +58,8 @@ import { detectReverts } from "./line/reverts.js";
 import { scoutPass } from "./line/scout.js";
 import { recruitPass } from "./line/recruit.js";
 import { discardResolved } from "./line/discard.js";
+import { pendingDependencies } from "./line/after.js";
+import { dependencyPass } from "./line/after-pass.js";
 import { closeInterruptedUnjam, rescuePass, rescuePending, resendAfterCapability, unjamOnDemandPass, unjamOnDemandReady, unjamPass, urgentUnjamPass } from "./line/unjam.js";
 import { switchLockHeldAt } from "./self-update-switch.js";
 import { afterFailure, closeInterruptedUpdate, importSwitchResult, isMachineFailure, launchSwitch, ofChannel, readSelfUpdate, readUpdateRequest, realSelfUpdateDeps, recordSelfUpdate, retriesAlone, selfUpdateCheck, selfUpdateWanted, type SelfUpdateDeps, type SwitchLauncher } from "./self-update.js";
@@ -94,6 +98,8 @@ export interface DaemonOptions {
   billing?: Partial<Record<BillingService, BillingReader>>;
   /** GitHub for automatic merging; tests inject a fake. */
   merges?: (repository: string, line?: LineConfig) => MergeApi | undefined;
+  /** GitHub for the jobs that wait for their migration's pull request; tests inject a fake. */
+  migrations?: (repository: string, line?: LineConfig) => MigrationApi | undefined;
   /** GitHub for confirming the deployments of merged pull requests; tests inject a fake. */
   deploys?: (repository: string, line: LineConfig) => DeployApi | undefined;
   /** Runs the lines' deploy check commands; tests inject a fake. */
@@ -161,6 +167,13 @@ const realMerges = (ctx: FactoryContext, meter: GithubMeter, pass: GithubPass) =
 const realDeploys = (ctx: FactoryContext, meter: GithubMeter) => (repository: string, line: LineConfig) => {
   const token = githubToken();
   return token ? signedDeploys(githubDeploys(token, repository, meter.client(token, "deploys")), lineSignature(ctx.config, line)) : undefined;
+};
+
+const realMigrations = (ctx: FactoryContext, meter: GithubMeter) => (repository: string, line?: LineConfig) => {
+  const token = githubToken();
+  if (!token) return undefined;
+  const client = meter.client(token, "migrations");
+  return { ...signedMerges(githubMerges(token, repository, client), lineSignature(ctx.config, line ?? {})), workflowRuns: githubDeploys(token, repository, client).workflowRuns };
 };
 
 const realAlerts = (meter: GithubMeter) => (repository: string) => {
@@ -392,6 +405,20 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         merging = undefined;
       });
   };
+  // First pull requests of changes delivered in two, followed whatever the lines' `autoMerge`, polled the same way.
+  let migrationsAt = 0;
+  let migrating: Promise<void> | undefined;
+  const followMigrations = () => {
+    if (migrating || Date.now() - migrationsAt < (opts.once ? 0 : INTAKE_MS)) return;
+    migrationsAt = Date.now();
+    if (!migrationHolds(store).size) return;
+    migrating = migrationPass(ctx, opts.migrations ?? realMigrations(ctx, meter))
+      .catch((err) => log.warn("migration pass failed", { error: String(err) }))
+      .finally(() => {
+        meter.endRun("migrations");
+        migrating = undefined;
+      });
+  };
   // Merged pull requests of lines with `deploy`, whose issue closes only once the deployment is confirmed, polled the same way.
   let deploysAt = 0;
   let confirming: Promise<void> | undefined;
@@ -445,6 +472,22 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         meter.endRun("resolved");
         closingResolved = undefined;
       });
+  };
+
+  // What held jobs wait for. A GitHub pause only holds back asking about pull requests.
+  let dependenciesAt = 0;
+  let following: Promise<void> | undefined;
+  const followDependencies = () => {
+    if (following || Date.now() - dependenciesAt < (opts.once ? 0 : INTAKE_MS)) return following;
+    dependenciesAt = Date.now();
+    const merges = githubPaused() ? undefined : (opts.merges ?? realMerges(ctx, meter, "dependencies"));
+    following = dependencyPass(ctx, merges)
+      .catch((err) => log.warn("dependency pass failed", { error: String(err) }))
+      .finally(() => {
+        meter.endRun("dependencies");
+        following = undefined;
+      });
+    return following;
   };
 
   // A distributed factory's heartbeat and machine list, through the meter, at most every heartbeatSeconds; a single-machine factory sends nothing.
@@ -503,7 +546,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     const ended = FINAL_STATUSES.includes(end.status) && end.reason !== LOST_TO_ANOTHER;
     const shutDown = end.status === "queued" && signal.aborted && signal.reason === ("shutdown" satisfies StopReason);
     if (!ended && !shutDown) return;
-    await releaseJob(api, end.id, machine, end.status, now()).catch((err) => log.warn("releasing the job's claim failed", { job: end.id, error: String(err) }));
+    await releaseJob(api, end.id, machine, end.status, now(), end.delivery).catch((err) => log.warn("releasing the job's claim failed", { job: end.id, error: String(err) }));
   };
 
   // What the lines' external services cost this month; the pass itself keeps each service to once a local day.
@@ -803,6 +846,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         takeIssues();
         syncProposals();
         mergeReady();
+        followMigrations();
         confirmDeploys();
         findReverts();
         readAlerts();
@@ -817,6 +861,9 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       lookAtInstall();
       resendRefused();
       closeResolved();
+      // A `once` run sees what it released before it decides there is nothing to start.
+      const followed = followDependencies();
+      if (opts.once) await followed;
       exportTraces();
       // A package update under way is about to turn this daemon off: what it would cut waits for the next one.
       let packageBusy = packageUpdating();
@@ -871,11 +918,14 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       if (!selfReady && !packageBusy && !andon && !budgetState(store, ctx.config, now()).reached) {
         const at = now();
         const queued = ownerFirst(store.listJobs({ status: ["queued"] }), at);
+        const held = migrationHolds(store);
         for (const job of queued) {
           if (job.stopRequested) {
             await finalizeJob(ctx, job, "stopped", { reason: STOPPED_BY_YOU });
             continue;
           }
+          // Waiting for its migration's pull request: not startable, and nothing else waits for it.
+          if (held.has(job.id)) continue;
           const runningJobs = [...running.keys()].map((id) => store.getJob(id)).filter((j): j is Job => j !== undefined);
           if (waitsItsTurn(job, runningJobs, activeJobs(store), at)) continue;
           const busy = [...running.values()].some((r) => r.line === job.line);
@@ -887,6 +937,8 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
             await finalizeJob(ctx, job, "failed", { reason: `La línea "${job.line}" ya no existe en la fábrica.` });
             continue;
           }
+          // What it goes after is not in the base yet: it takes no turn and no slot.
+          if (pendingDependencies(job).length) continue;
           if (boxWait) continue;
           // A paused line's jobs stay queued, as they are, until it is resumed.
           if (linePaused(store, line.name)) continue;
@@ -966,6 +1018,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     await jiraIntake;
     await publishing;
     await merging;
+    await migrating;
     await confirming;
     await checkingReverts;
     await readingAlerts;
@@ -978,6 +1031,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     await checkingInstall;
     await resending;
     await closingResolved;
+    await following;
     await exporting;
     await scheduling;
     await demanding;

@@ -35,6 +35,7 @@ import { busyRetryKey, networkRetryKey, SPEC_REFUSAL } from "./line/runner.js";
 import { entryProblem, installFolder, ofChannel, readSelfUpdate, readSelfUpdateLook, readUpdateRequest, readUpdateRun, selfUpdateGit, UPDATE_REQUEST_KEY, type SelfUpdateChannel, type SelfUpdateEntry, type SelfUpdateRetry, type SelfUpdateTarget, type UpdateRequest, type UpdateRunRecord } from "./self-update.js";
 import { switchLockHeldAt } from "./self-update-switch.js";
 import { parseReleaseRequest, publishRelease, releaseTag, type ReleaseResult, type ReleaseTarget } from "./releases.js";
+import { migrationHold, migrationHolds } from "./line/migration-delivery.js";
 import { describeDelivery, finalizeJob, rejectedByYou, STOPPED_BY_YOU, type LedgerDeps } from "./line/finish.js";
 import { lineRepository } from "./intake/github.js";
 import { allTrains, headOf, readTrain, trainKey, verifiedHead, type Train, type TrainEntry } from "./line/train.js";
@@ -42,6 +43,7 @@ import { intakeProblemKey, jiraProblemKey, linearProblemKey, securityAlertsKey, 
 import type { AlertEntry } from "./intake/security-alerts.js";
 import { checksOutageKey, githubMerges, type ChecksBilling, mergeForeignRequested, mergeKey, mergeRequested, readMergeState, pullRequestOf, watchedJobs, type ChecksOutage, type MergeApi, type MergeOutcome, type MergeState, type MergeVia } from "./line/automerge.js";
 import { githubToken } from "./line/integrate.js";
+import { resolveDependencies, type PullRequestReader } from "./line/after.js";
 import { signedMerges } from "./signature.js";
 import { onDemandRecord, readStationGuest, readStationRun, runsHere, stationLastKey, stationOnDemandGuestKey, stationOnDemandKey, stationOnDemandRequestKey, stationRouteKey, stationText, stationUploadKey, type OnDemandRecord, type StationGuest, type StationRunRecord, type StationUpload } from "./line/packages.js";
 import { applyAdoption, makeBranches, readAdoption } from "./line/adopt.js";
@@ -55,7 +57,7 @@ import { auditProblem, PERFORMANCE_AUDIT_REQUEST_KEY, readPerformanceAuditReques
 import { readResearchRequest, readResearchRuns, RESEARCH_REQUEST_KEY, researchBudgetReached, researchOnDemandProblem, scrubLocal, type ResearchRequest, type ResearchRunRecord } from "./line/research.js";
 import { isPriority, PRIORITIES, storedPriority, type JobPriority } from "./priority.js";
 import { linePaused, pausedLines, type PausedLine } from "./line-pause.js";
-import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow } from "./state/store.js";
+import { FINAL_STATUSES, newId, Store, type GuestEvent, type Job, type JobSource, type JobStatus, type Proposal, type ProposalStatus, type QuestionKind, type ResearchNote, type SpanRow, type Dependency } from "./state/store.js";
 import { ageText, billingLine, formatArchive, formatDiscard, formatEgressSites, formatFactoryJob, formatJob, formatMerge, formatProposalDecision, formatRequest, formatResearchNotes, formatRetry, guestAccessText, jamLine, jobName, jobOrigin, outageLine, RESEARCH_END, selfUpdateTargetText, sentLine, sentState } from "./format.js";
 import { log } from "./log.js";
 import { createGuest, guestLabel, guestNameKey, guestView, listGuests, MAX_GUEST_NAME, MAX_SCOPE_VALUE, recordGuestEvent, removeGuest, type GuestGrant, type GuestView } from "./panel/guests.js";
@@ -352,11 +354,11 @@ function checkRequest(ctx: FactoryContext, input: RequestInput): { text: string;
   return { text, budgetUsd, priority };
 }
 
-export function requestWork(ctx: FactoryContext, input: RequestInput): RequestResult {
+export function requestWork(ctx: FactoryContext, input: RequestInput, after?: Dependency[]): RequestResult {
   const { text, budgetUsd, priority } = checkRequest(ctx, input);
   const line = findLine(ctx.config, input.line);
   const level = currentLevel(ctx);
-  const job = ctx.store.createJob({ line: line.name, kind: input.kind ?? "request", request: text, budgetUsd, source: input.source, priority });
+  const job = ctx.store.createJob({ line: line.name, kind: input.kind ?? "request", request: text, budgetUsd, source: input.source, priority, after });
   ctx.tracer.start("zero.job", {
     id: ctx.tracer.jobSpanId(job.id),
     jobId: job.id,
@@ -394,22 +396,39 @@ export function requestLines(ctx: FactoryContext): string[] {
   return [...ctx.config.lines.map((l) => l.name), ...publishedElsewhere(ctx).map((r) => r.name)];
 }
 
-/**
- * The person in charge's request, also for a line another machine published and
- * this one does not have: then it waits in the outbox for the coordination pass,
- * which puts it on the shared queue with what the line needs.
- */
-export function requestAnywhere(ctx: FactoryContext, input: RequestInput): RequestResult | RequestSent {
+/** The published line another machine has that a request names; undefined for one of this machine's. Throws for a line that takes none. */
+function lineElsewhere(ctx: FactoryContext, input: RequestInput) {
   const { lines } = ctx.config;
   const published = publishedElsewhere(ctx);
   const name = input.line ?? (!lines.length && published.length === 1 ? published[0]!.name : undefined);
   // Archived here, it stays out of work: not even another machine's copy takes it.
   if (name && isArchived(ctx.config, name)) throw new Error(archivedMessage(name));
   const away = published.find((r) => r.name === name);
-  if (!away) {
-    if (name && published.length && !lines.some((l) => l.name === name)) throw new Error(`No existe la línea "${name}". Líneas: ${requestLines(ctx).join(", ")}.`);
-    return requestWork(ctx, input);
-  }
+  if (!away && name && published.length && !lines.some((l) => l.name === name)) throw new Error(`No existe la línea "${name}". Líneas: ${requestLines(ctx).join(", ")}.`);
+  return away;
+}
+
+/**
+ * The person in charge's request that goes after other jobs or pull requests (`after`, as written). Every
+ * dependency is checked before the job exists, and only a line of this machine takes them. Without any it is `requestAnywhere`.
+ */
+export async function requestWithDependencies(ctx: FactoryContext, input: RequestInput, after: string[] = [], api: PullRequestReader = directMerges(ctx)): Promise<RequestResult | RequestSent> {
+  if (!after.length) return requestAnywhere(ctx, input);
+  const away = lineElsewhere(ctx, input);
+  if (away) throw new Error(`La línea "${away.name}" no está en esta máquina: no puedo anotar dependencias para un pedido suyo. Pedilo sin dependencias o desde una máquina que la tenga.`);
+  checkRequest(ctx, input);
+  const line = findLine(ctx.config, input.line);
+  return requestWork(ctx, input, await resolveDependencies(ctx.store, line, after, api));
+}
+
+/**
+ * The person in charge's request, also for a line another machine published and
+ * this one does not have: then it waits in the outbox for the coordination pass,
+ * which puts it on the shared queue with what the line needs.
+ */
+export function requestAnywhere(ctx: FactoryContext, input: RequestInput): RequestResult | RequestSent {
+  const away = lineElsewhere(ctx, input);
+  if (!away) return requestWork(ctx, input);
   const { text, priority } = checkRequest(ctx, input);
   let id = newId();
   while (ctx.store.getJob(id)) id = newId();
@@ -702,6 +721,8 @@ export interface FactoryStatus {
   budget: BudgetState;
   today: Metrics;
   running: Job[];
+  /** Queued jobs held until their migration's first pull request is in and applied. */
+  migrationHolds?: { job: string; url: string; why?: string }[];
   queued: Job[];
   waiting: Job[];
   recent: Job[];
@@ -1138,7 +1159,8 @@ export function jobText(ctx: FactoryContext, id: string): string {
   }
   const job = getJob(ctx, id);
   const machine = factoryView(ctx, [job])?.find((j) => j.id === id)?.machine;
-  return formatJob(job, { subscription: onSubscription(ctx.store, ctx.config.engine), machine });
+  const waitsFor = job.status === "queued" ? migrationHold(ctx.store, job.id)?.url : undefined;
+  return formatJob(job, { subscription: onSubscription(ctx.store, ctx.config.engine), machine, waitsFor });
 }
 
 /** The jobs `FactoryStatus.jobs` shows. */
@@ -1152,6 +1174,17 @@ function factoryJobs(ctx: FactoryContext, now: Date): FactoryJob[] | undefined {
 /** A remote session that gave up shows as a jam, with its reason and what to do. */
 function remoteJams(remote: RemoteView | undefined, now: Date): JamView[] {
   return remote?.stuck ? [{ line: "sesión remota", title: remote.stuck.reason, kind: "machine", action: "none", jams: 1, todo: remote.stuck.action, who: "owner", at: now.toISOString() }] : [];
+}
+
+/** The queued jobs that wait for their migration's pull request. */
+function migrationViews(ctx: FactoryContext): Pick<FactoryStatus, "migrationHolds"> {
+  const holds = migrationHolds(ctx.store);
+  if (!holds.size) return {};
+  const waiting = ctx.store.listJobs({ status: ["queued"] }).flatMap((j) => {
+    const hold = holds.get(j.id);
+    return hold ? [{ job: j.id, url: hold.url, ...(hold.why && { why: hold.why }) }] : [];
+  });
+  return waiting.length ? { migrationHolds: waiting } : {};
 }
 
 function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
@@ -1175,6 +1208,7 @@ function storedStatus(ctx: FactoryContext, now: Date): FactoryStatus {
     jira: ctx.config.lines.flatMap((l) => (l.jira ? [{ line: l.name, site: l.jira.site, project: l.jira.project, label: l.jira.label, problem: ctx.store.getKv(jiraProblemKey(l.name)) }] : [])),
     securityAlerts: securityAlerts(ctx),
     merges: merges.flatMap((m) => (m.heldBy ? [] : [{ job: m.job, url: m.url, status: m.status, why: m.why }])),
+    ...migrationViews(ctx),
     deploys: deployViews(ctx, now),
     outages,
     billing,
@@ -2301,7 +2335,7 @@ export interface ProductionLine {
 }
 
 /** Where a parked job waits, by the question it asked. */
-const WAITING_AT: Partial<Record<QuestionKind, LineStation>> = { "spec-ready": "spec", "before-integrate": "integrate", "integration-blocked": "integrate", "protected-path": "verify" };
+const WAITING_AT: Partial<Record<QuestionKind, LineStation>> = { "spec-ready": "spec", "before-integrate": "integrate", "integration-blocked": "integrate", "protected-path": "verify", "migration-split": "integrate", "migration-wait": "integrate" };
 const ATTEMPT_STATIONS: readonly LineStation[] = ["build", "verify", "review", "security"];
 
 /** One line, at most `max` characters, for a reason shown inside a station. */

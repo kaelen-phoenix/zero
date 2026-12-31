@@ -4,7 +4,7 @@ import type { CatalogAddPlan, ProjectPlan, ProjectResult } from "../app.js";
 import type { CatalogEntry } from "../catalog.js";
 import type { Autonomy, StationName } from "../config.js";
 import { keepAwakeLines } from "../keep-awake.js";
-import { billingLine, failoverText, budgetLine, credentialLines, deployText, installAdvice, installLine, jamLine, lineAwayLine, linkText, machineLine, trainLine, bytes, describeFactoryJob, describeJobStatus, describeResearchRun, describeStationRun, packageByHandLine, packageInstalled, packageNews, describeUnjamRun, jobCost, jobName, jobOrigin, machineNote, onDemandState, outageLine, planSummary, recentJobs, researchPendingText, resetTime, selfUpdateLines, sentLine, STATUS_TEXT, unjamPendingText } from "../format.js";
+import { billingLine, failoverText, budgetLine, credentialLines, deployText, installAdvice, installLine, jamLine, lineAwayLine, linkText, machineLine, trainLine, bytes, describeFactoryJob, describeJobStatus, describeResearchRun, describeStationRun, packageByHandLine, packageInstalled, packageNews, describeUnjamRun, jobCost, jobName, jobOrigin, machineNote, migrationWaitText, onDemandState, outageLine, planSummary, recentJobs, researchPendingText, resetTime, selfUpdateLines, sentLine, STATUS_TEXT, unjamPendingText } from "../format.js";
 import { pullRequestOf, type MergeState } from "../line/automerge.js";
 import { discardRefusal } from "../line/discard.js";
 import { describeDelivery } from "../line/finish.js";
@@ -483,6 +483,7 @@ ${s.sent?.length ? `<p class="muted">Para otras máquinas:</p><ul>${s.sent.map((
 ${s.jams.length ? `<p class="muted">Trabas:</p><ul>${s.jams.map((j) => `<li class="muted">${esc(jamLine(j))}</li>`).join("")}</ul>` : ""}
 ${s.selfUpdate ? selfUpdateLines(s.selfUpdate).map((l) => `<p class="muted">${l.bad ? `<span class="bad">${esc(l.text)}</span>` : esc(l.text)}</p>`).join("") : ""}${s.selfUpdate?.offer ? `<form method="post" action="/update"><button>Actualizar ahora</button></form>` : ""}
 ${s.merges.map((m) => `<p class="muted">Fusión automática: <a href="${esc(m.url)}">${esc(m.url)}</a> · ${m.status === "blocked" ? `<span class="bad">no se funde: ${esc(m.why ?? "")}</span>` : esc(m.why ?? "esperando")}</p>`).join("")}
+${(s.migrationHolds ?? []).map((h) => `<p class="muted">${esc(migrationWaitText(h.url, h.job))}: <a href="${esc(h.url)}">${esc(h.url)}</a>${h.why ? ` · ${esc(h.why)}` : ""}</p>`).join("")}
 ${s.deploys.map((d) => `<p class="muted">Despliegue: <a href="${esc(d.url)}">${esc(d.url)}</a> (${esc(d.job)}) · ${d.status === "waiting" ? esc(deployText(d)) : `<span class="bad">${esc(deployText(d))}</span>`}</p>`).join("")}
 ${s.intake.map((i) => `<p class="muted">Issues de GitHub: ${esc(i.line)} toma los issues con la etiqueta <b>${esc(i.label)}</b>.${i.problem ? ` <span class="bad">${esc(i.problem)}</span>` : ""}</p>`).join("")}
 ${s.linear.map((i) => `<p class="muted">Issues de Linear: ${esc(i.line)} toma los issues del equipo <b>${esc(i.team)}</b> con la etiqueta <b>${esc(i.label)}</b>.${i.problem ? ` <span class="bad">${esc(i.problem)}</span>` : ""}</p>`).join("")}

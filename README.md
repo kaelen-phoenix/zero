@@ -264,6 +264,7 @@ distributed:
 
 - **Who is there.** Each machine writes its heartbeat there every `heartbeatSeconds` (60 by default) through the GitHub quota meter, without GitHub Actions, and `zero status` and the panel show a `Máquinas:` block: each machine, `viva` or `caída` (no heartbeat within `leaseMinutes`, 10 by default), its last heartbeat and its jobs. The machines coordinate through that repository; they connect to each other only if you set up [one panel for the whole factory](#one-panel-for-the-whole-factory-tailscale).
 - **A shared queue.** Every machine takes jobs from the same queue, each job on one machine at a time, and only those it can do (the box and the engines it has). If one goes down, another takes its jobs over from the last checkpoint pushed; what was not pushed is done again.
+- **Order holds across machines.** A job [that goes after other work](#work-that-goes-after-other-work) is not put on the shared queue until it can start, so no machine takes it early (an older version neither). The machine you asked from holds it: while that one is off, the job waits. A dependency that another machine finished is checked with the pull request or commit that machine left; if it left none (an older version, or a `branch` delivery), the job keeps waiting and says so: discard it and ask again with `#N`.
 - **Lines cloned on their own.** Each machine publishes its lines that have a GitHub remote (name, repository, base branch, `setup`, `verify` and integration; never paths, secrets or the rest of its configuration), and the others clone them into `ZERO_HOME/lines` when they join and whenever a new one appears, with git's own credentials. A line that already exists on a machine is never changed, and package lines are not shared. With `platforms` (`win32`, `darwin`, `linux`) a line says where it can be worked on: a machine with another platform, or without its engines, does not clone it, and `zero status` and the panel say why.
 - **Cloned lines run commands.** A cloned line brings the `setup` and `verify` commands that this machine will run: whoever can write in the coordination repository can add lines. Keep it yours alone.
 - **Use `integrate: pull-request` in shared lines.** With `merge` or `branch`, the work is delivered in the clone of the machine that did it, and the others do not see it.
@@ -471,6 +472,20 @@ zero priority <id> alta        # change it while the job has not finished
 
 `zero status`, `zero status <id>` and the chat show the priority; `zero_request` takes it as `priority`.
 
+## Work that goes after other work
+
+When a request has to wait for others, say so while asking: with job ids, `#N` or pull request URLs, one or several.
+
+```sh
+zero request "use the new API in the panel" --despues-de 1a2b3c4d --despues-de "#12"
+```
+
+In `zero request`, `#12` goes in quotes, because the shell reads `#` as a comment. In the chat, `zero_request` takes the same list as `after`. A dependency that does not exist, a pull request of another repository or base branch, or one that cannot be checked on GitHub, refuses the request and creates nothing. Cycles are refused too, and the line has to be on the machine you ask from.
+
+The job stays queued, shown as «espera a X» (waits for X) by `zero status`, the chat and the panel, without holding back the rest of the queue. It starts only once everything it waits for is **merged into the base branch**: delivered is not enough. That means a pull request merged (by zero or by a person), a `merge` delivery, a delivered branch already in the base, or a job the factory closed because its work is already there. In the same line, the base it starts from has to hold those changes; if your local base is behind, it waits until you update it.
+
+If something it waits for fails, is discarded or stopped, or its pull request is closed without merging, the job does not start: the factory asks whether it goes on without that (`zero approve <id>`) or is cancelled (`zero approve <id> --reject`). Without an answer in time it is cancelled, whatever the autonomy level. If the dependency is retried or gets merged meanwhile, the question is withdrawn.
+
 ## GitHub issues
 
 A line can take as requests the issues of its GitHub repository that carry a label:
@@ -497,6 +512,32 @@ With `deploy` on a `pull-request` line, an issue counts as solved only once the 
 Before leaving a pull request blocked by failed checks, the factory tries what usually fixes it without touching the code. If the branch is behind its base (the checks ran against an older base: a fix reached the base since, or a workflow changed), it merges the base in on GitHub, never a rebase or a forced push, and waits for the new checks. It does that at most 3 times per pull request. If the branch is up to date, it runs the failed GitHub Actions runs again, once per commit: a cancelled run or a test that failed once for no reason of the code. It starts either of them for one pull request per repository at a time, since CI that shares an environment cancels the runs that pile up: never while some checks of that pull request are still running, while another one it updated or ran again has not finished its checks, or while one delivered in the last 2 hours waits for its first checks. When that does not help, the job goes back to fix the failed checks on its own branch, at most twice per pull request. Once those are used up, the unjam station looks for another way before the pull request is left stopped: one read-only diagnosis per commit, with the failed checks' logs, the earlier attempts and what changed in the base. Depending on the cause, the factory brings the base in, runs the checks once more, waits for another pull request, or makes one last fix (once per job, within `unjam.maxJobsPerDay`) and says on the pull request how it differs from the earlier ones. It asks you, with a comment on the pull request that says what happens, what was tried and what you can do, only when it needs a decision, a credential, a permission or a protected path, or when nothing automatic is left. It never merges with failed checks. With `unjam: off` it just says so on the pull request and leaves it open.
 
 The factory's passes look after your account's GitHub API quota: they repeat their queries conditionally and count each pass's requests. With 20% of the quota or less left, or when GitHub answers with a limit, they stop until the quota renews, even if you restart the factory. Opening the pull request of a finished job does not stop. At 40% or less, `zero status` shows a `GitHub:` line with what is left.
+
+### Migrations ahead of the code (`migrations`)
+
+When your tests run against a shared environment where a migration is only applied after it lands on the base branch, a pull request with both a new column and the code that reads it can never go green. With `migrations: { deliver: first }` on a `pull-request` line, zero delivers that change in two pull requests, in order. It is off by default.
+
+```yaml
+lines:
+  - name: app
+    repo: /path/to/app
+    integrate: pull-request
+    autoMerge: true
+    migrations:
+      deliver: first
+      paths: ["**/migrations/**/*.sql"]            # the migration files; this is the default
+      alongside: ["src/db/types.ts", "db/tests/**"]   # what travels with them, such as generated types and their tests; empty by default
+      applied: { workflows: [Migraciones], timeoutMinutes: 60 }   # optional: the GitHub Actions workflows that confirm the migration was applied; 60 minutes by default
+```
+
+- **When it splits.** The change adds a file matching `paths` and also touches code: anything outside `paths` and `alongside` that is not a test, a `.md` file or under `openspec/`. zero does not work out whether the code really depends on the migration, so at worst it splits more than needed. A job that updates or adopts an existing pull request is never split.
+- **When it asks you instead.** If the change edits, renames or deletes a migration already in the base branch, or an added one is not SQL or holds a statement zero does not know to be additive, it asks before opening anything. Additive means: `CREATE TABLE`, `SCHEMA`, `TYPE`, `SEQUENCE`, `VIEW` (without `OR REPLACE`), `EXTENSION` or a non-unique `INDEX`; a unique index, a policy or row level security on a table the same change creates; `ADD COLUMN` that is nullable or has a `DEFAULT`, without `UNIQUE`, `PRIMARY KEY`, `REFERENCES` or `CHECK`; `COMMENT ON`; and `GRANT`. The list is deliberately short, so it also asks about some harmless things. Approving delivers everything in one pull request; rejecting, or not answering, stops the job and keeps the branch.
+- **First pull request.** It comes from the `zero/<id>-migracion` branch and holds only what matches `paths` and `alongside`. zero runs the line's `verify` on that part alone first; if it fails, nothing is published and you get the same question. It references the job's issue without closing it. zero does not generate types: it takes the ones the change already has and `alongside` lists.
+- **Waiting.** The job stays queued without blocking other work, and `zero status` and the panel show what it waits for. With `autoMerge`, zero merges the first pull request once its checks pass, it has no conflicts and it is up to date (bringing the base in without a forced push when it is behind, at most 3 times); without it, a person merges it. After the merge it waits for the latest run of each `applied.workflows` (by name or file) on the merge commit to succeed. Without `applied` the merge is enough, even if applying the migration takes longer.
+- **When it cannot go on.** A workflow that fails or is not confirmed within `timeoutMinutes`, a first pull request closed, in conflict, with failed checks or not merged in 14 days: zero stops there and asks you, also on the issue. Approving looks again with a new deadline; rejecting stops the job. Stopping or discarding a job does not close the first pull request or undo a migration already merged.
+- **Second pull request.** zero brings the base into the job's branch, verifies and reviews again without rebuilding when they pass, and opens the pull request with the rest. If it has to build again or resolve a conflict, an approval you gave before the split no longer counts.
+
+If a pull request that is already open, on a line with this option that merges it on its own (`autoMerge` or a train), fails its checks and a line of the log says that a table or column it adds does not exist, zero spends no automatic fix: it says once on the pull request that the migration should be merged first, and leaves the split to you. A failure that does not name it, such as an end to end test that only times out, is handled as usual. Nothing here depends on a database provider.
 
 ### Security alerts (`securityAlerts`)
 
@@ -654,7 +695,7 @@ lines:
 - **When it runs.** After `verify` and the dependency check and before the reviewers, only when the change touches a file that matches `globs`; the job's own specification does not count. If none matches, no agent runs.
 - **Which files it looks at.** Those of `globs`. With `ui: {}`, the default ones: `**/*.tsx`, `**/*.jsx`, `**/*.vue`, `**/*.svelte`, `**/*.css`, `**/*.scss`, `**/*.html` and `src/panel/**`.
 - **What `review` gets.** Only the general review station receives the report: console errors, elements the specification asks for that are missing, and accessibility violations the base does not have. What the page shows is treated as data, never as instructions.
-- **It cannot write.** The agent runs on the `review` station's engine, read-only, and whatever it writes in the work copy is discarded. zero asks it to save screenshots under the job's folder in `ZERO_HOME` (`jobs/<job>/ui`) and does not use a report that lists one elsewhere.
+- **It cannot write.** The agent runs on the `review` station's engine, read-only, and whatever it writes in the work copy is discarded. zero asks it to save screenshots under the job's folder in `ZERO_HOME` (`jobs/<job>/ui`) and does not use a report that lists one elsewhere. It also removes from the report the screenshots it does not find on disk and tells `review` how many; the rest of the report is kept.
 - **Without a browser.** zero does not install one: the engine must be able to start the development server and open a browser with read-only permissions, and not every engine can. After two tries without a usable report, `review` is told the check could not be completed and the line goes on. This step never fails the attempt by itself; `review` may still send the change back to `build` after reading the report.
 
 ### Performance review (`performance`)
@@ -903,6 +944,7 @@ lines:
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # optional: Jira issues with the "zero" label; credentials with zero secret set
     autoMerge: false          # with pull-request: the factory merges when all checks pass
     # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # optional, with pull-request: the issue closes only once the deployment of the merge commit is confirmed
+    # migrations: { deliver: first, applied: { workflows: [migrations.yml] } }   # optional, with pull-request: new migrations go in their own pull request, ahead of the code that needs them
     commitAuthor: owner       # optional: this line's commit author, over the global one
     stations:                 # optional: skills an agent adds only on this line
       build: { skills: [nextjs, shadcn] }

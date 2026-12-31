@@ -5,6 +5,7 @@ import { pausedText, resetTime, type BudgetState } from "./budget.js";
 import { signInHint } from "./engines/sign-in.js";
 import type { GithubStatus } from "./github-quota.js";
 import type { LineAway } from "./coord/lines.js";
+import { waitingFor } from "./line/after.js";
 import type { OutboxEntry } from "./coord/outbox.js";
 import type { MachineView } from "./coord/protocol.js";
 import { FACTORY_KEY } from "./panel/key.js";
@@ -121,7 +122,8 @@ export function ageText(at: string, now = new Date()): string {
 
 /** "trabajando (estación build, intento 2)", "esperando tu respuesta", … */
 export function describeJobStatus(job: Job): string {
-  return statusText(job, jobStage(job));
+  const waits = waitingFor(job);
+  return `${statusText(job, jobStage(job))}${waits ? `, ${waits}` : ""}`;
 }
 
 /** The same for a job of another machine, which comes with its stage. */
@@ -136,7 +138,8 @@ function statusText(job: Pick<Job, "status" | "station"> & { attempt?: number },
 export function formatRequest(r: RequestResult | RequestSent): string {
   if ("sent" in r) return r.sent;
   const priority = storedPriority(r.job);
-  return [`Pedido anotado: trabajo ${r.job.id} en la línea "${r.job.line}"${priority === "media" ? "" : `, con prioridad ${priority}`}.`, r.next, r.level.reason ? `Nota: ${r.level.reason}` : ""].filter(Boolean).join("\n");
+  const waits = waitingFor(r.job);
+  return [`Pedido anotado: trabajo ${r.job.id} en la línea "${r.job.line}"${priority === "media" ? "" : `, con prioridad ${priority}`}.`, waits ? `Queda en cola, ${waits}.` : "", r.next, r.level.reason ? `Nota: ${r.level.reason}` : ""].filter(Boolean).join("\n");
 }
 
 /** What a merge on request did, for the CLI, the chat and the panel. */
@@ -366,7 +369,10 @@ export function formatFactoryJob(job: FactoryJob, told: string[] = []): string {
   return lines.join("\n");
 }
 
-export function formatJob(job: Job, opts: { subscription?: boolean; machine?: JobMachine } = {}): string {
+/** What a held job waits for. */
+export const migrationWaitText = (url: string, job: string) => `Espera la migración: ${url} (${job}) · el resto se entrega cuando esa se funda y se aplique`;
+
+export function formatJob(job: Job, opts: { subscription?: boolean; machine?: JobMachine; waitsFor?: string } = {}): string {
   const lines = [
     `Trabajo ${job.id} · ${jobName(job)}`,
     `Estado: ${describeJobStatus(job)}`,
@@ -374,6 +380,7 @@ export function formatJob(job: Job, opts: { subscription?: boolean; machine?: Jo
     `Prioridad: ${storedPriority(job)}`,
   ];
   if (opts.machine) lines.push(`Máquina: ${opts.machine.name}`);
+  if (opts.waitsFor) lines.push(migrationWaitText(opts.waitsFor, job.id));
   const origin = jobOrigin(job);
   if (origin) lines.push(`Origen: ${origin}`);
   if (job.question) {
@@ -795,7 +802,8 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   out.push(`Hoy:${t.delivered} entregados · ${t.failed} fallidos · éxito ${t.successRate === null ? "—" : `${Math.round(t.successRate * 100)}%`} · costo${s.budget.billing === "subscription" ? " estimado" : ""} ${usd(t.costUsd)}`);
   const origin = (j: Job) => (jobOrigin(j) ? ` · ${jobOrigin(j)}` : "");
   // With other machines in the factory, every list is of all of them, and each job says where it is.
-  const row = (j: Job | FactoryJob) => `- ${j.id} · ${j.line} · ${"machine" in j ? j.title : `${jobName(j)}${origin(j)}`}${j.station && j.status === "running" ? ` · ${j.station}` : ""}${priorityNote(j, now)}`;
+  const waits = (j: Job | FactoryJob) => ("checkpoint" in j && waitingFor(j) ? ` · ${waitingFor(j)}` : "");
+  const row = (j: Job | FactoryJob) => `- ${j.id} · ${j.line} · ${"machine" in j ? j.title : `${jobName(j)}${origin(j)}`}${waits(j)}${j.station && j.status === "running" ? ` · ${j.station}` : ""}${priorityNote(j, now)}`;
   const list = (title: string, status: Job["status"], local: Job[]) => {
     const rows = s.jobs ? s.jobs.filter((j) => j.status === status).map((j) => row(j.local ?? j) + machineNote(j.machine)) : local.map(row);
     if (rows.length) out.push("", `${title}:`, ...rows);
@@ -805,6 +813,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   for (const j of s.waiting) if (j.question) out.push(`  ${j.id} pregunta: ${j.question.text} (vence ${j.question.expiresAt.slice(0, 16).replace("T", " ")} UTC)`);
   list("Trabajando", "running", s.running);
   list("En cola", "queued", s.queued);
+  for (const h of s.migrationHolds ?? []) out.push(migrationWaitText(h.url, h.job) + (h.why ? ` (${h.why})` : ""));
   const ended = (j: Job) => `- ${j.id} · ${STATUS_TEXT[j.status]} · ${jobName(j)}${origin(j)}${j.delivery ? ` · ${describeDelivery(j.delivery)}` : ""}`;
   const recent = s.jobs ? recentJobs(s.jobs).map((j) => (j.local ? ended(j.local) : `- ${j.id} · ${STATUS_TEXT[j.status]} · ${j.title}`) + machineNote(j.machine)) : s.recent.map(ended);
   if (recent.length) out.push("", "Últimos terminados:", ...recent);
