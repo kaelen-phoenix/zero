@@ -24,5 +24,5 @@
 
 ## 5. Etapa 5: Documentación
 
-- [ ] 5.1 Documentar la opción en docs/agents/production-line.md y docs/agents/auto-merge.md
-- [ ] 5.2 Agregarla a README.md y README.es.md con la misma estructura y los mismos bloques de código, y correr typecheck, tests y `openspec validate --all`
+- [x] 5.1 Documentar la opción en docs/agents/production-line.md y docs/agents/auto-merge.md
+- [x] 5.2 Agregarla a README.md y README.es.md con la misma estructura y los mismos bloques de código, y correr typecheck, tests y `openspec validate --all`

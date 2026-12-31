@@ -300,6 +300,24 @@ describe("documentation up to date", () => {
     }
   });
 
+  it("documents migrations delivered first in both READMEs, with the same code block, and in the guide for agents", () => {
+    const found = ([[en, "### Migrations ahead of the code (`migrations`)"], [es, "### La migración antes que el código (`migrations`)"]] as const).map(([text, heading]) => {
+      const body = section(text, heading).split(/^### /m)[0]!;
+      const block = blocks(body).find((b) => b.info === "yaml")!.body;
+      const line = (parse(block) as { lines: unknown[] }).lines[0];
+      expect(LineSchema.parse(line).migrations).toMatchObject({ deliver: "first", applied: { workflows: ["Migraciones"] } });
+      return normalize(block);
+    });
+    expect(found[0]).toBe(found[1]);
+    for (const [file, pieces] of [
+      ["docs/agents/production-line.md", ["src/line/migration-split.ts", "src/line/migration-delivery.ts", "migration-split", "zero/<id>-migracion"]],
+      ["docs/agents/auto-merge.md", ["src/line/migration-wait.ts", "migration-wait", "unappliedMigration"]],
+    ] as const) {
+      const text = read(file);
+      for (const piece of pieces) expect(text, `${file}: ${piece}`).toContain(piece);
+    }
+  });
+
   it("documents Jira issues as available in both READMEs, with the same code blocks", () => {
     const sections = [[es, "## Issues de Jira", "## Próximas etapas"], [en, "## Jira issues", "## Next steps"]] as const;
     const found = sections.map(([text, heading, next]) => {
