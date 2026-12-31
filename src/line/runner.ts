@@ -1299,7 +1299,9 @@ async function buildLoop(
     if (!resuming) {
       // A new attempt's performance review starts from nothing: what an earlier one noted no longer describes the change.
       store.deleteKv(performanceFindingsKey(jobId));
-      job = store.updateJob(jobId, { attempt, station: "build" });
+      // Approving what was split does not cover code built afterwards.
+      const { integrate: _approved, ...approvals } = job.approvals;
+      job = store.updateJob(jobId, { attempt, station: "build", ...(migrationRecord(store, jobId)?.released && { approvals }) });
       const run = await tracer.within("zero.station.build", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "build" } }, async (span) => {
         for (let switched = 0; ; switched++) {
           startMerge();

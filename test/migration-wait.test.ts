@@ -25,6 +25,7 @@ const verifyCommand = `node -e "const fs=require('fs');process.exit(fs.existsSyn
 interface Setup {
   autoMerge?: boolean;
   applied?: boolean;
+  level?: string;
 }
 
 /** A line whose first pull request is already open, with the remote reachable through a fake ssh. */
@@ -41,7 +42,7 @@ async function held(opts: Setup = {}) {
   let clock = new Date("2026-12-30T12:00:00Z").getTime();
   const migrations = { deliver: "first", alongside: ["src/types.ts"], ...(opts.applied !== false && { applied: { workflows: ["Migraciones"], timeoutMinutes: 30 } }) };
   const ctx = testFactory(
-    { level: "L2", isolation: "worktree", lines: [{ name: "demo", repo, integrate: "pull-request", verify: [verifyCommand], migrations, ...(opts.autoMerge && { autoMerge: true }) }] },
+    { level: opts.level ?? "L2", isolation: "worktree", lines: [{ name: "demo", repo, integrate: "pull-request", verify: [verifyCommand], migrations, ...(opts.autoMerge && { autoMerge: true }) }] },
     () => new Date(clock),
   );
   const opened: { head: string; body: string }[] = [];
@@ -54,7 +55,12 @@ async function held(opts: Setup = {}) {
       void writeTree(req.cwd, call === 1 ? { [MIGRATION]: "ALTER TABLE users ADD COLUMN nickname text;\n", "src/profile.ts": "export const p = 2;\n", "src/nick.ts": "export const n = 1;\n" } : { "src/fixed.ts": "export {};\n" }),
   });
   const deps: RunnerDeps = { ...ctx, runAgent: agents.runner, pullRequests };
-  await runJob(job.id, deps);
+  // What a stricter level asks before the split is approved.
+  while ((await runJob(job.id, deps)).status === "waiting") {
+    await answer(ctx, job.id, "approve");
+    // Each question of a job needs its own time.
+    clock += 60_000;
+  }
   const branch = `zero/${job.id}-migracion`;
 
   const gh = {
@@ -268,8 +274,8 @@ describe("confirming the migration was applied", () => {
 });
 
 describe("the second pull request", () => {
-  async function confirmed(extra: Record<string, string> = {}) {
-    const t = await held();
+  async function confirmed(extra: Record<string, string> = {}, opts: Setup = {}) {
+    const t = await held(opts);
     t.pushMain(extra, t.branch);
     t.gh.pr = { merged: true, open: false, mergeCommitSha: "c0ffee" };
     t.gh.runs = [succeeded()];
@@ -310,6 +316,24 @@ describe("the second pull request", () => {
     expect(gitIn(t.bare, "diff", "--name-only", `main...zero/${t.job.id}`, "--", "db/migrations")).toBe("");
     expect(gitIn(t.repo, "ls-tree", "--name-only", `zero/${t.job.id}`, "db/migrations/").split("\n")).toEqual(["db/migrations/001_users.sql", path]);
     expect(gitIn(t.repo, "show", `zero/${t.job.id}:${path}`)).toBe(sql.trim());
+  });
+
+  it("keeps the approval given before the split when nothing is rebuilt", async () => {
+    const t = await confirmed({}, { level: "L0" });
+
+    expect(await runJob(t.job.id, t.deps)).toMatchObject({ status: "delivered" });
+  });
+
+  it("asks again before integrating what was built after the split", async () => {
+    const t = await confirmed({ BROKEN: "x\n" }, { level: "L0" });
+
+    const parked = await runJob(t.job.id, t.deps);
+
+    expect(t.agents.count.build).toBe(2);
+    expect(parked).toMatchObject({ status: "waiting", question: { kind: "before-integrate" } });
+    expect(t.opened).toHaveLength(1);
+    await answer(t.ctx, t.job.id, "approve");
+    expect(await runJob(t.job.id, t.deps)).toMatchObject({ status: "delivered", delivery: { url: URLS[1] } });
   });
 
   it("builds again within maxAttempts when verify fails with the base", async () => {
