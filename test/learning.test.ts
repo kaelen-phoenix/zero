@@ -95,7 +95,7 @@ describe("the section", () => {
 
   it("never shows a cut line as the example: code the public filter would change is refused, with the reason", () => {
     const one = explanation({ concept: { ...explanation().concept!, from: 1, to: 2 } });
-    for (const line of ['import { x } from "@/lib/foo";', 'const r = await fetch("/api/users");', 'const password = "hunter2hunter2";', "// Generated with Claude Code"]) {
+    for (const line of ['import { x } from "@/lib/foo";', 'const r = await fetch("/api/users");', "const r = await fetch(`/api/users`);", 'const password = "hunter2hunter2";', "// Generated with Claude Code"]) {
       const source = `const a = 1;\n${line}\n`;
       const checked = checkLearning(one, change(), () => source, []);
       expect(checked.concept, line).toBeUndefined();
@@ -105,6 +105,12 @@ describe("the section", () => {
       expect(text, line).not.toContain(PARTS[2]);
       expect(text, line).not.toContain("(ruta local)");
     }
+  });
+
+  it("keeps the sentence around a path between backticks", () => {
+    const text = draw(explanation({ parts: [{ file: "src/limit.ts", line: 1, explanation: "La ruta `/api/orders` devuelve 404 si no hay pedido" }] }));
+    expect(text).toContain("La ruta `(ruta local)` devuelve 404 si no hay pedido");
+    expect(text).not.toContain("/api/orders");
   });
 
   it("publishes whole the code that only has relative paths and web addresses", () => {

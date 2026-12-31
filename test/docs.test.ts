@@ -279,6 +279,11 @@ describe("documentation up to date", () => {
     }
   });
 
+  it("explains in the guide for agents what the public filter does with a path between backticks", () => {
+    const entry = read("docs/agents/core.md").split("\n").find((l) => l.startsWith("- `src/public-text.ts`"));
+    for (const part of ["(ruta local)", "backticks", "outside a pair", "end of the line"]) expect(entry).toContain(part);
+  });
+
   it("lists nothing as upcoming that already exists", () => {
     const upcoming = [
       section(es, "## Próximas etapas"), section(es, "## Hacia dónde va"),
