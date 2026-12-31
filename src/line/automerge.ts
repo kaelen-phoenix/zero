@@ -5,6 +5,8 @@ import { pushedKey } from "../coord/progress.js";
 import { GithubHalted, isRateLimit } from "../github-quota.js";
 import { linePaused } from "../line-pause.js";
 import { log } from "../log.js";
+import { publicText } from "../public-text.js";
+import { inertMedia } from "../intake/inert-media.js";
 import { FACTORY_MARK } from "../intake/keys.js";
 import { spawnGit, tryGit } from "../shell.js";
 import type { Job } from "../state/store.js";
@@ -858,11 +860,14 @@ export function updateRescue(store: Pick<import("../state/store.js").Store, "get
   store.setKv(rescueKey(jobId), JSON.stringify(record));
 }
 
-/** A mention in the agent's text would notify whoever has that login. */
-const quiet = (text: string) => text.replace(/@(?=\w)/g, "@\u200b");
+/**
+ * What an agent wrote, or a check is called, made fit for a pull request comment: the agent reads untrusted logs, so
+ * no secrets, local paths, live mentions or remote media that GitHub would fetch on its own (inertMedia last).
+ */
+const posted = (ctx: FactoryContext, text: string) => inertMedia(publicText(text, ctx.config.lines.map((l) => l.repo)).text);
 
 /** What the person in charge is asked once the factory has no other way: what happens, what was tried and what can be done. */
-function rescueQuestion(job: Job, head: string, checks: string, verdict: RescueVerdict, rescue: Rescue, state: MergeState, stopped?: string): string {
+function rescueQuestion(ctx: FactoryContext, job: Job, head: string, checks: string, verdict: RescueVerdict, rescue: Rescue, state: MergeState, stopped?: string): string {
   // The last fix leaves `fixes` used up, so the recorded attempts say how many there were.
   const fixes = rescue.attempts.length || (state.fixes ?? 0);
   const also = [
@@ -873,11 +878,11 @@ function rescueQuestion(job: Job, head: string, checks: string, verdict: RescueV
   const tried = rescue.attempts.length ? ` (sobre ${rescue.attempts.map((a) => `\`${a.head.slice(0, 8)}\``).join(", ")})` : "";
   return [
     "La fábrica no pudo arreglar sola este pull request y necesita tu decisión.",
-    `**Qué pasa:** fallaron los checks ${checks}. ${quiet(verdict.diagnosis)}`,
+    `**Qué pasa:** fallaron los checks ${posted(ctx, checks)}. ${posted(ctx, verdict.diagnosis)}`,
     `**Qué se probó:** ${fixes} arreglo${fixes === 1 ? "" : "s"} automático${fixes === 1 ? "" : "s"}${tried} y un diagnóstico de \`${head.slice(0, 8)}\` sin cambiar código.${also.length ? ` También: ${also.join(" y ")}.` : ""}`,
-    ...(stopped ? [`**Por qué no sigue sola:** ${quiet(stopped)}`] : []),
-    ...(verdict.missing ? [`**Qué falta:** ${quiet(verdict.missing)}`] : []),
-    ...(verdict.approach ? [`**Otro enfoque posible:** ${quiet(verdict.approach)}`] : []),
+    ...(stopped ? [`**Por qué no sigue sola:** ${posted(ctx, stopped)}`] : []),
+    ...(verdict.missing ? [`**Qué falta:** ${posted(ctx, verdict.missing)}`] : []),
+    ...(verdict.approach ? [`**Otro enfoque posible:** ${posted(ctx, verdict.approach)}`] : []),
     [
       "**Qué podés hacer:**",
       `- Arreglarlo y subirlo a la rama \`${job.delivery!.branch}\`: la fábrica lo funde cuando los checks pasen.`,
@@ -938,7 +943,7 @@ async function lastFix(look: RescueLook, verdict: RescueVerdict, ask: (stopped: 
   ].join("\n\n");
   if (!live()) return "acted";
   const checks = failed.map((c) => c.name).join(", ");
-  await gh.comment(look.number, quiet(["La fábrica hace un último arreglo de este pull request, con un enfoque distinto.", `**Qué pasa:** fallaron los checks ${checks}. ${verdict.diagnosis}`, `**En qué se diferencia de los anteriores:** ${approach}`].join("\n\n")));
+  await gh.comment(look.number, ["La fábrica hace un último arreglo de este pull request, con un enfoque distinto.", `**Qué pasa:** fallaron los checks ${posted(ctx, checks)}. ${posted(ctx, verdict.diagnosis)}`, `**En qué se diferencia de los anteriores:** ${posted(ctx, approach)}`].join("\n\n"));
   if (!live()) return "acted";
   // `fixes` used up, so no automatic fix follows this one.
   save({ reported: `rescue-fix:${head}`, status: "waiting", why: "haciendo un último arreglo con otro enfoque", fixing: head, fixes: MAX_CHECK_FIXES });
@@ -971,7 +976,7 @@ async function anotherWay(look: RescueLook): Promise<Rescued> {
   if (tip.told) return blocked(decide);
   // Asked after every call to GitHub: the person may have discarded or stopped the job meanwhile.
   const live = () => ctx.store.getJob(job.id)?.status === "delivered";
-  const ask = (stopped?: string): Rescued => (live() ? { ...blocked(decide), question: rescueQuestion(job, head, checks, verdict, readRescue(ctx.store, job.id), state, stopped) } : "acted");
+  const ask = (stopped?: string): Rescued => (live() ? { ...blocked(decide), question: rescueQuestion(ctx, job, head, checks, verdict, readRescue(ctx.store, job.id), state, stopped) } : "acted");
 
   const { cause, dependsOn } = verdict;
   if (cause === "change") return lastFix(look, verdict, ask, later, live);
