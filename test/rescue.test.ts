@@ -272,6 +272,59 @@ describe("the gates of the rescue diagnosis", () => {
     expect(await f.rescue(agents)).toBe(1);
   });
 
+  it.each([
+    ["the plan's quota", { quota: { billing: "subscription" as const, windows: [], limited: true } }],
+    ["an expired session", { signedOut: true }],
+    ["an outdated engine", { outdated: "0.1.0" }],
+    ["maxBudgetUsd", { budgetLimited: true }],
+  ])("stays pending when the call is cut by %s, and calls again later", async (_name, cut) => {
+    const f = exhausted();
+    await f.pass();
+    await f.rescue(fakeAgents({ unjam: () => ({ ok: false, text: "cut", ...cut }) }));
+    expect(readRescue(f.ctx.store, f.id)).toMatchObject({ pending: f.head, tips: {} });
+    await f.later();
+    expect(f.did).toEqual([]);
+    const agents = diagnosing();
+    expect(await f.rescue(agents, { now: new Date(Date.now() + 48 * 3_600_000) })).toBe(1);
+    expect(agents.count.unjam).toBe(1);
+  });
+
+  it("stays pending when the call throws", async () => {
+    const f = exhausted();
+    await f.pass();
+    for (let i = 0; i < 4; i++) {
+      await f.rescue(
+        fakeAgents({
+          unjam: () => {
+            throw new Error("the engine could not start");
+          },
+        }),
+      );
+    }
+    expect(readRescue(f.ctx.store, f.id)).toMatchObject({ pending: f.head, tips: {} });
+    expect(await f.rescue(diagnosing())).toBe(1);
+  });
+
+  it("tries a call that keeps failing without an answer a few times, then gives up", async () => {
+    const f = exhausted();
+    await f.pass();
+    const agents = fakeAgents({ unjam: () => ({ ok: false, text: "timed out", timedOut: true }) });
+    for (let i = 0; i < 5; i++) await f.rescue(agents);
+    expect(agents.count.unjam).toBe(3);
+    await f.pass();
+    expect(f.merge().why).toContain("falta arreglarlo a mano");
+  });
+
+  it("counts an answer that does not match the schema as the one diagnosis", async () => {
+    const f = exhausted();
+    await f.pass();
+    const agents = fakeAgents({ unjam: () => ({ ok: false, text: "invalid structured output: cause", invalidOutput: true }) });
+    await f.rescue(agents);
+    await f.rescue(agents);
+    expect(agents.count.unjam).toBe(1);
+    expect(readRescue(f.ctx.store, f.id).tips[f.head]!.verdict).toBeNull();
+  });
+
   it("does nothing for a job discarded or a pull request closed while it runs", async () => {
     for (const gone of ["discarded", "closed"] as const) {
       const f = exhausted();

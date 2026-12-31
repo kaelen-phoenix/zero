@@ -830,8 +830,11 @@ export interface Rescue {
   lastFix?: { head: string; at: string };
   /** The tip waiting for its diagnosis. */
   pending?: string;
+  /** Calls for a tip that ran and ended without an answer (a crash, a time limit). */
+  unanswered?: { head: string; times: number };
   /**
    * Each diagnosed tip. No `verdict` yet: the agent's call is under way. `null`: it gave nothing valid.
+   * A call that could not run leaves no entry, so the tip stays pending.
    * `told`: the question was posted on the pull request. `rerun`: its failed checks were run once more for the verdict.
    */
   tips: Record<string, { at: string; verdict?: RescueVerdict | null; told?: true; rerun?: true }>;

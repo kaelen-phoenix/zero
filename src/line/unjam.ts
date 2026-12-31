@@ -971,6 +971,8 @@ export type RescueVerdict = z.infer<typeof RescueOutput>;
 const RESCUE_CHECKS = 5;
 const RESCUE_COMMITS = 20;
 const RESCUE_BASE_CHARS = 4000;
+/** Calls that may run and end without an answer before the tip counts as diagnosed with nothing found. */
+const RESCUE_TRIES = 3;
 
 /**
  * What the branch committed and what reached the base since it left it, read in the line's repository after
@@ -1113,10 +1115,23 @@ export async function rescuePass(ctx: FactoryContext, runAgent: AgentRunner, now
         trace: { tracer: ctx.tracer, jobId: id },
       });
       const verdict = run.ok ? acceptVerdict(run.output, line) : null;
-      // A call cut by the shutdown says nothing about the pull request.
-      if (!verdict && opts.signal?.aborted) {
+      // A call cut by the shutdown, or one the engine or its spending cap did not let run, says nothing about the
+      // pull request: it stays pending.
+      if (!verdict && (opts.signal?.aborted || run.budgetLimited || run.quota?.limited || run.signedOut || run.outdated !== undefined)) {
         updateRescue(ctx.store, id, (r) => void delete r.tips[head]);
+        log.info("unjam could not diagnose a pull request yet", { job: id, head, error: run.text.slice(0, 300) });
         return ran;
+      }
+      // Nor does a crash or a time limit, but those are not tried forever.
+      if (!run.ok && !run.invalidOutput) {
+        const before = readRescue(ctx.store, id).unanswered;
+        const times = (before?.head === head ? before.times : 0) + 1;
+        updateRescue(ctx.store, id, (r) => void (r.unanswered = { head, times }));
+        if (times < RESCUE_TRIES) {
+          updateRescue(ctx.store, id, (r) => void delete r.tips[head]);
+          log.warn("unjam got no answer about a pull request", { job: id, head, times, error: run.text.slice(0, 300) });
+          continue;
+        }
       }
       if (!verdict) log.warn("unjam found no other way for a pull request", { job: id, head, error: run.text.slice(0, 300) });
       else log.info("unjam diagnosed an exhausted pull request", { job: id, head, cause: verdict.cause });
@@ -1124,7 +1139,10 @@ export async function rescuePass(ctx: FactoryContext, runAgent: AgentRunner, now
     } catch (err) {
       if (err instanceof GithubHalted || isRateLimit(err)) return ran;
       log.warn("unjam could not look for another way", { job: id, error: String(err) });
-      if (readRescue(ctx.store, id).tips[head]) settle(ctx, id, head, (r) => void (r.tips[head]!.verdict = null));
+      // The call never answered: the tip is not diagnosed yet.
+      updateRescue(ctx.store, id, (r) => {
+        if (r.tips[head] && r.tips[head].verdict === undefined) delete r.tips[head];
+      });
     }
   }
   return ran;
