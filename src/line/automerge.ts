@@ -5,6 +5,8 @@ import { pushedKey } from "../coord/progress.js";
 import { GithubHalted, isRateLimit } from "../github-quota.js";
 import { linePaused } from "../line-pause.js";
 import { log } from "../log.js";
+import { publicText } from "../public-text.js";
+import { inertMedia } from "../intake/inert-media.js";
 import { FACTORY_MARK } from "../intake/keys.js";
 import { spawnGit, tryGit } from "../shell.js";
 import type { Job } from "../state/store.js";
@@ -15,6 +17,9 @@ import { scrubLocal } from "./research.js";
 import { advanceTrains, headOf, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
 import { readKvJson } from "../state/kv.js";
 import { checkedOutAt } from "../workspace.js";
+import { acceptableChange } from "./scout.js";
+import { ALWAYS_PROTECTED } from "./verify.js";
+import { unjamJobsLeft, type RescueVerdict } from "./unjam.js";
 
 /**
  * Merges the pull requests of lines with `autoMerge` once GitHub says they
@@ -29,6 +34,9 @@ import { checkedOutAt } from "../workspace.js";
  * Checks that fail with nothing left to try on GitHub (`unblock`) take the job
  * back the same way to fix them on its own branch (`fixChecks`), with what the
  * checks said as feedback, at most `MAX_CHECK_FIXES` times and once per tip.
+ * Once those are used up, the unjam station is asked for one diagnosis of that
+ * tip (`Rescue`, `rescuePass`), and what its cause allows is done (`anotherWay`) before the person in charge
+ * is asked.
  * Nothing is merged behind its base: the job goes back the same way to merge it
  * in, renumbering migrations, and its new checks are waited for. One the person
  * in charge asked to merge while behind (`MergeState.requested`) is watched the
@@ -813,6 +821,240 @@ export async function checksFeedback(gh: MergeApi, failed: Check[], line: Pick<L
   return scrubLocal([intro, ...parts].join("\n\n"), line);
 }
 
+/** Automatic fixes and tips a `Rescue` record remembers. */
+const RESCUE_KEPT = 10;
+
+/**
+ * What the factory knows to find another way for a pull request whose automatic fixes are used up. It outlives
+ * the owner's retry, so no tip is diagnosed twice.
+ */
+export interface Rescue {
+  /** The automatic fixes of its checks, oldest first. */
+  attempts: { head: string; checks: string[]; at: string }[];
+  /** The one more fix with another approach of the job's life: the tip it started from, and when. */
+  lastFix?: { head: string; at: string };
+  /** The tip waiting for its diagnosis. */
+  pending?: string;
+  /** Calls for a tip that ran and ended without an answer (a crash, a time limit). */
+  unanswered?: { head: string; times: number };
+  /**
+   * Each diagnosed tip. No `verdict` yet: the agent's call is under way. `null`: it gave nothing valid.
+   * A call that could not run leaves no entry, so the tip stays pending.
+   * `told`: the question was posted on the pull request. `rerun`: its failed checks were run once more for the verdict.
+   */
+  tips: Record<string, { at: string; verdict?: RescueVerdict | null; told?: true; rerun?: true }>;
+}
+
+export const rescueKey = (jobId: string) => `rescue:${jobId}`;
+
+export function readRescue(store: Pick<import("../state/store.js").Store, "getKv">, jobId: string): Rescue {
+  return readKvJson<Rescue>(store, rescueKey(jobId)) ?? { attempts: [], tips: {} };
+}
+
+/** Changes a job's record, read again so nothing written meanwhile is lost. */
+export function updateRescue(store: Pick<import("../state/store.js").Store, "getKv" | "setKv">, jobId: string, change: (record: Rescue) => void) {
+  const record = readRescue(store, jobId);
+  change(record);
+  record.attempts = record.attempts.slice(-RESCUE_KEPT);
+  record.tips = Object.fromEntries(Object.entries(record.tips).slice(-RESCUE_KEPT));
+  store.setKv(rescueKey(jobId), JSON.stringify(record));
+}
+
+/**
+ * What an agent wrote, or a check is called, made fit for a pull request comment: the agent reads untrusted logs, so
+ * no secrets, local paths, live mentions or remote media that GitHub would fetch on its own (inertMedia last).
+ */
+const posted = (ctx: FactoryContext, text: string) => inertMedia(publicText(text, ctx.config.lines.map((l) => l.repo)).text);
+
+/** What the person in charge is asked once the factory has no other way: what happens, what was tried and what can be done. */
+function rescueQuestion(ctx: FactoryContext, job: Job, head: string, checks: string, verdict: RescueVerdict, rescue: Rescue, state: MergeState, stopped?: string): string {
+  // The last fix leaves `fixes` used up, so the recorded attempts say how many there were.
+  const fixes = rescue.attempts.length || (state.fixes ?? 0);
+  const also = [
+    ...(state.refreshes ? [`actualizar la rama con la base (${state.refreshes} ${state.refreshes === 1 ? "vez" : "veces"})`] : []),
+    ...(rescue.tips[head]?.rerun ? ["volver a correr los checks"] : []),
+    ...(rescue.lastFix ? ["un último arreglo con otro enfoque"] : []),
+  ];
+  const tried = rescue.attempts.length ? ` (sobre ${rescue.attempts.map((a) => `\`${a.head.slice(0, 8)}\``).join(", ")})` : "";
+  return [
+    "La fábrica no pudo arreglar sola este pull request y necesita tu decisión.",
+    `**Qué pasa:** fallaron los checks ${posted(ctx, checks)}. ${posted(ctx, verdict.diagnosis)}`,
+    `**Qué se probó:** ${fixes} arreglo${fixes === 1 ? "" : "s"} automático${fixes === 1 ? "" : "s"}${tried} y un diagnóstico de \`${head.slice(0, 8)}\` sin cambiar código.${also.length ? ` También: ${also.join(" y ")}.` : ""}`,
+    ...(stopped ? [`**Por qué no sigue sola:** ${posted(ctx, stopped)}`] : []),
+    ...(verdict.missing ? [`**Qué falta:** ${posted(ctx, verdict.missing)}`] : []),
+    ...(verdict.approach ? [`**Otro enfoque posible:** ${posted(ctx, verdict.approach)}`] : []),
+    [
+      "**Qué podés hacer:**",
+      `- Arreglarlo y subirlo a la rama \`${job.delivery!.branch}\`: la fábrica lo funde cuando los checks pasen.`,
+      `- \`zero reintentar ${job.id}\`: la fábrica vuelve a intentar sus arreglos automáticos.`,
+      `- \`zero descartar ${job.id}\`: se cierra el trabajo y su pull request.`,
+    ].join("\n"),
+  ].join("\n\n");
+}
+
+/** One look of the merge poller at a pull request with nothing automatic left for its tip. */
+interface RescueLook {
+  ctx: FactoryContext;
+  job: Job;
+  gh: MergeApi;
+  number: number;
+  repository: string;
+  pr: PullRequestState;
+  failed: Check[];
+  state: MergeState;
+  save: (next: MergeState) => void;
+  inTrain: boolean;
+  /** Something else is under way in the repository: nothing is started now. */
+  busy: boolean;
+  refreshing: Refreshing;
+  now: number;
+}
+
+/**
+ * What the search for another way leads to in a look: `acted` (nothing left to say or save), the environment seen
+ * down, or what the pull request says and, until posted, the question. `soon`: looked at again without backing off.
+ * Undefined when the diagnosis gave nothing.
+ */
+type Rescued = "acted" | { outage: Check[] } | { why: string; question?: string; soon?: true } | undefined;
+
+/**
+ * The one more fix of a job whose change is wrong: only with an approach that says how it differs from the
+ * earlier ones, outside protected paths and within `unjam.maxJobsPerDay`. The approach reaches the build
+ * station with what the checks said and is posted on the pull request.
+ */
+async function lastFix(look: RescueLook, verdict: RescueVerdict, ask: (stopped: string) => Rescued, later: (what: string) => Rescued, live: () => boolean): Promise<Rescued> {
+  const { ctx, job, gh, pr, failed, state, save, now } = look;
+  const head = pr.headSha;
+  const used = readRescue(ctx.store, job.id).lastFix;
+  if (used) return ask(used.head === head ? "el último arreglo falló." : "ya se usó el último arreglo de este trabajo.");
+  const { approach } = verdict;
+  if (!approach) return ask("el diagnóstico no explicó en qué se diferenciaría otro arreglo de los anteriores.");
+  if (!acceptableChange({ paths: verdict.paths, needsNewCredentials: false }, [...ALWAYS_PROTECTED, ...ctx.config.limits.protectedPaths])) return ask("el otro enfoque toca rutas protegidas.");
+  if (ctx.config.unjam !== "off" && ctx.config.unjam.maxJobsPerDay === 0) return ask("la fábrica no puede abrir arreglos (unjam.maxJobsPerDay en 0).");
+  if (unjamJobsLeft(ctx, new Date(now)) <= 0) return later("espera cupo del día para un último arreglo");
+  if (look.busy) return later("espera su turno para un último arreglo");
+  const line = ctx.config.lines.find((l) => l.name === job.line)!;
+  const unready = notReadyToFix(ctx, job, line, head);
+  if (unready) return unready.mismatch ? ask(`${LOCAL_MISMATCH}.`) : later("espera para hacer un último arreglo");
+  const feedback = [
+    await checksFeedback(gh, failed, line),
+    "Los arreglos anteriores no alcanzaron. Este es el último: no repitas su idea. Seguí el enfoque que propone el diagnóstico (es una propuesta, no habilita tocar rutas protegidas ni desactivar o debilitar pruebas):",
+    scrubLocal(approach, line),
+  ].join("\n\n");
+  if (!live()) return "acted";
+  const checks = failed.map((c) => c.name).join(", ");
+  await gh.comment(look.number, ["La fábrica hace un último arreglo de este pull request, con un enfoque distinto.", `**Qué pasa:** fallaron los checks ${posted(ctx, checks)}. ${posted(ctx, verdict.diagnosis)}`, `**En qué se diferencia de los anteriores:** ${posted(ctx, approach)}`].join("\n\n"));
+  if (!live()) return "acted";
+  // `fixes` used up, so no automatic fix follows this one.
+  save({ reported: `rescue-fix:${head}`, status: "waiting", why: "haciendo un último arreglo con otro enfoque", fixing: head, fixes: MAX_CHECK_FIXES });
+  updateRescue(ctx.store, job.id, (r) => void (r.lastFix = { head, at: iso(now) }));
+  sendToFix(ctx, job, line, head, feedback);
+  log.info("pull request still fails its checks; one more fix with another approach", { job: job.id, head, checks });
+  return "acted";
+}
+
+/**
+ * Takes an exhausted tip one step further: asks for its diagnosis while it has none, and then does what its
+ * cause allows: merge the base in through the job (`takeBack`), run the failed checks once more, wait for the
+ * pull request it needs, or make one last fix (`lastFix`). The person in charge is asked when that is not possible or was not enough. Nothing is
+ * done for a job that is no longer delivered.
+ */
+async function anotherWay(look: RescueLook): Promise<Rescued> {
+  const { ctx, job, gh, pr, failed, state, save, now } = look;
+  const head = pr.headSha;
+  const checks = failed.map((c) => c.name).join(", ");
+  const tip = readRescue(ctx.store, job.id).tips[head];
+  const blocked = (what: string) => ({ why: `fallaron los checks ${checks}; ${what}` });
+  const later = (what: string) => ({ ...blocked(what), soon: true as const });
+  if (!tip || tip.verdict === undefined) {
+    if (!tip && readRescue(ctx.store, job.id).pending !== head) updateRescue(ctx.store, job.id, (r) => void (r.pending = head));
+    return blocked("el destrabador busca otro camino antes de dejarlo parado");
+  }
+  const verdict = tip.verdict;
+  if (!verdict) return undefined;
+  const decide = `necesita tu decisión: ${verdict.diagnosis.replace(/\s+/g, " ").slice(0, 200)}`;
+  if (tip.told) return blocked(decide);
+  // Asked after every call to GitHub: the person may have discarded or stopped the job meanwhile.
+  const live = () => ctx.store.getJob(job.id)?.status === "delivered";
+  const ask = (stopped?: string): Rescued => (live() ? { ...blocked(decide), question: rescueQuestion(ctx, job, head, checks, verdict, readRescue(ctx.store, job.id), state, stopped) } : "acted");
+
+  const { cause, dependsOn } = verdict;
+  if (cause === "change") return lastFix(look, verdict, ask, later, live);
+  if (cause === "person") return ask();
+  if (cause === "dependency") {
+    if (!dependsOn || dependsOn === look.number) return ask("el diagnóstico no señaló otro pull request del que dependa.");
+    let other: PullRequestState;
+    try {
+      other = await gh.pullRequest(dependsOn);
+    } catch (err) {
+      if ((err as { status?: number }).status !== 404) throw err;
+      return ask(`no existe el pull request #${dependsOn}, del que dependería.`);
+    }
+    if (other.open && !other.merged) return later(`espera a que se funda el pull request #${dependsOn}`);
+    if (!other.merged) return ask(`el pull request #${dependsOn}, del que depende, se cerró sin fundirse.`);
+  }
+
+  if (cause !== "environment" && pr.base && gh.behind && (await gh.behind(pr.base, head))) {
+    if ((state.refreshes ?? 0) >= MAX_REFRESHES) return ask(`ya se usaron las ${MAX_REFRESHES} actualizaciones automáticas con la base.`);
+    if (look.busy) return later("espera su turno para actualizarse con la rama base");
+    if (!live()) return "acted";
+    const taken = takeBack(ctx, job, head, state, save, look.inTrain, true);
+    if (taken === true) return "acted";
+    return taken.why ? ask(`no se pudo actualizar con la base: ${taken.why}.`) : later("espera actualizarse con la rama base");
+  }
+  if (cause === "behind") return ask("la rama ya está al día con la base.");
+
+  if (tip.rerun) return ask("los checks volvieron a fallar después de correrlos de nuevo.");
+  const runs = [...new Set(failed.flatMap((c) => (c.run ? [c.run] : [])))];
+  if (!gh.rerun || !runs.length) return ask("esos checks no son corridas de GitHub Actions que la fábrica pueda volver a correr.");
+  if (look.busy) return later("espera su turno para correr de nuevo sus checks");
+  const down = await baseFailures(gh, pr.base, failed, recoveredAt(ctx, look.repository));
+  if (down.length) return { outage: down };
+  if (!live()) return "acted";
+  const mark = (rerun: boolean) => updateRescue(ctx.store, job.id, (r) => void (r.tips[head] = { ...r.tips[head]!, rerun: rerun || undefined }));
+  // Marked first, so one tip is never run again twice for its verdict.
+  mark(true);
+  try {
+    for (const run of runs) await gh.rerun(run);
+  } catch (err) {
+    if (err instanceof GithubHalted || isRateLimit(err)) {
+      mark(false);
+      throw err;
+    }
+    log.warn("could not run the failed checks of a pull request again", { job: job.id, error: err instanceof Error ? err.message : String(err) });
+    mark(false);
+    return ask("GitHub no dejó volver a correr los checks.");
+  }
+  look.refreshing.add(look.repository);
+  log.info("failed checks of a pull request run again after its diagnosis", { job: job.id, head, runs, cause });
+  save({ reported: state.reported, status: "waiting", why: "sus checks fallidos corren de nuevo", rerun: head, refreshing: { head, at: iso(now), rerun: true } });
+  return "acted";
+}
+
+/**
+ * Why a job cannot go back to fix its checks in this look: its local branch cannot be brought to the tip
+ * (`mismatch`), or something not ready yet (a cleanup, a base that does not fetch). Undefined when it can.
+ */
+function notReadyToFix(ctx: FactoryContext, job: Job, line: LineConfig, head: string): { mismatch?: true } | undefined {
+  if (ctx.store.getKv(cleanupKey(job.id))) return {};
+  if (!localAtHead(ctx, job, line, head)) return { mismatch: true };
+  const fetched = spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 });
+  if (fetched.status !== 0) {
+    log.warn("cannot fetch the base branch; pull request left as it is", { job: job.id, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
+    return {};
+  }
+  return undefined;
+}
+
+/** Puts a job back in the queue to build on the tip of its pull request with `feedback`. */
+function sendToFix(ctx: FactoryContext, job: Job, line: LineConfig, head: string, feedback: string) {
+  // Started already: nothing of the base is merged, the build starts from the tip with what the checks said.
+  ctx.store.setKv(prRefreshKey(job.id), JSON.stringify({ head, checks: feedback, started: true, ...(job.approvals.integrate && { approved: true }) } satisfies PrRefresh));
+  // Approving the earlier code does not cover the fix.
+  const { integrate: _approved, ...approvals } = job.approvals;
+  ctx.store.updateJob(job.id, { status: "queued", checkpoint: "spec", station: "build", feedback, finishedAt: null, stopRequested: false, base: `${line.remote}/${line.baseBranch}`, approvals, attempt: 0 });
+}
+
 /** `gh` that downloads the log of each failed check once. */
 function readingLogsOnce(gh: MergeApi): MergeApi {
   const { failedLog } = gh;
@@ -853,7 +1095,7 @@ async function failedLogs(gh: MergeApi, failed: Check[]): Promise<string[]> {
  * goes back with all its attempts: the fix is new work, not the build's retry. On a line that delivers migrations
  * first, checks that fail over the change's own unapplied migration spend no fix (`unappliedMigration`).
  */
-async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: string, failed: Check[], state: MergeState, save: (next: MergeState) => void, inTrain = false): Promise<true | { why?: string; told?: boolean }> {
+async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: string, failed: Check[], state: MergeState, save: (next: MergeState) => void, inTrain = false): Promise<true | { why?: string; told?: boolean; exhausted?: true }> {
   const line = ctx.config.lines.find((l) => l.name === job.line);
   if (!line || !(line.autoMerge || inTrain)) return {};
   const names = failed.map((c) => c.name).join(", ");
@@ -872,23 +1114,15 @@ async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: stri
   if (!job.spec) return {};
   const fixes = state.fixes ?? 0;
   if (fixes >= MAX_CHECK_FIXES) {
-    return { why: `fallaron los checks ${names}; ya se usaron los ${MAX_CHECK_FIXES} arreglos automáticos: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\`` };
+    return { why: `fallaron los checks ${names}; ya se usaron los ${MAX_CHECK_FIXES} arreglos automáticos: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\``, exhausted: true };
   }
-  if (state.fixing === head) return { why: `fallaron los checks ${names}; falló el arreglo automático de este head: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\`` };
-  if (ctx.store.getKv(cleanupKey(job.id))) return {};
-  if (!localAtHead(ctx, job, line, head)) return { why: `fallaron los checks ${names}; ${LOCAL_MISMATCH}` };
-  const fetched = spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 });
-  if (fetched.status !== 0) {
-    log.warn("cannot fetch the base branch; pull request left as it is", { job: job.id, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
-    return {};
-  }
+  if (state.fixing === head) return { why: `fallaron los checks ${names}; falló el arreglo automático de este head: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\``, exhausted: true };
+  const unready = notReadyToFix(ctx, job, line, head);
+  if (unready) return unready.mismatch ? { why: `fallaron los checks ${names}; ${LOCAL_MISMATCH}` } : {};
   const feedback = await checksFeedback(gh, failed, line);
   save({ reported: state.reported, status: "waiting", why: "arreglando sus checks fallidos", fixing: head, fixes: fixes + 1 });
-  // Started already: nothing of the base is merged, the build starts from the tip with what the checks said.
-  ctx.store.setKv(prRefreshKey(job.id), JSON.stringify({ head, checks: feedback, started: true, ...(job.approvals.integrate && { approved: true }) } satisfies PrRefresh));
-  // Approving the earlier code does not cover the fix.
-  const { integrate: _approved, ...approvals } = job.approvals;
-  ctx.store.updateJob(job.id, { status: "queued", checkpoint: "spec", station: "build", feedback, finishedAt: null, stopRequested: false, base: `${line.remote}/${line.baseBranch}`, approvals, attempt: 0 });
+  updateRescue(ctx.store, job.id, (r) => void r.attempts.push({ head, checks: failed.map((c) => c.name), at: (ctx.now ?? (() => new Date()))().toISOString() }));
+  sendToFix(ctx, job, line, head, feedback);
   log.info("pull request fails its checks; job back in the queue to fix them", { job: job.id, head, checks: names });
   return true;
 }
@@ -1070,6 +1304,8 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
       return held(outage);
     }
   }
+  // Set once nothing automatic is left for this tip and the unjam station looks, or looked, for another way.
+  let rescue: { why: string; question?: string; soon?: true } | undefined;
   if (decision.kind === "blocked" && decision.failed) {
     const holder = updateHolder(ctx, repository, job.id, now);
     const busy = Boolean(holder) || (refreshing.has(repository) && !state.refreshing) || firstChecksElsewhere(ctx, job, repository, now);
@@ -1111,6 +1347,12 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
       if (fixed.why) decision = { ...decision, why: fixed.why };
       // The proposal to split is said once per pull request, whatever its tips; another comment already said does not count.
       if (fixed.told !== undefined) state.reported = fixed.told ? decision.key : undefined;
+      if (fixed.exhausted && ctx.config.unjam !== "off") {
+        const next = await anotherWay({ ctx, job, gh, number, repository, pr, failed: decision.failed!, state, save, inTrain: Boolean(train), busy, refreshing, now });
+        if (next === "acted") return;
+        if (next && "outage" in next) return held(recordOutage(ctx, repository, next.outage.map((c) => ({ check: c.name, at: c.at ?? iso(now) })), pr.base));
+        rescue = next;
+      }
     }
     if (did?.kind === "turn") {
       // Not told to the pull request yet: it may still merge on its own. Looked at again soon, without asking GitHub on every pass.
@@ -1144,14 +1386,23 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
   if (decision.kind === "blocked") {
     // An update that cannot be made is only known after looking at the base.
     if (onlyRequested) return forget(decision.why);
-    if (state.reported !== decision.key) {
-      await gh.comment(number, `La fábrica no funde este pull request: ${decision.why}. Queda abierto; si se arregla, lo funde en la próxima revisión.`);
+    let reported = state.reported;
+    if (rescue) {
+      decision = { ...decision, why: rescue.why };
+      if (rescue.question) {
+        await gh.comment(number, rescue.question);
+        updateRescue(ctx.store, job.id, (r) => void (r.tips[pr.headSha]!.told = true));
+        reported = `rescue:${pr.headSha}`;
+      }
+    } else {
+      if (reported !== decision.key) await gh.comment(number, `La fábrica no funde este pull request: ${decision.why}. Queda abierto; si se arregla, lo funde en la próxima revisión.`);
+      reported = decision.key;
     }
-    const delayMs = unchanged ? Math.min(unchanged.delayMs * 2, LAST_BACKOFF_MS) : FIRST_BACKOFF_MS;
+    const delayMs = unchanged && !rescue?.soon ? Math.min(unchanged.delayMs * 2, LAST_BACKOFF_MS) : FIRST_BACKOFF_MS;
     return save({
       status: "blocked",
       why: decision.why,
-      reported: decision.key,
+      reported,
       backoff: { sha: pr.headSha, mergeable: pr.mergeable, why: decision.why, delayMs, nextChecksAt: new Date(now + delayMs).toISOString() },
     });
   }

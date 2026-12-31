@@ -862,11 +862,11 @@ describe("a pull request whose checks fail for the change's own reasons", () => 
     await f.pass();
     expect(f.ctx.store.getJob(f.job.id)!.status).toBe("delivered");
     expect(f.merge()).toMatchObject({ status: "blocked", fixing: f.head, fixes: 1 });
-    expect(f.merge().why).toMatch(/^fallaron los checks test; falló el arreglo automático de este head/);
+    expect(f.merge().why).toMatch(/^fallaron los checks test; el destrabador busca otro camino/);
   });
 
-  it("is only told about once the fixes are used up", async () => {
-    const f = await failing({}, { fixes: MAX_CHECK_FIXES, fixing: "an-earlier-tip" });
+  it("is only told about once the fixes are used up, with the unjam station off", async () => {
+    const f = await failing({ over: { unjam: "off" } }, { fixes: MAX_CHECK_FIXES, fixing: "an-earlier-tip" });
     await f.pass();
     expect(f.ctx.store.getJob(f.job.id)!.status).toBe("delivered");
     expect(f.ctx.store.getKv(prRefreshKey(f.job.id))).toBeUndefined();
