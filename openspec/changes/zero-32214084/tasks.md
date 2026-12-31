@@ -1,0 +1,11 @@
+# Tasks
+
+## 1. Implementación
+
+- [ ] 1.1 Crear el cambio de OpenSpec en openspec/changes/zero-32214084 (proposal.md, tasks.md y specs/production-line/spec.md) con estos requisitos bajo ADDED y nombres nuevos, si zero no lo generó ya; no usar MODIFIED, porque los requisitos de la estación ui no están en openspec/specs.
+- [ ] 1.2 En src/line/ui.ts, agregar una función exportada (por ejemplo `foundScreenshots(report, folder)`) que devuelva el informe solo con las capturas válidas y la cantidad quitada. Para cada entrada: resolver la ruta real de la carpeta y del archivo, exigir que quede adentro (reutilizar `isInside` de src/packages.ts si no crea un ciclo de imports), que sea un archivo normal y que tenga tamaño mayor que cero. Cualquier error del sistema de archivos cuenta como no encontrada. No cambiar el criterio de `reportInside`.
+- [ ] 1.3 En src/line/ui.ts, hacer que `uiBlock` reciba la cantidad quitada (0 por defecto) y, si es mayor que cero, agregue fuera del bloque JSON una frase en inglés que diga cuántas capturas se declararon y no se encontraron en disco, sin nombrar sus rutas.
+- [ ] 1.4 En src/line/runner.ts (cerca de la línea 1443), después de `reportInside`, aplicar la función, poner `zero.ui.screenshots_missing` en el span de la estación y pasar informe y cantidad a `uiBlock`, sin repetir la corrida del agente.
+- [ ] 1.5 En test/ui-station.test.ts, corregir el test que declara `a.png` sin crearlo para que el agente falso escriba el archivo en la carpeta `ui` del trabajo, y agregar los casos: captura real conservada, inexistente, archivo vacío, carpeta en lugar de archivo, enlace hacia afuera (con try/catch y `t.skip()`, como en test/packages.test.ts:137), informe mixto, todas inexistentes con una sola corrida del agente, atributo del span con 2 y con 0, y archivo existente fuera de la carpeta que sigue invalidando el informe. Los tests del runner comprueban también el estado final del trabajo.
+- [ ] 1.6 Actualizar la viñeta de las capturas en la sección `stations.ui` de README.md y README.es.md, con la misma estructura en ambos, y la entrada de `src/line/ui.ts` en docs/agents/production-line.md; sumar las frases correspondientes a test/docs.test.ts.
+- [ ] 1.7 Correr `npm run typecheck`, `npm test` y `npx openspec validate --all`.
