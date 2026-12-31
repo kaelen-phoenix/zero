@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { migrationHolds } from "./migration-delivery.js";
 import { readFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -983,7 +984,8 @@ export async function packagesPass(ctx: FactoryContext, runAgent: AgentRunner, n
   for (const station of ownStations(ctx)) {
     if (opts.signal?.aborted) return;
     if (ctx.store.getKv(ANDON_KEY) === "on") return;
-    if (ctx.store.listJobs({ status: ["queued", "running"], limit: 1 }).length) return;
+    const held = migrationHolds(ctx.store);
+    if (ctx.store.listJobs({ status: ["queued", "running"], limit: held.size + 1 }).some((j) => j.status === "running" || !held.has(j.id))) return;
     if (budgetState(ctx.store, ctx.config, now).reached) return;
     if (pendingOnDemand(ctx, station)) continue;
     await runStation(ctx, runAgent, station, now, opts.signal);

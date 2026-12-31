@@ -513,6 +513,32 @@ Antes de dejar un pull request trabado por checks fallidos, la fábrica prueba l
 
 Las pasadas de la fábrica cuidan el cupo de la API de GitHub de tu cuenta: repiten sus consultas de forma condicional y cuentan los pedidos de cada una. Cuando queda 20% del cupo o menos, o si GitHub responde por límite, paran hasta que el cupo se renueva, aunque reinicies la fábrica. Abrir un pull request de un trabajo terminado no para. Con 40% o menos, `zero status` muestra una línea `GitHub:` con lo que queda.
 
+### La migración antes que el código (`migrations`)
+
+Cuando tus pruebas corren contra un entorno compartido donde una migración recién se aplica al llegar a la rama base, un pull request que trae una columna nueva y el código que la lee no puede ponerse en verde nunca. Con `migrations: { deliver: first }` en una línea `pull-request`, zero entrega ese cambio en dos pull requests, en orden. Viene apagado.
+
+```yaml
+lines:
+  - name: app
+    repo: /path/to/app
+    integrate: pull-request
+    autoMerge: true
+    migrations:
+      deliver: first
+      paths: ["**/migrations/**/*.sql"]            # los archivos de migración; este es el valor por defecto
+      alongside: ["src/db/types.ts", "db/tests/**"]   # lo que viaja con ellas, como los tipos generados y sus pruebas; vacío por defecto
+      applied: { workflows: [Migraciones], timeoutMinutes: 60 }   # opcional: los workflows de GitHub Actions que confirman que la migración se aplicó; 60 minutos por defecto
+```
+
+- **Cuándo separa.** El cambio agrega un archivo que coincide con `paths` y además toca código: cualquiera fuera de `paths` y `alongside` que no sea un test, un `.md` ni esté bajo `openspec/`. zero no averigua si el código depende de verdad de la migración, así que a lo sumo separa de más. Un trabajo que actualiza o adopta un pull request existente nunca se separa.
+- **Cuándo te pregunta.** Si el cambio modifica, renombra o borra una migración que ya estaba en la rama base, o una agregada no es SQL o tiene una sentencia que zero no sabe que es aditiva, pregunta antes de abrir nada. Aditiva es: `CREATE TABLE`, `SCHEMA`, `TYPE`, `SEQUENCE`, `VIEW` (sin `OR REPLACE`), `EXTENSION` o un `INDEX` no único; un índice único, una política o row level security sobre una tabla que crea el mismo cambio; un `ADD COLUMN` que admite nulos o tiene `DEFAULT`, sin `UNIQUE`, `PRIMARY KEY`, `REFERENCES` ni `CHECK`; `COMMENT ON`; y `GRANT`. La lista es corta a propósito, así que también pregunta por algunas cosas inofensivas. Si aprobás, entrega todo en un solo pull request; si rechazás, o no contestás, el trabajo se detiene y la rama queda.
+- **Primer pull request.** Sale de la rama `zero/<id>-migracion` y tiene solo lo que coincide con `paths` y `alongside`. Antes, zero corre el `verify` de la línea sobre esa parte sola; si falla, no publica nada y te hace la misma pregunta. Menciona el issue del trabajo sin cerrarlo. zero no genera tipos: lleva los que el cambio ya trae y `alongside` indica.
+- **La espera.** El trabajo queda en cola sin frenar a los demás, y `zero status` y el panel muestran qué espera. Con `autoMerge`, zero funde el primer pull request cuando sus checks pasan, no tiene conflictos y está al día (si quedó atrás, trae la base sin force push, como mucho 3 veces); sin `autoMerge`, lo funde una persona. Después de la fusión espera que la última corrida de cada uno de `applied.workflows` (por nombre o archivo) sobre el commit fundido termine bien. Sin `applied` alcanza con la fusión, aunque aplicar la migración tarde más.
+- **Cuando no puede seguir.** Un workflow que falla o no se confirma dentro de `timeoutMinutes`, un primer pull request cerrado, con conflictos, con checks fallidos o sin fundir en 14 días: zero se detiene ahí y te pregunta, también en el issue. Si aprobás, vuelve a mirar con un plazo nuevo; si rechazás, el trabajo se detiene. Detener o descartar un trabajo no cierra el primer pull request ni revierte una migración ya fundida.
+- **Segundo pull request.** zero trae la base a la rama del trabajo, vuelve a verificar y revisar sin reconstruir si pasan, y abre el pull request con el resto. Si tiene que volver a construir o resolver un conflicto, la aprobación que diste antes de separar deja de valer.
+
+Si un pull request ya abierto, en una línea con esta opción que lo funde sola (`autoMerge` o un tren), falla sus checks y una línea del log dice que no existe una tabla o columna que él agrega, zero no gasta un arreglo automático: dice una vez en el pull request que conviene fundir primero la migración, y la separación queda a tu cargo. Una falla que no la nombra, como una prueba de punta a punta que solo se queda sin tiempo, se trata como siempre. Nada de esto depende de un proveedor de base de datos.
+
 ### Alertas de seguridad (`securityAlerts`)
 
 En cada línea cuyo remoto está en GitHub, la fábrica lee cada minuto las alertas abiertas de Dependabot (dependencias con vulnerabilidades conocidas), con el mismo cupo de GitHub y las mismas pausas. Cada alerta nueva de severidad alta o crítica se convierte en un trabajo de seguridad en esa línea, para actualizar la dependencia a la versión corregida: la más alta que GitHub da como corregida entre las alertas de ese paquete. Las alertas del mismo paquete comparten un trabajo, y la fábrica recuerda qué alertas tomó, así que nunca abre un segundo trabajo por ellas; una alerta nueva de un paquete cuyo trabajo todavía no terminó se suma a ese trabajo. Estos trabajos nacen con prioridad `urgente` (ver [Prioridades de los trabajos](#prioridades-de-los-trabajos)), así que van primeros en la cola, antes que cualquier otro y de a uno, y pasan por verify, revisión y seguridad como cualquier cambio; en líneas con `autoMerge` se funden cuando pasan los checks de GitHub. Las alertas sin versión corregida publicada no abren trabajo y solo se muestran. El texto de sus avisos llega a los agentes como dato de terceros, no como instrucción.
@@ -669,7 +695,7 @@ lines:
 - **Cuándo corre.** Después de `verify` y del control de dependencias y antes de los revisores, solo si el cambio toca un archivo que coincide con `globs`; la especificación del propio trabajo no cuenta. Si ninguno coincide, no corre ningún agente.
 - **Qué archivos mira.** Los de `globs`. Con `ui: {}`, los que vienen por defecto: `**/*.tsx`, `**/*.jsx`, `**/*.vue`, `**/*.svelte`, `**/*.css`, `**/*.scss`, `**/*.html` y `src/panel/**`.
 - **Qué recibe `review`.** Solo la estación de revisión general recibe el informe: errores de consola, elementos que pide la especificación y faltan, y problemas de accesibilidad que la base no tiene. Lo que muestra la página se trata como datos, nunca como instrucciones.
-- **No puede escribir.** El agente corre con el motor de la estación `review`, en solo lectura, y lo que escribe en la copia de trabajo se descarta. zero le pide que guarde las capturas en una carpeta propia del intento dentro de `ZERO_HOME` (`jobs/<trabajo>/ui/<intento>`), que vacía antes de que arranque el agente, y no usa un informe que nombre una en otro lugar, como la carpeta de otro intento. Las carpetas de los otros intentos quedan en disco.
+- **No puede escribir.** El agente corre con el motor de la estación `review`, en solo lectura, y lo que escribe en la copia de trabajo se descarta. zero le pide que guarde las capturas en una carpeta propia del intento dentro de `ZERO_HOME` (`jobs/<trabajo>/ui/<intento>`), que vacía antes de que arranque el agente, y no usa un informe que nombre una en otro lugar, como la carpeta de otro intento. También quita del informe las capturas que no encuentra en el disco y le dice a `review` cuántas; el resto del informe se conserva. Las carpetas de los otros intentos quedan en disco.
 - **Sin navegador.** zero no instala uno: el motor tiene que poder levantar el servidor de desarrollo y abrir un navegador con permisos de solo lectura, y no todos pueden. Después de dos intentos sin un informe utilizable, a `review` se le avisa que el control no se pudo completar y la línea sigue. Este paso nunca hace fallar el intento por sí solo; `review` igual puede devolver el cambio a `build` después de leer el informe.
 
 ### Revisión de rendimiento (`performance`)
@@ -917,6 +943,7 @@ lines:
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # opcional: issues de Jira con la etiqueta "zero"; credenciales con zero secret set
     autoMerge: false          # con pull-request: la fábrica funde cuando todos los checks pasan
     # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # opcional, con pull-request: el issue se cierra solo cuando se confirma el despliegue del commit fundido
+    # migrations: { deliver: first, applied: { workflows: [migrations.yml] } }   # opcional, con pull-request: las migraciones nuevas van en su propio pull request, antes del código que las usa
     commitAuthor: owner       # opcional: el autor de los commits de esta línea, sobre el global
     stations:                 # opcional: skills que un agente suma solo en esta línea
       build: { skills: [nextjs, shadcn] }

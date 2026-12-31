@@ -369,7 +369,10 @@ export function formatFactoryJob(job: FactoryJob, told: string[] = []): string {
   return lines.join("\n");
 }
 
-export function formatJob(job: Job, opts: { subscription?: boolean; machine?: JobMachine } = {}): string {
+/** What a held job waits for. */
+export const migrationWaitText = (url: string, job: string) => `Espera la migración: ${url} (${job}) · el resto se entrega cuando esa se funda y se aplique`;
+
+export function formatJob(job: Job, opts: { subscription?: boolean; machine?: JobMachine; waitsFor?: string } = {}): string {
   const lines = [
     `Trabajo ${job.id} · ${jobName(job)}`,
     `Estado: ${describeJobStatus(job)}`,
@@ -377,6 +380,7 @@ export function formatJob(job: Job, opts: { subscription?: boolean; machine?: Jo
     `Prioridad: ${storedPriority(job)}`,
   ];
   if (opts.machine) lines.push(`Máquina: ${opts.machine.name}`);
+  if (opts.waitsFor) lines.push(migrationWaitText(opts.waitsFor, job.id));
   const origin = jobOrigin(job);
   if (origin) lines.push(`Origen: ${origin}`);
   if (job.question) {
@@ -809,6 +813,7 @@ export function formatStatus(s: FactoryStatus, now = new Date()): string {
   for (const j of s.waiting) if (j.question) out.push(`  ${j.id} pregunta: ${j.question.text} (vence ${j.question.expiresAt.slice(0, 16).replace("T", " ")} UTC)`);
   list("Trabajando", "running", s.running);
   list("En cola", "queued", s.queued);
+  for (const h of s.migrationHolds ?? []) out.push(migrationWaitText(h.url, h.job) + (h.why ? ` (${h.why})` : ""));
   const ended = (j: Job) => `- ${j.id} · ${STATUS_TEXT[j.status]} · ${jobName(j)}${origin(j)}${j.delivery ? ` · ${describeDelivery(j.delivery)}` : ""}`;
   const recent = s.jobs ? recentJobs(s.jobs).map((j) => (j.local ? ended(j.local) : `- ${j.id} · ${STATUS_TEXT[j.status]} · ${j.title}`) + machineNote(j.machine)) : s.recent.map(ended);
   if (recent.length) out.push("", "Últimos terminados:", ...recent);

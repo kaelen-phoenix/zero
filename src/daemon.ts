@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createAgentRunner, runHere, type AgentRunner, type EngineExecute } from "./agent.js";
 import { activeJobs, linePaused } from "./line-pause.js";
+import { migrationHolds } from "./line/migration-delivery.js";
+import { migrationPass, type MigrationApi } from "./line/migration-wait.js";
 import { ANDON_KEY, currentBox, daemonInfo, DAEMON_KEY, LAUNCH_KEY, readGate, SHUTDOWN_KEY, STOPPED_KEY, waitsForBox, type DaemonStopReason, type FactoryContext, type StopRecord } from "./app.js";
 import { egressPolicy } from "./box/egress.js";
 import { budgetState } from "./budget.js";
@@ -96,6 +98,8 @@ export interface DaemonOptions {
   billing?: Partial<Record<BillingService, BillingReader>>;
   /** GitHub for automatic merging; tests inject a fake. */
   merges?: (repository: string, line?: LineConfig) => MergeApi | undefined;
+  /** GitHub for the jobs that wait for their migration's pull request; tests inject a fake. */
+  migrations?: (repository: string, line?: LineConfig) => MigrationApi | undefined;
   /** GitHub for confirming the deployments of merged pull requests; tests inject a fake. */
   deploys?: (repository: string, line: LineConfig) => DeployApi | undefined;
   /** Runs the lines' deploy check commands; tests inject a fake. */
@@ -161,6 +165,13 @@ const realMerges = (ctx: FactoryContext, meter: GithubMeter, pass: GithubPass) =
 const realDeploys = (ctx: FactoryContext, meter: GithubMeter) => (repository: string, line: LineConfig) => {
   const token = githubToken();
   return token ? signedDeploys(githubDeploys(token, repository, meter.client(token, "deploys")), lineSignature(ctx.config, line)) : undefined;
+};
+
+const realMigrations = (ctx: FactoryContext, meter: GithubMeter) => (repository: string, line?: LineConfig) => {
+  const token = githubToken();
+  if (!token) return undefined;
+  const client = meter.client(token, "migrations");
+  return { ...signedMerges(githubMerges(token, repository, client), lineSignature(ctx.config, line ?? {})), workflowRuns: githubDeploys(token, repository, client).workflowRuns };
 };
 
 const realAlerts = (meter: GithubMeter) => (repository: string) => {
@@ -390,6 +401,20 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       .finally(() => {
         meter.endRun("merges");
         merging = undefined;
+      });
+  };
+  // First pull requests of changes delivered in two, followed whatever the lines' `autoMerge`, polled the same way.
+  let migrationsAt = 0;
+  let migrating: Promise<void> | undefined;
+  const followMigrations = () => {
+    if (migrating || Date.now() - migrationsAt < (opts.once ? 0 : INTAKE_MS)) return;
+    migrationsAt = Date.now();
+    if (!migrationHolds(store).size) return;
+    migrating = migrationPass(ctx, opts.migrations ?? realMigrations(ctx, meter))
+      .catch((err) => log.warn("migration pass failed", { error: String(err) }))
+      .finally(() => {
+        meter.endRun("migrations");
+        migrating = undefined;
       });
   };
   // Merged pull requests of lines with `deploy`, whose issue closes only once the deployment is confirmed, polled the same way.
@@ -806,6 +831,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
         takeIssues();
         syncProposals();
         mergeReady();
+        followMigrations();
         confirmDeploys();
         findReverts();
         readAlerts();
@@ -876,11 +902,14 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
       if (!selfReady && !packageBusy && !andon && !budgetState(store, ctx.config, now()).reached) {
         const at = now();
         const queued = ownerFirst(store.listJobs({ status: ["queued"] }), at);
+        const held = migrationHolds(store);
         for (const job of queued) {
           if (job.stopRequested) {
             await finalizeJob(ctx, job, "stopped", { reason: STOPPED_BY_YOU });
             continue;
           }
+          // Waiting for its migration's pull request: not startable, and nothing else waits for it.
+          if (held.has(job.id)) continue;
           const runningJobs = [...running.keys()].map((id) => store.getJob(id)).filter((j): j is Job => j !== undefined);
           if (waitsItsTurn(job, runningJobs, activeJobs(store), at)) continue;
           const busy = [...running.values()].some((r) => r.line === job.line);
@@ -973,6 +1002,7 @@ async function factoryLoop(ctx: FactoryContext, opts: DaemonOptions): Promise<vo
     await jiraIntake;
     await publishing;
     await merging;
+    await migrating;
     await confirming;
     await checkingReverts;
     await readingAlerts;

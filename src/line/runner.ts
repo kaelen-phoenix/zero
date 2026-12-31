@@ -20,14 +20,16 @@ import type { PullRequestsFactory } from "../tracker.js";
 import { applyAdoption, makeBranches, onlyUpdate, readAdoption, type Adoption } from "./adopt.js";
 import type { MergeApi } from "./automerge.js";
 import { jobRefsBlock, loadJobRefs, readJobRefs, saveJobRefs } from "./job-refs.js";
-import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type WorkCopy } from "../workspace.js";
+import { checkoutFirstPart, migrationBranch, migrationHold, migrationRecord, restoreJobBranch, saveMigrationRecord, splitsDelivery, type MigrationHold } from "./migration-delivery.js";
+import { addedMigrations, unsafeMigrations, type SplitParts } from "./migration-split.js";
+import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type MergeOutcome, type WorkCopy } from "../workspace.js";
 import { askOwner, describeDelivery, finalizeJob, learningKey, LOST_TO_ANOTHER, performanceFindingsKey, pinRequest, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
 import { lineRepository } from "../intake/github.js";
 import { recordCleanup } from "./cleanup.js";
 import { killLeftovers } from "../leftovers.js";
 import { asksBeforeUpdate, decide, decideInitiative, researchAutonomy, stricter, touchesLegal, touchesManifest } from "./policy.js";
-import { DEFAULT_UI_GLOBS, reportInside, touchesUi, UI_UNAVAILABLE_BLOCK, uiBlock, uiRequest, UiReportSchema } from "./ui.js";
+import { DEFAULT_UI_GLOBS, foundScreenshots, reportInside, touchesUi, UI_UNAVAILABLE_BLOCK, uiBlock, uiRequest, UiReportSchema } from "./ui.js";
 import { baseRules, blockingFindings, checkCitations, findingsFeedback, lowConfidence, ReviewSchema, type Finding } from "./review.js";
 import { publicText } from "../public-text.js";
 import {
@@ -205,6 +207,8 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
   const line = findLine(config, job.line);
   const level = effectiveLevel(config, deps.boxAvailability ?? { ready: Boolean(deps.box), problems: deps.box ? [] : ["la caja no está lista"] }).level;
   const jobSpan = tracer.jobSpanId(job.id);
+  // Waiting for its migration's pull request: there is nothing to run.
+  if (job.status === "queued" && migrationHold(store, jobId)) return job;
 
   // Fixed on the first run: a job that started in the box finishes in the box.
   const isolation = job.isolation ?? (config.isolation === "container" && deps.box ? "container" : "worktree");
@@ -228,6 +232,40 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
   const learn = (learnings: Learning[], extra: NewPost[] = []) =>
     deps.townhall.publish([...learnings.map((l) => ({ ...l, line: line.name, job: jobId })), ...extra]);
 
+  /** After a merge of the base into the job's branch: renumbers, resolves what it can and sends the job to verify or, with conflicts left, to build. */
+  async function settleMerge(copy: WorkCopy, taken: PrRefresh, baseCommit: string, merge: MergeOutcome, save: (mark: PrRefresh) => void): Promise<void> {
+    // A branch migration with the version of one of the base's takes the next free version before the merge is committed.
+    const migrations = renumberMigrations(copy.cwd, { head: taken.head, baseCommit }, merge.outcome === "merged");
+    if (migrations.renamed) tracer.start("zero.conflicts.migrations", { jobId, parentId: jobSpan, attrs: { "zero.migrations.renumbered": migrations.renamed } }).end("ok");
+    const conflictPaths = merge.outcome === "conflict" ? migrations.remaining : [];
+    if (merge.outcome === "conflict" && !conflictPaths.length) {
+      copy.commitAll(mergeMessage(deps, line, jobId, copy));
+      save({ ...taken, started: true, baseCommit, paths: merge.paths, resolved: true });
+      job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
+    } else if (merge.outcome !== "conflict") {
+      save({ ...taken, started: true, baseCommit, resolved: true });
+      // Nothing to build: it goes back through verify and the reviews, without spending an attempt, at any attempt count.
+      job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
+    } else if (resolveSimply(copy.cwd, conflictPaths)) {
+      // Imports to join or lines both sides added: resolved without a model, so like a clean merge it costs no attempt.
+      tracer.start("zero.conflicts.simple", { jobId, parentId: jobSpan, attrs: { "zero.conflicts.files": conflictPaths.length } }).end("ok");
+      copy.commitAll(mergeMessage(deps, line, jobId, copy));
+      save({ ...taken, started: true, baseCommit, paths: conflictPaths, resolved: true });
+      job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
+    } else {
+      // The fallback is saved first: a job interrupted while a conflict agent runs resumes at build like any other.
+      const earlier = job!.feedback;
+      save({ ...taken, started: true, baseCommit, paths: conflictPaths });
+      job = store.updateJob(jobId, { checkpoint: "spec", station: "build", feedback: conflictFeedback(copy, conflictPaths, adoptedOf(job!, { head: taken.head, baseCommit })) });
+      await ensureHolds(deps);
+      if (await resolveWithAgents(lineDeps, job, line, copy, { head: taken.head, baseCommit, paths: conflictPaths }, signal, addCost)) {
+        save({ ...taken, started: true, baseCommit, paths: conflictPaths, resolved: true });
+        // Like a clean merge: verify, the reviews and the rest run as always, without spending an attempt.
+        job = store.updateJob(jobId, { checkpoint: "spec", station: "verify", feedback: earlier });
+      }
+    }
+  }
+
   job = store.updateJob(jobId, { status: "running" });
   let opened: WorkCopy | undefined;
   try {
@@ -237,7 +275,10 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     const named = await namedRefs(deps, job, line);
     if (typeof named === "string") return await fail(named);
     const copy = (opened = await prepareWorkCopy(deps, job, line, isolation, shell, named));
+    restoreJobBranch(copy, jobId);
     job = reload();
+    const late = migrationRecord(store, jobId);
+    if (late?.update) return await updateFirstPart(lineDeps, job, line, level, copy, late, signal, shell);
 
     const taken = prRefresh(store, jobId);
     if (taken && !taken.started) {
@@ -245,36 +286,23 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
       const merge = copy.mergeBase(mergeMessage(deps, line, jobId, copy), taken.head, baseCommit);
       if (merge.outcome === "up-to-date") return await fail(`La rama ya contiene ${copy.base}: no hay nada que mezclar.`);
       if (merge.outcome === "refused") return await fail(`No se pudo mezclar ${copy.base}: ${merge.reason}`);
-      // A branch migration with the version of one of the base's takes the next free version before the merge is committed.
-      const migrations = renumberMigrations(copy.cwd, { head: taken.head, baseCommit }, merge.outcome === "merged");
-      if (migrations.renamed) tracer.start("zero.conflicts.migrations", { jobId, parentId: jobSpan, attrs: { "zero.migrations.renumbered": migrations.renamed } }).end("ok");
-      const conflictPaths = merge.outcome === "conflict" ? migrations.remaining : [];
-      if (merge.outcome === "conflict" && !conflictPaths.length) {
-        copy.commitAll(mergeMessage(deps, line, jobId, copy));
-        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: merge.paths, resolved: true });
-        job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
-      } else if (merge.outcome === "merged") {
-        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, resolved: true });
-        // Nothing to build: it goes back through verify and the reviews, without spending an attempt, at any attempt count.
-        job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
-      } else if (resolveSimply(copy.cwd, conflictPaths)) {
-        // Imports to join or lines both sides added: resolved without a model, so like a clean merge it costs no attempt.
-        tracer.start("zero.conflicts.simple", { jobId, parentId: jobSpan, attrs: { "zero.conflicts.files": conflictPaths.length } }).end("ok");
-        copy.commitAll(mergeMessage(deps, line, jobId, copy));
-        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: conflictPaths, resolved: true });
-        job = store.updateJob(jobId, { checkpoint: "spec", station: "verify" });
-      } else {
-        // The fallback is saved first: a job interrupted while a conflict agent runs resumes at build like any other.
-        const earlier = job.feedback;
-        saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: conflictPaths });
-        job = store.updateJob(jobId, { checkpoint: "spec", station: "build", feedback: conflictFeedback(copy, conflictPaths, adoptedOf(job, { head: taken.head, baseCommit })) });
-        await ensureHolds(deps);
-        if (await resolveWithAgents(lineDeps, job, line, copy, { head: taken.head, baseCommit, paths: conflictPaths }, signal, addCost)) {
-          saveRefresh(deps, jobId, { ...taken, started: true, baseCommit, paths: conflictPaths, resolved: true });
-          // Like a clean merge: verify, the reviews and the rest run as always, without spending an attempt.
-          job = store.updateJob(jobId, { checkpoint: "spec", station: "verify", feedback: earlier });
-        }
+      await settleMerge(copy, taken, baseCommit, merge, (mark) => saveRefresh(deps, jobId, mark));
+    }
+
+    const released = migrationRecord(store, jobId);
+    if (released?.released && !released.merge) {
+      const baseCommit = fetchBase(line, copy);
+      if (!baseCommit) return askOwner(deps, job, { kind: "integration-blocked", text: `No pude traer ${line.baseBranch} de ${line.remote} para seguir con el resto del cambio.\n\nCuando esté resuelto, aprobá para reintentar, o rechazá para dejar la rama como está.` });
+      dropDelivered(copy, baseCommit, released.migrations, withTrailer(`zero(${jobId}): la migración llega desde ${line.baseBranch}`, lineSignature(config, line)));
+      const head = git(["rev-parse", "HEAD"], copy.cwd);
+      const merge = copy.mergeBase(mergeMessage(deps, line, jobId, copy), head, baseCommit);
+      if (merge.outcome === "refused") return await fail(`No se pudo mezclar ${copy.base}: ${merge.reason}`);
+      // Approving the earlier code does not cover how a conflict gets resolved.
+      if (merge.outcome === "conflict") {
+        const { integrate: _approved, ...approvals } = job.approvals;
+        job = store.updateJob(jobId, { approvals });
       }
+      await settleMerge(copy, { head }, baseCommit, merge, (mark) => saveMigrationRecord(store, jobId, { ...released, merge: mark }));
     }
 
     if (job.checkpoint === "none") {
@@ -325,6 +353,8 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     await ensureHolds(deps);
     await checkpointPush(deps, jobId, copy);
     job = store.updateJob(jobId, { station: "integrate" });
+    const split = !migrationRecord(store, jobId) && splitsDelivery(line, job, Boolean(refresh), copy.changedFiles());
+    if (split) return await deliverMigrationFirst(lineDeps, job, line, level, copy, spec, split, signal, shell);
     const result = await tracer.within("zero.station.integrate", { jobId, parentId: jobSpan, attrs: { "zero.station": "integrate", "zero.integrate.mode": line.integrate, "zero.isolation": isolation, "zero.commit.author": commitAuthor(config, line) } }, async () => {
       copy.publish();
       // What an agent committed with AI attribution leaves its messages; the base and what is already pushed stay as they are.
@@ -1079,6 +1109,206 @@ function verifyRequest(deps: RunnerDeps, line: LineConfig): string {
   return `Implement the specification. Verification commands that must pass: ${commands.join(", ") || "none configured"}.`;
 }
 
+/** The line's verify on what the work copy has on its branch, with the job's approvals. */
+function verifyJobChange(deps: RunnerDeps, job: Job, line: LineConfig, copy: WorkCopy, shell: Shell, parentId: string, signal: AbortSignal) {
+  const { store, tracer, config } = deps;
+  const jobId = job.id;
+  return verifyChange(copy, {
+    commands: line.verify,
+    protectedPaths: config.limits.protectedPaths,
+    allowedProtected: job.approvals.protectedPaths,
+    standingApprovals: line.protectedApprovals,
+    onStandingApproval: (approved) => {
+      recordStandingApprovals(store, jobId, approved);
+      tracer.start(STANDING_APPROVAL_SPAN, { jobId, parentId, attrs: { "zero.line": line.name, "zero.protected.approved": JSON.stringify(approved) } }).end("ok");
+    },
+    allowedArtifacts: line.allowedArtifacts,
+    ownSpecDir: ownSpecDir(jobId),
+    tracer,
+    jobId,
+    parentId,
+    signal,
+    timeoutFor: (command) => verifyTimeoutMs(store, line, command, nowOf(deps), jobId),
+    run: (command, o) => shell(command, copy.cwd, { ...o, station: "verify" }),
+  });
+}
+
+/** How much of a failed verify's output goes in the question. */
+const QUESTION_FEEDBACK = 1_500;
+
+/**
+ * Delivers the first of the two pull requests of a change with migrations: verified on its own and published from
+ * its own branch, it leaves the job queued and held. A migration that is not additive, or a first part that does
+ * not pass verify alone, is asked to the person in charge instead, and nothing is published.
+ */
+async function deliverMigrationFirst(
+  deps: RunnerDeps,
+  job: Job,
+  line: LineConfig,
+  level: Level,
+  copy: WorkCopy,
+  spec: Spec,
+  parts: SplitParts,
+  signal: AbortSignal,
+  shell: Shell,
+): Promise<Job> {
+  const { store, tracer, config } = deps;
+  const jobId = job.id;
+  // The job's branch reaches the line's repository first, so it is there however this ends.
+  copy.publish();
+  scrubBranch(line.repo, copy.branch, [line.baseBranch, copy.base]);
+  const ask = (why: string) =>
+    askOwner(
+      deps,
+      store.getJob(jobId)!,
+      {
+        kind: "migration-split",
+        text: `El trabajo "${spec.title}" agrega una migración y código que la usa, pero no la puedo entregar por separado: ${why}\n\nSi aprobás, entrego todo en un solo pull request. Si rechazás, el trabajo se detiene y la rama ${copy.branch} queda.`,
+      },
+      // Never delivered without a person: a timeout rejects it, whatever approvals.onTimeout says.
+      { onTimeout: "reject" },
+    );
+  const read = (path: string) => tryGit(["show", `HEAD:${path}`], copy.cwd);
+  const unsafe = unsafeMigrations(copy.changedFiles(), line.migrations!, read);
+  if (unsafe.length) return ask(`\n${unsafe.map((u) => `- ${u.path}: ${u.why}`).join("\n")}`);
+
+  const branch = migrationBranch(jobId);
+  try {
+    checkoutFirstPart(copy, branch, parts.first, withTrailer(`zero(${jobId}): migración`, lineSignature(config, line)));
+    const head = git(["rev-parse", "HEAD"], copy.cwd);
+    const verified = await tracer.within("zero.migration.verify", { jobId, parentId: tracer.jobSpanId(jobId) }, (span) => verifyJobChange(deps, job, line, copy, shell, span.id, signal));
+    copy.discardChanges();
+    if (signal.aborted) throw new Interrupted(reasonOf(signal));
+    const flagged = await egressStop(deps, jobId, level);
+    if (flagged) return flagged;
+    if (!verified.ok) {
+      const detail = verified.kind === "protected" ? `toca rutas protegidas: ${verified.paths.join(", ")}` : verified.feedback.slice(-QUESTION_FEEDBACK);
+      return ask(`la primera parte (solo la migración y lo que viaja con ella) no pasa la verificación sola.\n${detail}`);
+    }
+    await ensureHolds(deps);
+    copy.publish(branch);
+    const result = await integrate(line, { ...copy, branch }, {
+      jobId,
+      title: `${spec.title} (migración)`,
+      body: migrationBody(job, parts.first, store, lineSignature(config, line)),
+      scratchDir: join(deps.home.worktrees, line.name),
+      pullRequests: deps.pullRequests,
+    });
+    if (!result.ok) {
+      return askOwner(deps, store.getJob(jobId)!, { kind: "integration-blocked", text: `${result.reason}\n\nCuando esté resuelto, aprobá para reintentar la integración, o rechazá para dejar la rama como está.` });
+    }
+    const url = result.delivery.url!;
+    const hold: MigrationHold = { url, branch, head, migrations: addedMigrations(parts.first, line.migrations!), openedAt: nowOf(deps).toISOString() };
+    log.info("migration pull request opened; job held until it is applied", { job: jobId, url });
+    return store.transaction(() => {
+      saveMigrationRecord(store, jobId, hold);
+      return store.updateJob(jobId, { status: "queued" });
+    });
+  } finally {
+    restoreJobBranch(copy, jobId);
+  }
+}
+
+/** The base's tip as the remote has it now, brought into the line's repository and the work copy; undefined when it cannot be fetched. */
+function fetchBase(line: LineConfig, copy: WorkCopy): string | undefined {
+  const ref = `refs/remotes/${line.remote}/${line.baseBranch}`;
+  const fetched = spawnGit(["fetch", "-q", line.remote, `+refs/heads/${line.baseBranch}:${ref}`], line.repo, { timeout: 120_000 });
+  if (fetched.status !== 0) {
+    log.warn("cannot fetch the base branch", { line: line.name, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
+    return undefined;
+  }
+  // The box's clone does not share references with the line's repository.
+  git(["fetch", "-q", line.repo, `+${ref}:${ref}`], copy.cwd);
+  return git(["rev-parse", ref], copy.cwd);
+}
+
+/**
+ * Takes out of the job's branch the migrations the first pull request delivered, so the merge brings them as the
+ * base has them: a person may have edited or renamed them before merging. One already merged in is left alone.
+ */
+function dropDelivered(copy: WorkCopy, baseCommit: string, migrations: string[], message: string): void {
+  const fork = git(["merge-base", "HEAD", baseCommit], copy.cwd);
+  const added = git(["--literal-pathspecs", "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", fork, "HEAD", "--", ...migrations], copy.cwd).split("\0").filter(Boolean);
+  if (!added.length) return;
+  git(["--literal-pathspecs", "rm", "-q", "--", ...added], copy.cwd);
+  copy.commitAll(message);
+}
+
+/**
+ * Brings the base into the first pull request, which fell behind: merged on its own branch (renumbering a
+ * repeated migration), verified again and pushed without forcing. The job stays held; what cannot be done is asked.
+ */
+async function updateFirstPart(
+  deps: RunnerDeps,
+  job: Job,
+  line: LineConfig,
+  level: Level,
+  copy: WorkCopy,
+  record: MigrationHold,
+  signal: AbortSignal,
+  shell: Shell,
+): Promise<Job> {
+  const { store, tracer } = deps;
+  const jobId = job.id;
+  const { update: _update, why: _why, ...hold } = record;
+  const save = (patch: Partial<MigrationHold>) => saveMigrationRecord(store, jobId, { ...hold, ...patch });
+  const ask = (why: string) =>
+    store.transaction(() => {
+      save({ asked: true, why });
+      return askOwner(
+        deps,
+        store.getJob(jobId)!,
+        { kind: "migration-wait", text: `No pude actualizar la primera parte (${hold.url}) del trabajo ${jobId}: ${why}\n\nSi aprobás, vuelvo a mirarla. Si rechazás, el trabajo se detiene y la rama ${copy.branch} queda.` },
+        { onTimeout: "reject" },
+      );
+    });
+  const baseCommit = fetchBase(line, copy);
+  if (!baseCommit) return ask(`no pude traer ${line.baseBranch} de ${line.remote}.`);
+  try {
+    git(["fetch", "-q", line.repo, `refs/heads/${hold.branch}`], copy.cwd);
+    git(["checkout", "-q", "-f", "-B", hold.branch, hold.head], copy.cwd);
+    copy.discardChanges();
+    const message = mergeMessage(deps, line, jobId, copy);
+    const merge = copy.mergeBase(message, undefined, baseCommit);
+    if (merge.outcome === "refused") return ask(`no se pudo mezclar ${copy.base}: ${merge.reason}`);
+    const migrations = renumberMigrations(copy.cwd, { head: hold.head, baseCommit }, merge.outcome === "merged");
+    if (merge.outcome === "conflict") {
+      if (migrations.remaining.length) {
+        tryGit(["merge", "--abort"], copy.cwd);
+        return ask(`tiene conflictos con ${copy.base} en:\n${listPaths(migrations.remaining)}`);
+      }
+      copy.commitAll(message);
+    }
+    const head = git(["rev-parse", "HEAD"], copy.cwd);
+    const verified = await tracer.within("zero.migration.verify", { jobId, parentId: tracer.jobSpanId(jobId) }, (span) => verifyJobChange(deps, job, line, copy, shell, span.id, signal));
+    copy.discardChanges();
+    if (signal.aborted) throw new Interrupted(reasonOf(signal));
+    const flagged = await egressStop(deps, jobId, level);
+    if (flagged) return flagged;
+    if (!verified.ok) return ask(`con ${copy.base} ya no pasa la verificación.\n${verified.kind === "protected" ? `Toca rutas protegidas: ${verified.paths.join(", ")}` : verified.feedback.slice(-QUESTION_FEEDBACK)}`);
+    await ensureHolds(deps);
+    copy.publish(hold.branch);
+    const push = spawnGit(["push", "-q", line.remote, `refs/heads/${hold.branch}:refs/heads/${hold.branch}`], line.repo, { timeout: 120_000 });
+    if (push.status !== 0) return ask(`no se pudo subir la rama: ${(push.stderr || push.stdout).trim().slice(0, 500)}`);
+    return store.transaction(() => {
+      save({ head, pushedAt: nowOf(deps).toISOString() });
+      return store.updateJob(jobId, { status: "queued" });
+    });
+  } finally {
+    restoreJobBranch(copy, jobId);
+  }
+}
+
+/** The first pull request's body: it references the job's issue without closing it, since the change is not in yet. */
+function migrationBody(job: Job, files: SplitParts["first"], store: Pick<Store, "getProposal">, signature?: Signature): string {
+  const issue = closingIssue(job, store);
+  const list = files.map((f) => `- \`${f.path}\``).join("\n");
+  return signText(
+    `Primera de dos partes: solo la migración y lo que viaja con ella, compatible con el código publicado. El código que la usa llega en un segundo pull request, cuando este se funda y la migración esté aplicada.\n\n${list}${issue !== undefined ? `\n\nRefs #${issue}` : ""}\n\n---\nGenerado por zero · trabajo ${job.id}`,
+    signature,
+  );
+}
+
 /** The build → the agents that write → verify → review → security → the reviewing agents loop. Returns the job when it stops here (failed, parked), or undefined to integrate. */
 async function buildLoop(
   deps: RunnerDeps,
@@ -1109,7 +1339,8 @@ async function buildLoop(
     let job = store.getJob(jobId)!;
     // A job interrupted after building resumes at the station it was in, without rebuilding.
     // A clean merge of the base resumes at verify at any attempt count, even 0 (a retried pull request).
-    const mark = prRefresh(store, jobId);
+    // A pull request being updated, or a released migration's job with the base just merged in.
+    const mark = prRefresh(store, jobId) ?? migrationRecord(store, jobId)?.merge;
     const resumingWriter = job.attempt > 0 ? writers.findIndex((a) => a.name === job.station) : -1;
     const resumingCustom = job.attempt > 0 ? custom.findIndex((a) => a.name === job.station) : -1;
     const cleanMerge = job.station === "verify" && mark?.resolved === true;
@@ -1158,7 +1389,9 @@ async function buildLoop(
     if (!resuming) {
       // A new attempt's performance review starts from nothing: what an earlier one noted no longer describes the change.
       store.deleteKv(performanceFindingsKey(jobId));
-      job = store.updateJob(jobId, { attempt, station: "build" });
+      // Approving what was split does not cover code built afterwards.
+      const { integrate: _approved, ...approvals } = job.approvals;
+      job = store.updateJob(jobId, { attempt, station: "build", ...(migrationRecord(store, jobId)?.released && { approvals }) });
       const run = await tracer.within("zero.station.build", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "build" } }, async (span) => {
         for (let switched = 0; ; switched++) {
           startMerge();
@@ -1234,7 +1467,9 @@ async function buildLoop(
           failAttempt(`La mezcla no se completó: la rama no contiene a ${copy.base}. No corras \`git merge\`, no la abortes ni commitees.\n\n${conflictFeedback(copy, conflicted.paths, adoptedOf(job, conflicted))}`);
           continue;
         }
-        saveRefresh(deps, jobId, { ...conflicted, resolved: true });
+        const record = migrationRecord(store, jobId);
+        if (record?.merge) saveMigrationRecord(store, jobId, { ...record, merge: { ...conflicted, resolved: true } });
+        else saveRefresh(deps, jobId, { ...conflicted, resolved: true });
       }
       if (!changedCode().length) {
         failAttempt("No se hizo ningún cambio en el código. Implementá la especificación.");
@@ -1333,24 +1568,7 @@ async function buildLoop(
     store.updateJob(jobId, { station: "verify" });
     job = store.getJob(jobId)!;
     const verified = await tracer.within("zero.station.verify", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "verify" } }, async (span) =>
-      verifyChange(copy, {
-        commands: line.verify,
-        protectedPaths: config.limits.protectedPaths,
-        allowedProtected: job.approvals.protectedPaths,
-        standingApprovals: line.protectedApprovals,
-        onStandingApproval: (approved) => {
-          recordStandingApprovals(store, jobId, approved);
-          tracer.start(STANDING_APPROVAL_SPAN, { jobId, parentId: span.id, attrs: { "zero.line": line.name, "zero.protected.approved": JSON.stringify(approved) } }).end("ok");
-        },
-        allowedArtifacts: line.allowedArtifacts,
-        ownSpecDir: specFiles,
-        tracer,
-        jobId,
-        parentId: span.id,
-        signal,
-        timeoutFor: (command) => verifyTimeoutMs(store, line, command, nowOf(deps), jobId),
-        run: (command, o) => shell(command, copy.cwd, { ...o, station: "verify" }),
-      }),
+      verifyJobChange(deps, job, line, copy, shell, span.id, signal),
     );
     // Whatever verification left behind (coverage, build output) must never end up in a later commit.
     copy.discardChanges();
@@ -1411,7 +1629,7 @@ async function buildLoop(
         tracer.start("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }).end("ok", { "zero.skipped": true });
       } else {
         const shots = join(deps.home.jobs, jobId, "ui", String(attempt));
-        const report = await tracer.within("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }, async (span) => {
+        const found = await tracer.within("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }, async (span) => {
           // A resumed attempt, or a retried job that counts from 1 again, must not find the screenshots of an earlier run.
           try {
             await rm(shots, { recursive: true, force: true, maxRetries: 3 });
@@ -1448,12 +1666,16 @@ async function buildLoop(
             if (engineOut(run)) attemptSpan.end("error", { "error.message": "engine quota or credit used up" });
             quotaStop(run);
             if (signal.aborted) return undefined;
-            if (run.ok && run.output && reportInside(run.output, shots)) return run.output;
+            if (run.ok && run.output && reportInside(run.output, shots)) {
+              const found = foundScreenshots(run.output, shots);
+              span.set({ "zero.ui.screenshots_missing": found.missing });
+              return found;
+            }
           }
           return undefined;
         });
         if (signal.aborted) throw new Interrupted(reasonOf(signal));
-        uiData = report ? uiBlock(report) : UI_UNAVAILABLE_BLOCK;
+        uiData = found ? uiBlock(found.report, found.missing) : UI_UNAVAILABLE_BLOCK;
       }
     }
 
