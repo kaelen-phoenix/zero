@@ -11,10 +11,10 @@
 
 ## 2. Etapa 2: Actualizar, relanzar y esperar
 
-- [ ] 2.1 Aplicar la causa atrás de la base con takeBack refresh y sus topes
-- [ ] 2.2 Aplicar la causa de entorno con un rerun más por punta, respetando el turno del repositorio
-- [ ] 2.3 Aplicar la causa de dependencia: validar el otro pull request, esperarlo y después actualizar o relanzar
-- [ ] 2.4 Cuando una acción no se puede o no alcanza, preguntar; no actuar sobre trabajos detenidos ni pull requests cerrados; tests de cada caso
+- [x] 2.1 Aplicar la causa atrás de la base con takeBack refresh y sus topes
+- [x] 2.2 Aplicar la causa de entorno con un rerun más por punta, respetando el turno del repositorio
+- [x] 2.3 Aplicar la causa de dependencia: validar el otro pull request, esperarlo y después actualizar o relanzar
+- [x] 2.4 Cuando una acción no se puede o no alcanza, preguntar; no actuar sobre trabajos detenidos ni pull requests cerrados; tests de cada caso
 
 ## 3. Etapa 3: Último arreglo y documentación
 

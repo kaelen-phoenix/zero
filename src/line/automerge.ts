@@ -30,7 +30,8 @@ import type { RescueVerdict } from "./unjam.js";
  * back the same way to fix them on its own branch (`fixChecks`), with what the
  * checks said as feedback, at most `MAX_CHECK_FIXES` times and once per tip.
  * Once those are used up, the unjam station is asked for one diagnosis of that
- * tip (`Rescue`, `rescuePass`) before the person in charge is asked.
+ * tip (`Rescue`, `rescuePass`), and what its cause allows is done (`anotherWay`) before the person in charge
+ * is asked.
  * Nothing is merged behind its base: the job goes back the same way to merge it
  * in, renumbering migrations, and its new checks are waited for. One the person
  * in charge asked to merge while behind (`MergeState.requested`) is watched the
@@ -827,9 +828,9 @@ export interface Rescue {
   pending?: string;
   /**
    * Each diagnosed tip. No `verdict` yet: the agent's call is under way. `null`: it gave nothing valid.
-   * `told`: the question was posted on the pull request.
+   * `told`: the question was posted on the pull request. `rerun`: its failed checks were run once more for the verdict.
    */
-  tips: Record<string, { at: string; verdict?: RescueVerdict | null; told?: true }>;
+  tips: Record<string, { at: string; verdict?: RescueVerdict | null; told?: true; rerun?: true }>;
 }
 
 export const rescueKey = (jobId: string) => `rescue:${jobId}`;
@@ -848,14 +849,20 @@ export function updateRescue(store: Pick<import("../state/store.js").Store, "get
 }
 
 /** What the person in charge is asked once the factory has no other way: what happens, what was tried and what can be done. */
-function rescueQuestion(job: Job, head: string, checks: string, verdict: RescueVerdict, rescue: Rescue, fixes: number): string {
+function rescueQuestion(job: Job, head: string, checks: string, verdict: RescueVerdict, rescue: Rescue, state: MergeState, stopped?: string): string {
   // A mention in the agent's text would notify whoever has that login.
   const quiet = (text: string) => text.replace(/@(?=\w)/g, "@\u200b");
+  const fixes = state.fixes ?? 0;
+  const also = [
+    ...(state.refreshes ? [`actualizar la rama con la base (${state.refreshes} ${state.refreshes === 1 ? "vez" : "veces"})`] : []),
+    ...(rescue.tips[head]?.rerun ? ["volver a correr los checks"] : []),
+  ];
   const tried = rescue.attempts.length ? ` (sobre ${rescue.attempts.map((a) => `\`${a.head.slice(0, 8)}\``).join(", ")})` : "";
   return [
     "La fábrica no pudo arreglar sola este pull request y necesita tu decisión.",
     `**Qué pasa:** fallaron los checks ${checks}. ${quiet(verdict.diagnosis)}`,
-    `**Qué se probó:** ${fixes} arreglo${fixes === 1 ? "" : "s"} automático${fixes === 1 ? "" : "s"}${tried} y un diagnóstico de \`${head.slice(0, 8)}\` sin cambiar código.`,
+    `**Qué se probó:** ${fixes} arreglo${fixes === 1 ? "" : "s"} automático${fixes === 1 ? "" : "s"}${tried} y un diagnóstico de \`${head.slice(0, 8)}\` sin cambiar código.${also.length ? ` También: ${also.join(" y ")}.` : ""}`,
+    ...(stopped ? [`**Por qué no sigue sola:** ${quiet(stopped)}`] : []),
     ...(verdict.missing ? [`**Qué falta:** ${quiet(verdict.missing)}`] : []),
     ...(verdict.approach ? [`**Otro enfoque posible:** ${quiet(verdict.approach)}`] : []),
     [
@@ -867,20 +874,106 @@ function rescueQuestion(job: Job, head: string, checks: string, verdict: RescueV
   ].join("\n\n");
 }
 
+/** One look of the merge poller at a pull request with nothing automatic left for its tip. */
+interface RescueLook {
+  ctx: FactoryContext;
+  job: Job;
+  gh: MergeApi;
+  number: number;
+  repository: string;
+  pr: PullRequestState;
+  failed: Check[];
+  state: MergeState;
+  save: (next: MergeState) => void;
+  inTrain: boolean;
+  /** Something else is under way in the repository: nothing is started now. */
+  busy: boolean;
+  refreshing: Refreshing;
+  now: number;
+}
+
 /**
- * Where the search for another way of an exhausted tip stands: asked for when it has no diagnosis; with a
- * verdict, what the pull request says and, until posted, the question. Undefined when the diagnosis gave nothing.
+ * What the search for another way leads to in a look: `acted` (nothing left to say or save), the environment seen
+ * down, or what the pull request says and, until posted, the question. `soon`: looked at again without backing off.
+ * Undefined when the diagnosis gave nothing.
  */
-function anotherWay(ctx: FactoryContext, job: Job, head: string, failed: Check[], fixes: number): { why: string; question?: string } | undefined {
+type Rescued = "acted" | { outage: Check[] } | { why: string; question?: string; soon?: true } | undefined;
+
+/**
+ * Takes an exhausted tip one step further: asks for its diagnosis while it has none, and then does what its
+ * cause allows: merge the base in through the job (`takeBack`), run the failed checks once more, or wait for the
+ * pull request it needs. The person in charge is asked when that is not possible or was not enough. Nothing is
+ * done for a job that is no longer delivered.
+ */
+async function anotherWay(look: RescueLook): Promise<Rescued> {
+  const { ctx, job, gh, pr, failed, state, save, now } = look;
+  const head = pr.headSha;
   const checks = failed.map((c) => c.name).join(", ");
-  const record = readRescue(ctx.store, job.id);
-  const tip = record.tips[head];
+  const tip = readRescue(ctx.store, job.id).tips[head];
+  const blocked = (what: string) => ({ why: `fallaron los checks ${checks}; ${what}` });
+  const later = (what: string) => ({ ...blocked(what), soon: true as const });
   if (!tip || tip.verdict === undefined) {
-    if (!tip && record.pending !== head) updateRescue(ctx.store, job.id, (r) => void (r.pending = head));
-    return { why: `fallaron los checks ${checks}; el destrabador busca otro camino antes de dejarlo parado` };
+    if (!tip && readRescue(ctx.store, job.id).pending !== head) updateRescue(ctx.store, job.id, (r) => void (r.pending = head));
+    return blocked("el destrabador busca otro camino antes de dejarlo parado");
   }
-  if (!tip.verdict) return undefined;
-  return { why: `fallaron los checks ${checks}; necesita tu decisión: ${tip.verdict.diagnosis.replace(/\s+/g, " ").slice(0, 200)}`, ...(!tip.told && { question: rescueQuestion(job, head, checks, tip.verdict, record, fixes) }) };
+  const verdict = tip.verdict;
+  if (!verdict) return undefined;
+  const decide = `necesita tu decisión: ${verdict.diagnosis.replace(/\s+/g, " ").slice(0, 200)}`;
+  if (tip.told) return blocked(decide);
+  // Asked after every call to GitHub: the person may have discarded or stopped the job meanwhile.
+  const live = () => ctx.store.getJob(job.id)?.status === "delivered";
+  const ask = (stopped?: string): Rescued => (live() ? { ...blocked(decide), question: rescueQuestion(job, head, checks, verdict, readRescue(ctx.store, job.id), state, stopped) } : "acted");
+
+  const { cause, dependsOn } = verdict;
+  if (cause !== "behind" && cause !== "dependency" && cause !== "environment") return ask();
+  if (cause === "dependency") {
+    if (!dependsOn || dependsOn === look.number) return ask("el diagnóstico no señaló otro pull request del que dependa.");
+    let other: PullRequestState;
+    try {
+      other = await gh.pullRequest(dependsOn);
+    } catch (err) {
+      if ((err as { status?: number }).status !== 404) throw err;
+      return ask(`no existe el pull request #${dependsOn}, del que dependería.`);
+    }
+    if (other.open && !other.merged) return later(`espera a que se funda el pull request #${dependsOn}`);
+    if (!other.merged) return ask(`el pull request #${dependsOn}, del que depende, se cerró sin fundirse.`);
+  }
+
+  if (cause !== "environment" && pr.base && gh.behind && (await gh.behind(pr.base, head))) {
+    if ((state.refreshes ?? 0) >= MAX_REFRESHES) return ask(`ya se usaron las ${MAX_REFRESHES} actualizaciones automáticas con la base.`);
+    if (look.busy) return later("espera su turno para actualizarse con la rama base");
+    if (!live()) return "acted";
+    const taken = takeBack(ctx, job, head, state, save, look.inTrain, true);
+    if (taken === true) return "acted";
+    return taken.why ? ask(`no se pudo actualizar con la base: ${taken.why}.`) : later("espera actualizarse con la rama base");
+  }
+  if (cause === "behind") return ask("la rama ya está al día con la base.");
+
+  if (tip.rerun) return ask("los checks volvieron a fallar después de correrlos de nuevo.");
+  const runs = [...new Set(failed.flatMap((c) => (c.run ? [c.run] : [])))];
+  if (!gh.rerun || !runs.length) return ask("esos checks no son corridas de GitHub Actions que la fábrica pueda volver a correr.");
+  if (look.busy) return later("espera su turno para correr de nuevo sus checks");
+  const down = await baseFailures(gh, pr.base, failed, recoveredAt(ctx, look.repository));
+  if (down.length) return { outage: down };
+  if (!live()) return "acted";
+  const mark = (rerun: boolean) => updateRescue(ctx.store, job.id, (r) => void (r.tips[head] = { ...r.tips[head]!, rerun: rerun || undefined }));
+  // Marked first, so one tip is never run again twice for its verdict.
+  mark(true);
+  try {
+    for (const run of runs) await gh.rerun(run);
+  } catch (err) {
+    if (err instanceof GithubHalted || isRateLimit(err)) {
+      mark(false);
+      throw err;
+    }
+    log.warn("could not run the failed checks of a pull request again", { job: job.id, error: err instanceof Error ? err.message : String(err) });
+    mark(false);
+    return ask("GitHub no dejó volver a correr los checks.");
+  }
+  look.refreshing.add(look.repository);
+  log.info("failed checks of a pull request run again after its diagnosis", { job: job.id, head, runs, cause });
+  save({ reported: state.reported, status: "waiting", why: "sus checks fallidos corren de nuevo", rerun: head, refreshing: { head, at: iso(now), rerun: true } });
+  return "acted";
 }
 
 /**
@@ -1096,7 +1189,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     }
   }
   // Set once nothing automatic is left for this tip and the unjam station looks, or looked, for another way.
-  let rescue: ReturnType<typeof anotherWay>;
+  let rescue: { why: string; question?: string; soon?: true } | undefined;
   if (decision.kind === "blocked" && decision.failed) {
     const holder = updateHolder(ctx, repository, job.id, now);
     const busy = Boolean(holder) || (refreshing.has(repository) && !state.refreshing) || firstChecksElsewhere(ctx, job, repository, now);
@@ -1136,7 +1229,12 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
       const fixed = await fixChecks(ctx, job, gh, pr.headSha, decision.failed, state, save, Boolean(train));
       if (fixed === true) return;
       if (fixed.why) decision = { ...decision, why: fixed.why };
-      if (fixed.exhausted && ctx.config.unjam !== "off") rescue = anotherWay(ctx, job, pr.headSha, decision.failed!, state.fixes ?? 0);
+      if (fixed.exhausted && ctx.config.unjam !== "off") {
+        const next = await anotherWay({ ctx, job, gh, number, repository, pr, failed: decision.failed!, state, save, inTrain: Boolean(train), busy, refreshing, now });
+        if (next === "acted") return;
+        if (next && "outage" in next) return held(recordOutage(ctx, repository, next.outage.map((c) => ({ check: c.name, at: c.at ?? iso(now) })), pr.base));
+        rescue = next;
+      }
     }
     if (did?.kind === "turn") {
       // Not told to the pull request yet: it may still merge on its own. Looked at again soon, without asking GitHub on every pass.
@@ -1182,7 +1280,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
       if (reported !== decision.key) await gh.comment(number, `La fábrica no funde este pull request: ${decision.why}. Queda abierto; si se arregla, lo funde en la próxima revisión.`);
       reported = decision.key;
     }
-    const delayMs = unchanged ? Math.min(unchanged.delayMs * 2, LAST_BACKOFF_MS) : FIRST_BACKOFF_MS;
+    const delayMs = unchanged && !rescue?.soon ? Math.min(unchanged.delayMs * 2, LAST_BACKOFF_MS) : FIRST_BACKOFF_MS;
     return save({
       status: "blocked",
       why: decision.why,

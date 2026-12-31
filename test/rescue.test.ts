@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ANDON_KEY, factoryStatus } from "../src/app.js";
 import { runDaemon } from "../src/daemon.js";
 import { formatStatus } from "../src/format.js";
-import { mergeKey, pollMerges, readRescue, rescueKey, type Check, type MergeApi, type MergeState, type PullRequestState, type Rescue } from "../src/line/automerge.js";
+import { MAX_REFRESHES, mergeKey, pollMerges, readRescue, rescueKey, type Check, type MergeApi, type MergeState, type PullRequestState, type Rescue } from "../src/line/automerge.js";
 import { rescuePass } from "../src/line/unjam.js";
 import { pauseLine, resumeLine } from "../src/line-pause.js";
 import { AGENT_SPAN } from "../src/telemetry/metrics.js";
@@ -50,10 +50,10 @@ function exhausted(over: Record<string, unknown> = {}, state: Partial<MergeState
   ctx.store.setKv(rescueKey(id), JSON.stringify({ attempts: [{ head: "1111111aaaa", checks: ["test"], at: "2026-12-01T10:00:00.000Z" }, { head: "2222222bbbb", checks: ["test"], at: "2026-12-01T11:00:00.000Z" }], tips: {} } satisfies Rescue));
 
   const did: string[] = [];
-  const at = { pr: { open: true, merged: false, mergeable: true, headSha: head, base: "main" } as PullRequestState, checks: red };
+  const at = { pr: { open: true, merged: false, mergeable: true, headSha: head, base: "main" } as PullRequestState, checks: red, base: [] as Check[] };
   const gh: MergeApi = {
     pullRequest: async () => at.pr,
-    checks: async () => at.checks,
+    checks: async (sha) => (sha === "main" ? at.base : at.checks),
     merge: async () => (did.push("merge"), "merged"),
     deleteBranch: async () => {},
     comment: async (_n, body) => void did.push(`comment: ${body}`),
@@ -297,6 +297,199 @@ describe("the gates of the rescue diagnosis", () => {
     const agents = diagnosing();
     await f.rescue(agents);
     expect(agents.calls).toHaveLength(0);
+  });
+});
+
+describe("what follows the diagnosis", () => {
+  /** A pull request diagnosed with `over`, the poller not yet back to it. */
+  async function diagnosed(over: Record<string, unknown>, config: Record<string, unknown> = {}, state: Partial<MergeState> = {}) {
+    let time = Date.now();
+    const f = exhausted(config, state, () => new Date(time));
+    await f.pass();
+    const agents = diagnosing(verdict({ missing: null, ...over }));
+    await f.rescue(agents, { now: new Date(time) });
+    /** A later look: past the wait of a blocked pull request and the time GitHub takes to show a rerun. */
+    const after = async () => {
+      time += 3 * 60_000;
+      await f.later();
+    };
+    return { ...f, agents, after };
+  }
+  const reruns = (did: string[]) => did.filter((d) => d === "rerun").length;
+  /** Behind its base only from after the diagnosis, so it is the diagnosis that has it updated. */
+  const behindNow = (f: ReturnType<typeof exhausted>) => void (f.gh.behind = async () => true);
+
+  describe("behind its base", () => {
+    it("sends the job back to merge the base in", async () => {
+      const f = await diagnosed({ cause: "behind" });
+      behindNow(f);
+      await f.after();
+      expect(f.ctx.store.getJob(f.id)).toMatchObject({ status: "queued", checkpoint: "review", station: "integrate" });
+      expect(f.merge()).toMatchObject({ status: "waiting", refreshes: 1, updating: f.head, fixes: 2 });
+      expect(comments(f.did)).toEqual([]);
+      expect(f.did).not.toContain("merge");
+    });
+
+    it("asks the person when the branch is up to date", async () => {
+      const f = await diagnosed({ cause: "behind" });
+      await f.after();
+      await f.after();
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did[0]).toContain("ya está al día");
+      expect(f.ctx.store.getJob(f.id)!.status).toBe("delivered");
+    });
+
+    it("asks the person when no update is left", async () => {
+      const f = await diagnosed({ cause: "behind" }, {}, { refreshes: MAX_REFRESHES });
+      behindNow(f);
+      await f.after();
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did[0]).toContain(`ya se usaron las ${MAX_REFRESHES} actualizaciones`);
+      expect(f.ctx.store.getJob(f.id)!.status).toBe("delivered");
+    });
+  });
+
+  describe("the environment or the CI fails", () => {
+    it("holds the pull request, spending nothing, when the base fails the same check", async () => {
+      const f = await diagnosed({ cause: "environment" });
+      f.at.base = red;
+      await f.after();
+      expect(reruns(f.did)).toBe(0);
+      expect(f.merge().why).toContain("entorno caído");
+      expect(f.did).toEqual([]);
+    });
+
+    it("runs the failed checks once more, and asks when they fail again", async () => {
+      const f = await diagnosed({ cause: "environment" });
+      await f.after();
+      expect(reruns(f.did)).toBe(1);
+      expect(f.merge()).toMatchObject({ status: "waiting", why: "sus checks fallidos corren de nuevo" });
+      await f.pass();
+      await f.after();
+      await f.after();
+      expect(reruns(f.did)).toBe(1);
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did.at(-1)).toContain("volvieron a fallar");
+      expect(f.did.at(-1)).toContain("volver a correr los checks");
+      expect(f.agents.count.unjam).toBe(1);
+      expect(f.did).not.toContain("merge");
+    });
+
+    it("asks the person when the check is no GitHub Actions run", async () => {
+      const f = await diagnosed({ cause: "environment" });
+      f.at.checks = [{ name: "test", done: true, ok: false }];
+      await f.after();
+      expect(reruns(f.did)).toBe(0);
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did[0]).toContain("GitHub Actions");
+    });
+
+    it("asks the person when GitHub refuses to run them", async () => {
+      const f = await diagnosed({ cause: "environment" });
+      f.gh.rerun = async () => {
+        throw new Error("Resource not accessible");
+      };
+      await f.after();
+      await f.after();
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did[0]).toContain("GitHub no dejó");
+    });
+
+    it("waits for the repository's turn", async () => {
+      const f = await diagnosed({ cause: "environment" });
+      const other = f.ctx.store.createJob({ line: "demo", kind: "request", request: "otro", budgetUsd: 1 });
+      f.ctx.store.updateJob(other.id, { status: "delivered", finishedAt: new Date().toISOString(), delivery: { mode: "pull-request", branch: "zero/otro", url: "https://github.com/kaelen/demo/pull/11", autoMerge: true } });
+      const hold = (at: number) => f.ctx.store.setKv(mergeKey(other.id), JSON.stringify({ status: "waiting", refreshing: { head: "h", at: new Date(at).toISOString(), rerun: true } } satisfies MergeState));
+      const pr = f.gh.pullRequest;
+      f.gh.pullRequest = async (n) => (n === 11 ? { open: true, merged: false, mergeable: true, headSha: "h", draft: true } : pr(n));
+      hold(Date.now());
+      await f.after();
+      expect(reruns(f.did)).toBe(0);
+      expect(f.merge().why).toContain("espera su turno");
+      expect(f.did).toEqual([]);
+      f.ctx.store.updateJob(other.id, { status: "stopped" });
+      await f.after();
+      expect(reruns(f.did)).toBe(1);
+    });
+  });
+
+  describe("another pull request is needed", () => {
+    /** Makes pull request 12 the other one, in the state `at` says. */
+    function other(f: ReturnType<typeof exhausted>, at: { open: boolean; merged: boolean }) {
+      const pr = f.gh.pullRequest;
+      f.gh.pullRequest = async (n) => (n === 12 ? { ...at, mergeable: true, headSha: "h" } : pr(n));
+      return at;
+    }
+
+    it("waits for it without spending, then runs the checks again", async () => {
+      const f = await diagnosed({ cause: "dependency", dependsOn: 12 });
+      const dep = other(f, { open: true, merged: false });
+      await f.after();
+      await f.after();
+      expect(f.merge()).toMatchObject({ status: "blocked", fixes: 2 });
+      expect(f.merge().why).toContain("espera a que se funda el pull request #12");
+      expect(f.did).toEqual([]);
+      Object.assign(dep, { open: false, merged: true });
+      await f.after();
+      expect(f.did).toEqual(["rerun"]);
+      expect(f.ctx.store.getJob(f.id)!.status).toBe("delivered");
+    });
+
+    it("updates with the base once it is merged and the branch is behind", async () => {
+      const f = await diagnosed({ cause: "dependency", dependsOn: 12 });
+      other(f, { open: false, merged: true });
+      behindNow(f);
+      await f.after();
+      expect(f.ctx.store.getJob(f.id)!.status).toBe("queued");
+      expect(f.merge()).toMatchObject({ updating: f.head });
+    });
+
+    it("asks the person when there is no such pull request to wait for", async () => {
+      for (const [dependsOn, found] of [
+        [null, ""],
+        [10, ""],
+        [12, "missing"],
+        [12, "closed"],
+      ] as const) {
+        const f = await diagnosed({ cause: "dependency", dependsOn });
+        if (found === "closed") other(f, { open: false, merged: false });
+        if (found === "missing") {
+          const pr = f.gh.pullRequest;
+          f.gh.pullRequest = async (n) => {
+            if (n === 12) throw Object.assign(new Error("Not Found"), { status: 404 });
+            return pr(n);
+          };
+        }
+        await f.after();
+        await f.after();
+        expect(comments(f.did), `${dependsOn} ${found}`).toHaveLength(1);
+        expect(f.did).toHaveLength(1);
+        expect(f.ctx.store.getJob(f.id)!.status).toBe("delivered");
+      }
+    });
+  });
+
+  it("acts on nothing for a job discarded or a pull request closed", async () => {
+    for (const cause of ["behind", "environment", "dependency"]) {
+      for (const gone of ["discarded", "closed"] as const) {
+        const f = await diagnosed({ cause, dependsOn: 12 });
+        const pr = f.gh.pullRequest;
+        f.gh.pullRequest = async (n) => (n === 12 ? { open: false, merged: true, mergeable: true, headSha: "h" } : pr(n));
+        // Discarded while the rescue is asking GitHub about it, after the step that precedes it.
+        const discard = () => void (gone === "discarded" && f.ctx.store.updateJob(f.id, { status: "stopped" }));
+        let asked = 0;
+        f.gh.behind = async () => {
+          if (cause === "environment" || ++asked === 1) return false;
+          discard();
+          return true;
+        };
+        if (cause === "environment") f.gh.checks = async (sha) => (sha === "main" ? (discard(), []) : red);
+        if (gone === "closed") f.at.pr = { ...f.at.pr, open: false };
+        await f.after();
+        expect(f.did, `${cause} ${gone}`).toEqual([]);
+        expect(f.ctx.store.getJob(f.id)!.status).toBe(gone === "discarded" ? "stopped" : "delivered");
+      }
+    }
   });
 });
 
