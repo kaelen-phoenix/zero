@@ -1,17 +1,6 @@
 import type { Octokit } from "@octokit/rest";
 import { CoordConflict, type CoordApi, type CoordRef } from "./protocol.js";
 
-/**
- * CoordApi over git refs of the private coordination repository: each record is
- * the message of a commit pointed at by `refs/heads/zero-coord/<name>`. New commits go on a
- * tree with one fixed file, created once per adapter: GitHub refuses to create an empty tree
- * (422 Invalid tree info) and the empty tree's sha does not exist in the repository. Records
- * are read only from commit messages, so commits on any other tree stay valid.
- * GitHub refuses with 422 to create a ref that exists or to move one without force
- * when the new commit does not descend from its tip, which is the compare-and-swap
- * the protocol needs. Only the git data endpoints are used, never GitHub Actions.
- */
-
 export const COORD_PREFIX = "zero-coord/";
 const RECORD_FILE = ".zero-coord";
 const RECORD_TEXT = "zero coordination record: the data is in the commit message\n";
