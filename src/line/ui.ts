@@ -23,7 +23,7 @@ export function touchesUi(paths: string[], globs: string[] = DEFAULT_UI_GLOBS): 
   return paths.some((p) => patterns.some((g) => posix.matchesGlob(p.toLowerCase(), g)));
 }
 
-/** A report whose screenshots all sit under the folder (inside ZERO_HOME) is usable. */
+/** A report is usable when its screenshots all sit under the folder, the current attempt's own: one of another attempt shows an older interface. */
 export function reportInside(report: UiReport, folder: string): boolean {
   return report.screenshots.every((s) => {
     if (!isAbsolute(s)) return false;

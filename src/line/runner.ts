@@ -1,6 +1,6 @@
 import { dropNodeWarnings } from "../nodeWarnings.js";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { deniedTools, type AgentRequest, type AgentRun, type AgentRunner, type AgentStation, type CustomAgentRun } from "../agent.js";
 import type { BoxExecutor } from "../box/executor.js";
@@ -1410,9 +1410,17 @@ async function buildLoop(
       if (!touchesUi(changedCode(), globs)) {
         tracer.start("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }).end("ok", { "zero.skipped": true });
       } else {
-        const shots = join(deps.home.jobs, jobId, "ui");
-        await mkdir(shots, { recursive: true });
+        const shots = join(deps.home.jobs, jobId, "ui", String(attempt));
         const report = await tracer.within("zero.station.ui", { jobId, parentId: attemptSpan.id, attrs: { "zero.station": "ui" } }, async (span) => {
+          // A resumed attempt, or a retried job that counts from 1 again, must not find the screenshots of an earlier run.
+          try {
+            await rm(shots, { recursive: true, force: true, maxRetries: 3 });
+            await mkdir(shots, { recursive: true });
+          } catch (err) {
+            log.warn("cannot prepare the ui screenshot folder; review goes on without the ui check", { job: jobId, error: String(err) });
+            span.end("error", { "error.message": String(err) });
+            return undefined;
+          }
           let switched = 0;
           for (let tryNo = 1; tryNo <= 2; tryNo++) {
             const choice = choose(deps, "review");
