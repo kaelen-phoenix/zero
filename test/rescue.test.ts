@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ANDON_KEY, factoryStatus } from "../src/app.js";
 import { runDaemon } from "../src/daemon.js";
 import { formatStatus } from "../src/format.js";
-import { MAX_REFRESHES, mergeKey, pollMerges, readRescue, rescueKey, type Check, type MergeApi, type MergeState, type PullRequestState, type Rescue } from "../src/line/automerge.js";
-import { rescuePass } from "../src/line/unjam.js";
+import { MAX_REFRESHES, mergeKey, pollMerges, readRescue, rescueKey, updateRescue, type Check, type MergeApi, type MergeState, type PullRequestState, type Rescue } from "../src/line/automerge.js";
+import { prRefresh, prRefreshKey } from "../src/line/finish.js";
+import { rescuePass, unjamJobsLeft, unjamRetriedKey } from "../src/line/unjam.js";
 import { pauseLine, resumeLine } from "../src/line-pause.js";
 import { AGENT_SPAN } from "../src/telemetry/metrics.js";
 import { cleanup, fakeAgents, gitIn, gitRepo, run, tempDir, testFactory, validSpec, writeTree } from "./helpers.js";
@@ -465,6 +466,109 @@ describe("what follows the diagnosis", () => {
         expect(comments(f.did), `${dependsOn} ${found}`).toHaveLength(1);
         expect(f.did).toHaveLength(1);
         expect(f.ctx.store.getJob(f.id)!.status).toBe("delivered");
+      }
+    });
+  });
+
+  describe("the change itself is wrong", () => {
+    const approach = "Regenerar los tipos con la herramienta del proyecto, en vez de editarlos a mano como los intentos anteriores";
+    const change = (over: Record<string, unknown> = {}, config: Record<string, unknown> = {}) => diagnosed({ cause: "change", approach, paths: ["types.txt"], ...over }, config);
+    const status = (f: ReturnType<typeof exhausted>) => f.ctx.store.getJob(f.id)!.status;
+
+    it("sends the job back to build once, with the new approach, and says it on the pull request", async () => {
+      const f = await change();
+      f.ctx.store.updateJob(f.id, { approvals: { integrate: true }, attempt: 2 });
+      await f.after();
+      const job = f.ctx.store.getJob(f.id)!;
+      expect(job).toMatchObject({ status: "queued", checkpoint: "spec", station: "build", attempt: 0 });
+      expect(job.approvals.integrate).toBeUndefined();
+      const mark = prRefresh(f.ctx.store, f.id)!;
+      expect(mark).toMatchObject({ head: f.head, started: true, approved: true, checks: job.feedback });
+      expect(mark.checks).toContain('column "slug" does not exist');
+      expect(mark.checks).toContain(approach);
+      expect(mark.checks).not.toContain(token);
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did[0]).toContain("En qué se diferencia");
+      expect(f.did[0]).toContain(approach);
+      expect(f.merge()).toMatchObject({ status: "waiting", fixing: f.head });
+      expect(unjamJobsLeft(f.ctx, new Date(Date.now() + 3 * 60_000))).toBe(1);
+      expect(f.did).not.toContain("merge");
+    });
+
+    it("asks the person when that fix fails, and never makes another, also after a retry", async () => {
+      const f = await change();
+      await f.after();
+      // As a failed fix ends: delivered again, the branch at the same tip.
+      f.ctx.store.deleteKv(prRefreshKey(f.id));
+      f.ctx.store.updateJob(f.id, { status: "delivered" });
+      await f.after();
+      await f.after();
+      expect(status(f)).toBe("delivered");
+      expect(comments(f.did)).toHaveLength(2);
+      expect(f.did.at(-1)).toContain("el último arreglo falló");
+      expect(f.did.at(-1)).toContain("2 arreglos automáticos");
+
+      f.ctx.store.setKv(mergeKey(f.id), JSON.stringify({ status: "blocked", rerun: f.head, fixes: 2, fixing: f.head } satisfies MergeState));
+      await f.after();
+      expect(status(f)).toBe("delivered");
+      expect(comments(f.did)).toHaveLength(2);
+    });
+
+    it("asks the person when the tip it pushed fails again", async () => {
+      const f = await change();
+      updateRescue(f.ctx.store, f.id, (r) => void (r.lastFix = { head: "3333333cccc", at: "2026-12-01T12:00:00.000Z" }));
+      await f.after();
+      expect(status(f)).toBe("delivered");
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did[0]).toContain("ya se usó el último arreglo");
+    });
+
+    it.each([
+      ["without saying how it differs", { approach: null }, {}, "no explicó"],
+      ["that touches a protected path", { paths: ["infra/deploy.yaml"] }, { limits: { protectedPaths: ["infra/**"] } }, "rutas protegidas"],
+      ["that touches zero's own files", { paths: ["./.zero/config"] }, {}, "rutas protegidas"],
+      ["with no fix job allowed a day", {}, { unjam: { maxJobsPerDay: 0 } }, "unjam.maxJobsPerDay"],
+    ])("asks the person instead of a fix %s", async (_name, over, config, why) => {
+      const f = await change(over, config);
+      await f.after();
+      await f.after();
+      expect(status(f)).toBe("delivered");
+      expect(prRefresh(f.ctx.store, f.id)).toBeUndefined();
+      expect(comments(f.did)).toHaveLength(1);
+      expect(f.did[0]).toContain(why);
+      expect(f.did).not.toContain("merge");
+    });
+
+    it("waits for the day's quota without asking or diagnosing again", async () => {
+      const f = await change({}, { unjam: { maxJobsPerDay: 1 } });
+      const used = f.ctx.store.createJob({ line: "demo", kind: "request", request: "otro", budgetUsd: 1 });
+      f.ctx.store.setKv(unjamRetriedKey(used.id), new Date(Date.now() + 60_000).toISOString());
+      f.ctx.store.updateJob(used.id, { status: "stopped" });
+      await f.after();
+      await f.after();
+      expect(status(f)).toBe("delivered");
+      expect(f.merge().why).toContain("espera cupo");
+      expect(f.did).toEqual([]);
+      expect(await f.rescue(f.agents)).toBe(0);
+
+      f.ctx.store.deleteKv(unjamRetriedKey(used.id));
+      await f.after();
+      expect(status(f)).toBe("queued");
+      expect(f.agents.count.unjam).toBe(1);
+    });
+
+    it("does nothing for a job discarded or a pull request closed", async () => {
+      for (const gone of ["discarded", "closed"] as const) {
+        const f = await change();
+        if (gone === "closed") f.at.pr = { ...f.at.pr, open: false };
+        else {
+          const log = f.gh.failedLog!;
+          f.gh.failedLog = async (run, name) => (f.ctx.store.updateJob(f.id, { status: "stopped" }), log(run, name));
+        }
+        await f.after();
+        expect(f.did, gone).toEqual([]);
+        expect(prRefresh(f.ctx.store, f.id)).toBeUndefined();
+        expect(status(f)).toBe(gone === "discarded" ? "stopped" : "delivered");
       }
     });
   });

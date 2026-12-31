@@ -14,7 +14,9 @@ import { scrubLocal } from "./research.js";
 import { advanceTrains, headOf, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
 import { readKvJson } from "../state/kv.js";
 import { checkedOutAt } from "../workspace.js";
-import type { RescueVerdict } from "./unjam.js";
+import { acceptableChange } from "./scout.js";
+import { ALWAYS_PROTECTED } from "./verify.js";
+import { unjamJobsLeft, type RescueVerdict } from "./unjam.js";
 
 /**
  * Merges the pull requests of lines with `autoMerge` once GitHub says they
@@ -824,6 +826,8 @@ const RESCUE_KEPT = 10;
 export interface Rescue {
   /** The automatic fixes of its checks, oldest first. */
   attempts: { head: string; checks: string[]; at: string }[];
+  /** The one more fix with another approach of the job's life: the tip it started from, and when. */
+  lastFix?: { head: string; at: string };
   /** The tip waiting for its diagnosis. */
   pending?: string;
   /**
@@ -848,14 +852,17 @@ export function updateRescue(store: Pick<import("../state/store.js").Store, "get
   store.setKv(rescueKey(jobId), JSON.stringify(record));
 }
 
+/** A mention in the agent's text would notify whoever has that login. */
+const quiet = (text: string) => text.replace(/@(?=\w)/g, "@\u200b");
+
 /** What the person in charge is asked once the factory has no other way: what happens, what was tried and what can be done. */
 function rescueQuestion(job: Job, head: string, checks: string, verdict: RescueVerdict, rescue: Rescue, state: MergeState, stopped?: string): string {
-  // A mention in the agent's text would notify whoever has that login.
-  const quiet = (text: string) => text.replace(/@(?=\w)/g, "@\u200b");
-  const fixes = state.fixes ?? 0;
+  // The last fix leaves `fixes` used up, so the recorded attempts say how many there were.
+  const fixes = rescue.attempts.length || (state.fixes ?? 0);
   const also = [
     ...(state.refreshes ? [`actualizar la rama con la base (${state.refreshes} ${state.refreshes === 1 ? "vez" : "veces"})`] : []),
     ...(rescue.tips[head]?.rerun ? ["volver a correr los checks"] : []),
+    ...(rescue.lastFix ? ["un último arreglo con otro enfoque"] : []),
   ];
   const tried = rescue.attempts.length ? ` (sobre ${rescue.attempts.map((a) => `\`${a.head.slice(0, 8)}\``).join(", ")})` : "";
   return [
@@ -900,9 +907,45 @@ interface RescueLook {
 type Rescued = "acted" | { outage: Check[] } | { why: string; question?: string; soon?: true } | undefined;
 
 /**
+ * The one more fix of a job whose change is wrong: only with an approach that says how it differs from the
+ * earlier ones, outside protected paths and within `unjam.maxJobsPerDay`. The approach reaches the build
+ * station with what the checks said and is posted on the pull request.
+ */
+async function lastFix(look: RescueLook, verdict: RescueVerdict, ask: (stopped: string) => Rescued, later: (what: string) => Rescued, live: () => boolean): Promise<Rescued> {
+  const { ctx, job, gh, pr, failed, state, save, now } = look;
+  const head = pr.headSha;
+  const used = readRescue(ctx.store, job.id).lastFix;
+  if (used) return ask(used.head === head ? "el último arreglo falló." : "ya se usó el último arreglo de este trabajo.");
+  const { approach } = verdict;
+  if (!approach) return ask("el diagnóstico no explicó en qué se diferenciaría otro arreglo de los anteriores.");
+  if (!acceptableChange({ paths: verdict.paths, needsNewCredentials: false }, [...ALWAYS_PROTECTED, ...ctx.config.limits.protectedPaths])) return ask("el otro enfoque toca rutas protegidas.");
+  if (ctx.config.unjam !== "off" && ctx.config.unjam.maxJobsPerDay === 0) return ask("la fábrica no puede abrir arreglos (unjam.maxJobsPerDay en 0).");
+  if (unjamJobsLeft(ctx, new Date(now)) <= 0) return later("espera cupo del día para un último arreglo");
+  if (look.busy) return later("espera su turno para un último arreglo");
+  const line = ctx.config.lines.find((l) => l.name === job.line)!;
+  const unready = notReadyToFix(ctx, job, line, head);
+  if (unready) return unready.mismatch ? ask(`${LOCAL_MISMATCH}.`) : later("espera para hacer un último arreglo");
+  const feedback = [
+    await checksFeedback(gh, failed, line),
+    "Los arreglos anteriores no alcanzaron. Este es el último: no repitas su idea. Seguí el enfoque que propone el diagnóstico (es una propuesta, no habilita tocar rutas protegidas ni desactivar o debilitar pruebas):",
+    scrubLocal(approach, line),
+  ].join("\n\n");
+  if (!live()) return "acted";
+  const checks = failed.map((c) => c.name).join(", ");
+  await gh.comment(look.number, quiet(["La fábrica hace un último arreglo de este pull request, con un enfoque distinto.", `**Qué pasa:** fallaron los checks ${checks}. ${verdict.diagnosis}`, `**En qué se diferencia de los anteriores:** ${approach}`].join("\n\n")));
+  if (!live()) return "acted";
+  // `fixes` used up, so no automatic fix follows this one.
+  save({ reported: `rescue-fix:${head}`, status: "waiting", why: "haciendo un último arreglo con otro enfoque", fixing: head, fixes: MAX_CHECK_FIXES });
+  updateRescue(ctx.store, job.id, (r) => void (r.lastFix = { head, at: iso(now) }));
+  sendToFix(ctx, job, line, head, feedback);
+  log.info("pull request still fails its checks; one more fix with another approach", { job: job.id, head, checks });
+  return "acted";
+}
+
+/**
  * Takes an exhausted tip one step further: asks for its diagnosis while it has none, and then does what its
- * cause allows: merge the base in through the job (`takeBack`), run the failed checks once more, or wait for the
- * pull request it needs. The person in charge is asked when that is not possible or was not enough. Nothing is
+ * cause allows: merge the base in through the job (`takeBack`), run the failed checks once more, wait for the
+ * pull request it needs, or make one last fix (`lastFix`). The person in charge is asked when that is not possible or was not enough. Nothing is
  * done for a job that is no longer delivered.
  */
 async function anotherWay(look: RescueLook): Promise<Rescued> {
@@ -925,7 +968,8 @@ async function anotherWay(look: RescueLook): Promise<Rescued> {
   const ask = (stopped?: string): Rescued => (live() ? { ...blocked(decide), question: rescueQuestion(job, head, checks, verdict, readRescue(ctx.store, job.id), state, stopped) } : "acted");
 
   const { cause, dependsOn } = verdict;
-  if (cause !== "behind" && cause !== "dependency" && cause !== "environment") return ask();
+  if (cause === "change") return lastFix(look, verdict, ask, later, live);
+  if (cause === "person") return ask();
   if (cause === "dependency") {
     if (!dependsOn || dependsOn === look.number) return ask("el diagnóstico no señaló otro pull request del que dependa.");
     let other: PullRequestState;
@@ -977,6 +1021,30 @@ async function anotherWay(look: RescueLook): Promise<Rescued> {
 }
 
 /**
+ * Why a job cannot go back to fix its checks in this look: its local branch cannot be brought to the tip
+ * (`mismatch`), or something not ready yet (a cleanup, a base that does not fetch). Undefined when it can.
+ */
+function notReadyToFix(ctx: FactoryContext, job: Job, line: LineConfig, head: string): { mismatch?: true } | undefined {
+  if (ctx.store.getKv(cleanupKey(job.id))) return {};
+  if (!localAtHead(ctx, job, line, head)) return { mismatch: true };
+  const fetched = spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 });
+  if (fetched.status !== 0) {
+    log.warn("cannot fetch the base branch; pull request left as it is", { job: job.id, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
+    return {};
+  }
+  return undefined;
+}
+
+/** Puts a job back in the queue to build on the tip of its pull request with `feedback`. */
+function sendToFix(ctx: FactoryContext, job: Job, line: LineConfig, head: string, feedback: string) {
+  // Started already: nothing of the base is merged, the build starts from the tip with what the checks said.
+  ctx.store.setKv(prRefreshKey(job.id), JSON.stringify({ head, checks: feedback, started: true, ...(job.approvals.integrate && { approved: true }) } satisfies PrRefresh));
+  // Approving the earlier code does not cover the fix.
+  const { integrate: _approved, ...approvals } = job.approvals;
+  ctx.store.updateJob(job.id, { status: "queued", checkpoint: "spec", station: "build", feedback, finishedAt: null, stopRequested: false, base: `${line.remote}/${line.baseBranch}`, approvals, attempt: 0 });
+}
+
+/**
  * Puts the job of a pull request whose checks fail for its own reasons back in the queue to fix them on its
  * branch, with what the checks said as feedback, or says why not (with what is missing, when the owner can act
  * on it). Like `takeBack`: its own limit (`MAX_CHECK_FIXES`), each tip at most once (`fixing`), the state saved
@@ -993,21 +1061,12 @@ async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: stri
     return { why: `fallaron los checks ${names}; ya se usaron los ${MAX_CHECK_FIXES} arreglos automáticos: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\``, exhausted: true };
   }
   if (state.fixing === head) return { why: `fallaron los checks ${names}; falló el arreglo automático de este head: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\``, exhausted: true };
-  if (ctx.store.getKv(cleanupKey(job.id))) return {};
-  if (!localAtHead(ctx, job, line, head)) return { why: `fallaron los checks ${names}; ${LOCAL_MISMATCH}` };
-  const fetched = spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 });
-  if (fetched.status !== 0) {
-    log.warn("cannot fetch the base branch; pull request left as it is", { job: job.id, remote: line.remote, error: (fetched.stderr || String(fetched.error ?? "")).trim().slice(0, 300) });
-    return {};
-  }
+  const unready = notReadyToFix(ctx, job, line, head);
+  if (unready) return unready.mismatch ? { why: `fallaron los checks ${names}; ${LOCAL_MISMATCH}` } : {};
   const feedback = await checksFeedback(gh, failed, line);
   save({ reported: state.reported, status: "waiting", why: "arreglando sus checks fallidos", fixing: head, fixes: fixes + 1 });
   updateRescue(ctx.store, job.id, (r) => void r.attempts.push({ head, checks: failed.map((c) => c.name), at: (ctx.now ?? (() => new Date()))().toISOString() }));
-  // Started already: nothing of the base is merged, the build starts from the tip with what the checks said.
-  ctx.store.setKv(prRefreshKey(job.id), JSON.stringify({ head, checks: feedback, started: true, ...(job.approvals.integrate && { approved: true }) } satisfies PrRefresh));
-  // Approving the earlier code does not cover the fix.
-  const { integrate: _approved, ...approvals } = job.approvals;
-  ctx.store.updateJob(job.id, { status: "queued", checkpoint: "spec", station: "build", feedback, finishedAt: null, stopRequested: false, base: `${line.remote}/${line.baseBranch}`, approvals, attempt: 0 });
+  sendToFix(ctx, job, line, head, feedback);
   log.info("pull request fails its checks; job back in the queue to fix them", { job: job.id, head, checks: names });
   return true;
 }

@@ -18,7 +18,7 @@
 
 ## 3. Etapa 3: Último arreglo y documentación
 
-- [ ] 3.1 Implementar el último arreglo único por trabajo: enfoque obligatorio, rutas protegidas rechazadas, sin approvals.integrate, attempt 0, marca prRefreshKey con checks y el enfoque, y comentario con la diferencia
-- [ ] 3.2 Contarlo en unjamJobsLeft y esperar si no hay cupo
-- [ ] 3.3 Tests, incluidos último arreglo fallido y ruta protegida
-- [ ] 3.4 Actualizar docs/agents/auto-merge.md, docs/agents/initiative.md y los README si corresponde
+- [x] 3.1 Implementar el último arreglo único por trabajo: enfoque obligatorio, rutas protegidas rechazadas, sin approvals.integrate, attempt 0, marca prRefreshKey con checks y el enfoque, y comentario con la diferencia
+- [x] 3.2 Contarlo en unjamJobsLeft y esperar si no hay cupo
+- [x] 3.3 Tests, incluidos último arreglo fallido y ruta protegida
+- [x] 3.4 Actualizar docs/agents/auto-merge.md, docs/agents/initiative.md y los README si corresponde

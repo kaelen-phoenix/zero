@@ -14,7 +14,7 @@ import { spawnGit, tryGit } from "../shell.js";
 import { effectivePriority } from "../priority.js";
 import { FINAL_STATUSES, type Job, type Proposal, type Store } from "../state/store.js";
 import { startOfDay } from "../telemetry/metrics.js";
-import { checksBillingKey, checksOutageKey, mergeKey, pullRequestOf, readMergeState, readRescue, updateRescue, type Check, type ChecksBilling, type ChecksOutage, type MergeApi, type MergeState, type Rescue } from "./automerge.js";
+import { checksBillingKey, checksOutageKey, mergeKey, pullRequestOf, readMergeState, readRescue, rescueKey, updateRescue, type Check, type ChecksBilling, type ChecksOutage, type MergeApi, type MergeState, type Rescue } from "./automerge.js";
 import { pendingCleanups } from "./cleanup.js";
 import { deployKey, readDeploy } from "./deploy.js";
 import { endedElsewhere } from "./finish.js";
@@ -142,13 +142,14 @@ export const unjamRetriedKey = (job: string) => `unjam:retried:${job}`;
 /** A job refused for a missing capability and sent again once the capability entered: the new job's id. */
 export const unjamResentKey = (job: string) => `unjam:resent:${job}`;
 
-/** Fix jobs and retries the unjam station may still open today, across every line. */
+/** Fix jobs, retries and last fixes of pull requests the unjam station may still open today, across every line. */
 export function unjamJobsLeft(ctx: FactoryContext, now: Date): number {
   const unjam = ctx.config.unjam;
   if (unjam === "off") return 0;
   const since = startOfDay(now);
   const retries = ctx.store.kvWithPrefix(unjamRetriedKey("")).filter(([, at]) => at >= since.toISOString()).length;
-  return unjam.maxJobsPerDay - ctx.store.unjamJobsSince(since) - retries;
+  const lastFixes = ctx.store.kvWithPrefix(rescueKey("")).filter(([key]) => (readRescue(ctx.store, key.slice(rescueKey("").length)).lastFix?.at ?? "") >= since.toISOString()).length;
+  return unjam.maxJobsPerDay - ctx.store.unjamJobsSince(since) - retries - lastFixes;
 }
 
 export function readDiagnosis(store: Store, line: string): Diagnosis | undefined {
@@ -1006,7 +1007,9 @@ async function rescuePrompt(ctx: FactoryContext, line: LineConfig, job: Job, gh:
     blocks.push(checkBlock({ name: check.name, ...(text && { log: text.slice(-LOG_CHARS).replace(/```/g, "'''") }) }));
   }
   const history = branchHistory(line, job.delivery!.branch, base, head);
-  const attempts = readRescue(ctx.store, job.id).attempts.map((a, i) => `${i + 1}. at tip ${a.head.slice(0, 8)} (${a.at.slice(0, 10)}), for the checks ${a.checks.join(", ")}`);
+  const { attempts: fixes, lastFix } = readRescue(ctx.store, job.id);
+  const attempts = fixes.map((a, i) => `${i + 1}. at tip ${a.head.slice(0, 8)} (${a.at.slice(0, 10)}), for the checks ${a.checks.join(", ")}`);
+  if (lastFix) attempts.push(`The one last fix with another approach was already made, at tip ${lastFix.head.slice(0, 8)} (${lastFix.at.slice(0, 10)}).`);
   const data = [
     `### Failed checks\n${blocks.join("\n\n") || "(none read)"}`,
     `### Earlier automatic fixes\n${attempts.join("\n") || "(not recorded)"}`,
@@ -1033,8 +1036,8 @@ function acceptVerdict(output: unknown, line: LineConfig): RescueVerdict | null 
 
 /** Jobs whose pull request waits for a rescue diagnosis. */
 export function rescuePending(store: Store): string[] {
-  return store.kvWithPrefix("rescue:").flatMap(([key]) => {
-    const id = key.slice("rescue:".length);
+  return store.kvWithPrefix(rescueKey("")).flatMap(([key]) => {
+    const id = key.slice(rescueKey("").length);
     return readRescue(store, id).pending ? [id] : [];
   });
 }
