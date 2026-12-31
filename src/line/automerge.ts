@@ -10,6 +10,7 @@ import { spawnGit, tryGit } from "../shell.js";
 import type { Job } from "../state/store.js";
 import { cleanupKey } from "./cleanup.js";
 import { mergeKey, prRefreshKey, type PrRefresh } from "./finish.js";
+import { unappliedMigration } from "./migration-delivery.js";
 import { scrubLocal } from "./research.js";
 import { advanceTrains, headOf, PUSHED, readTrain, saveTrain, trainOf, UNVERIFIED } from "./train.js";
 import { readKvJson } from "../state/kv.js";
@@ -263,6 +264,8 @@ export interface MergeState {
   fixing?: string;
   /** How many times its job went back to the queue to fix its failed checks (see `fixChecks`). */
   fixes?: number;
+  /** The last tip whose checks failed over its own migration not applied yet, and why: its pull request was told once. */
+  unapplied?: { head: string; why: string };
   /** A tip GitHub refused to update with its base over a merge conflict, though it may not report it as unmergeable. */
   conflict?: string;
   /** The `since` of the environment outage of its repository that held it (see `ChecksOutage`). */
@@ -810,18 +813,63 @@ export async function checksFeedback(gh: MergeApi, failed: Check[], line: Pick<L
   return scrubLocal([intro, ...parts].join("\n\n"), line);
 }
 
+/** `gh` that downloads the log of each failed check once. */
+function readingLogsOnce(gh: MergeApi): MergeApi {
+  const { failedLog } = gh;
+  if (!failedLog) return gh;
+  const read = new Map<string, ReturnType<typeof failedLog>>();
+  return {
+    ...gh,
+    failedLog(run, check) {
+      const key = `${run}:${check}`;
+      if (!read.has(key)) read.set(key, failedLog(run, check));
+      return read.get(key)!;
+    },
+  };
+}
+
+/** The log of each failed check that can be read; a GitHub limit is thrown. */
+async function failedLogs(gh: MergeApi, failed: Check[]): Promise<string[]> {
+  const logs: string[] = [];
+  for (const check of failed) {
+    if (!check.run || !gh.failedLog) continue;
+    try {
+      const text = await gh.failedLog(check.run, check.name);
+      if (text) logs.push(text);
+    } catch (err) {
+      if (err instanceof GithubHalted || isRateLimit(err)) throw err;
+      log.warn("cannot read the log of a failed check", { run: check.run, check: check.name, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return logs;
+}
+
 /**
  * Puts the job of a pull request whose checks fail for its own reasons back in the queue to fix them on its
  * branch, with what the checks said as feedback, or says why not (with what is missing, when the owner can act
  * on it). Like `takeBack`: its own limit (`MAX_CHECK_FIXES`), each tip at most once (`fixing`), the state saved
  * first, and anything not ready yet (a cleanup, a base that does not fetch) leaves it as it is for a later look;
  * so does a local branch that cannot be brought to the tip (`localAtHead`), with a reason that says so. The job
- * goes back with all its attempts: the fix is new work, not the build's retry.
+ * goes back with all its attempts: the fix is new work, not the build's retry. On a line that delivers migrations
+ * first, checks that fail over the change's own unapplied migration spend no fix (`unappliedMigration`).
  */
-async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: string, failed: Check[], state: MergeState, save: (next: MergeState) => void, inTrain = false): Promise<true | { why?: string }> {
+async function fixChecks(ctx: FactoryContext, job: Job, gh: MergeApi, head: string, failed: Check[], state: MergeState, save: (next: MergeState) => void, inTrain = false): Promise<true | { why?: string; told?: boolean }> {
   const line = ctx.config.lines.find((l) => l.name === job.line);
-  if (!line || !(line.autoMerge || inTrain) || !job.spec) return {};
+  if (!line || !(line.autoMerge || inTrain)) return {};
   const names = failed.map((c) => c.name).join(", ");
+  // The base is fetched first: the change is what the tip adds to it.
+  if (line.migrations && localAtHead(ctx, job, line, head) && spawnGit(["fetch", "-q", line.remote, line.baseBranch], line.repo, { timeout: 120_000 }).status === 0) {
+    gh = readingLogsOnce(gh);
+    const logs = await failedLogs(gh, failed);
+    // A log that cannot be read now does not undo what was seen on this tip.
+    const why = logs.length ? unappliedMigration(line, head, logs) : state.unapplied?.head === head ? state.unapplied.why : undefined;
+    if (why) {
+      const told = state.unapplied !== undefined;
+      state.unapplied = { head, why };
+      return { why: `fallaron los checks ${names} porque ${why}`, told };
+    }
+  }
+  if (!job.spec) return {};
   const fixes = state.fixes ?? 0;
   if (fixes >= MAX_CHECK_FIXES) {
     return { why: `fallaron los checks ${names}; ya se usaron los ${MAX_CHECK_FIXES} arreglos automáticos: falta arreglarlo a mano o correr \`zero reintentar ${job.id}\`` };
@@ -854,6 +902,7 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
     ...(state.resolving && { resolving: state.resolving }),
     ...(state.resolutions && { resolutions: state.resolutions }),
     ...(state.conflict && { conflict: state.conflict }),
+    ...(state.unapplied && { unapplied: state.unapplied }),
     ...(state.fixing && { fixing: state.fixing }),
     ...(state.fixes && { fixes: state.fixes }),
     ...(state.refreshes && { refreshes: state.refreshes }),
@@ -1060,6 +1109,8 @@ async function watch(ctx: FactoryContext, job: Job, gh: MergeApi, number: number
       const fixed = await fixChecks(ctx, job, gh, pr.headSha, decision.failed, state, save, Boolean(train));
       if (fixed === true) return;
       if (fixed.why) decision = { ...decision, why: fixed.why };
+      // The proposal to split is said once per pull request, whatever its tips; another comment already said does not count.
+      if (fixed.told !== undefined) state.reported = fixed.told ? decision.key : undefined;
     }
     if (did?.kind === "turn") {
       // Not told to the pull request yet: it may still merge on its own. Looked at again soon, without asking GitHub on every pass.

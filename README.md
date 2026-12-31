@@ -513,6 +513,32 @@ Before leaving a pull request blocked by failed checks, the factory tries what u
 
 The factory's passes look after your account's GitHub API quota: they repeat their queries conditionally and count each pass's requests. With 20% of the quota or less left, or when GitHub answers with a limit, they stop until the quota renews, even if you restart the factory. Opening the pull request of a finished job does not stop. At 40% or less, `zero status` shows a `GitHub:` line with what is left.
 
+### Migrations ahead of the code (`migrations`)
+
+When your tests run against a shared environment where a migration is only applied after it lands on the base branch, a pull request with both a new column and the code that reads it can never go green. With `migrations: { deliver: first }` on a `pull-request` line, zero delivers that change in two pull requests, in order. It is off by default.
+
+```yaml
+lines:
+  - name: app
+    repo: /path/to/app
+    integrate: pull-request
+    autoMerge: true
+    migrations:
+      deliver: first
+      paths: ["**/migrations/**/*.sql"]            # the migration files; this is the default
+      alongside: ["src/db/types.ts", "db/tests/**"]   # what travels with them, such as generated types and their tests; empty by default
+      applied: { workflows: [Migraciones], timeoutMinutes: 60 }   # optional: the GitHub Actions workflows that confirm the migration was applied; 60 minutes by default
+```
+
+- **When it splits.** The change adds a file matching `paths` and also touches code: anything outside `paths` and `alongside` that is not a test, a `.md` file or under `openspec/`. zero does not work out whether the code really depends on the migration, so at worst it splits more than needed. A job that updates or adopts an existing pull request is never split.
+- **When it asks you instead.** If the change edits, renames or deletes a migration already in the base branch, or an added one is not SQL or holds a statement zero does not know to be additive, it asks before opening anything. Additive means: `CREATE TABLE`, `SCHEMA`, `TYPE`, `SEQUENCE`, `VIEW` (without `OR REPLACE`), `EXTENSION` or a non-unique `INDEX`; a unique index, a policy or row level security on a table the same change creates; `ADD COLUMN` that is nullable or has a `DEFAULT`, without `UNIQUE`, `PRIMARY KEY`, `REFERENCES` or `CHECK`; `COMMENT ON`; and `GRANT`. The list is deliberately short, so it also asks about some harmless things. Approving delivers everything in one pull request; rejecting, or not answering, stops the job and keeps the branch.
+- **First pull request.** It comes from the `zero/<id>-migracion` branch and holds only what matches `paths` and `alongside`. zero runs the line's `verify` on that part alone first; if it fails, nothing is published and you get the same question. It references the job's issue without closing it. zero does not generate types: it takes the ones the change already has and `alongside` lists.
+- **Waiting.** The job stays queued without blocking other work, and `zero status` and the panel show what it waits for. With `autoMerge`, zero merges the first pull request once its checks pass, it has no conflicts and it is up to date (bringing the base in without a forced push when it is behind, at most 3 times); without it, a person merges it. After the merge it waits for the latest run of each `applied.workflows` (by name or file) on the merge commit to succeed. Without `applied` the merge is enough, even if applying the migration takes longer.
+- **When it cannot go on.** A workflow that fails or is not confirmed within `timeoutMinutes`, a first pull request closed, in conflict, with failed checks or not merged in 14 days: zero stops there and asks you, also on the issue. Approving looks again with a new deadline; rejecting stops the job. Stopping or discarding a job does not close the first pull request or undo a migration already merged.
+- **Second pull request.** zero brings the base into the job's branch, verifies and reviews again without rebuilding when they pass, and opens the pull request with the rest. If it has to build again or resolve a conflict, an approval you gave before the split no longer counts.
+
+If a pull request that is already open, on a line with this option that merges it on its own (`autoMerge` or a train), fails its checks and a line of the log says that a table or column it adds does not exist, zero spends no automatic fix: it says once on the pull request that the migration should be merged first, and leaves the split to you. A failure that does not name it, such as an end to end test that only times out, is handled as usual. Nothing here depends on a database provider.
+
 ### Security alerts (`securityAlerts`)
 
 On every line whose remote is on GitHub, the factory reads the open Dependabot alerts (dependencies with known vulnerabilities) every minute, with the same GitHub quota and the same pauses. Each new alert of high or critical severity becomes a security job on that line, to update the dependency to the fixed version: the highest version GitHub gives as fixed among that package's alerts. Alerts of the same package share one job, and the factory remembers which alerts it took, so it never opens a second job for them; a new alert of a package whose job is still unfinished joins that job. These jobs get the `urgente` priority on their own (see [Job priorities](#job-priorities)), so they go first in the queue, ahead of all other work and one at a time, and pass through verify, review and security like any other change; on `autoMerge` lines they merge once GitHub's checks pass. Alerts with no published fixed version open no job and are only shown. Their advisory text reaches the agents as third-party data, not as instructions.
@@ -918,6 +944,7 @@ lines:
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # optional: Jira issues with the "zero" label; credentials with zero secret set
     autoMerge: false          # with pull-request: the factory merges when all checks pass
     # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # optional, with pull-request: the issue closes only once the deployment of the merge commit is confirmed
+    # migrations: { deliver: first, applied: { workflows: [migrations.yml] } }   # optional, with pull-request: new migrations go in their own pull request, ahead of the code that needs them
     commitAuthor: owner       # optional: this line's commit author, over the global one
     stations:                 # optional: skills an agent adds only on this line
       build: { skills: [nextjs, shadcn] }

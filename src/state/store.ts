@@ -34,7 +34,7 @@ export type Checkpoint = "none" | "spec" | "review" | "delivered";
 /** A fixed station, or the name of a line's custom agent while it runs (see lineAgents). */
 export type Station = "spec" | "build" | "verify" | "review" | "security" | "integrate" | (string & {});
 
-export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious" | "dependency";
+export type QuestionKind = "spec-ready" | "before-integrate" | "protected-path" | "budget-exceeded" | "integration-blocked" | "egress-suspicious" | "migration-split" | "migration-wait" | "dependency";
 
 export interface Question {
   kind: QuestionKind;
@@ -56,6 +56,8 @@ export interface Approvals {
   retryIntegration?: boolean;
   /** Suspicious connections up to this record (`EgressRow.seq`) were accepted by the owner. */
   egressSeq?: number;
+  /** The person approved delivering migrations and code in one pull request. */
+  migrationTogether?: boolean;
 }
 
 /** Where a request came from, when it was not the owner typing it. */
