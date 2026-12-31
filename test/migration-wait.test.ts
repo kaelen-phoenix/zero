@@ -37,7 +37,8 @@ async function held(opts: Setup = {}) {
   gitIn(repo, "remote", "add", "origin", "git@github.com:kaelen/demo.git");
   vi.stubEnv("GH_TOKEN", "test-token");
   vi.stubEnv("GIT_SSH_VARIANT", "simple");
-  vi.stubEnv("GIT_SSH_COMMAND", `f() { eval "$(printf %s "$2" | sed "s#kaelen/demo.git#${bare}#")"; }; f`);
+  // With forward slashes: sed and the shell would eat the backslashes of a Windows path.
+  vi.stubEnv("GIT_SSH_COMMAND", `f() { eval "$(printf %s "$2" | sed "s#kaelen/demo.git#${bare.replaceAll("\\", "/")}#")"; }; f`);
 
   let clock = new Date("2026-12-30T12:00:00Z").getTime();
   const migrations = { deliver: "first", alongside: ["src/types.ts"], ...(opts.applied !== false && { applied: { workflows: ["Migraciones"], timeoutMinutes: 30 } }) };
