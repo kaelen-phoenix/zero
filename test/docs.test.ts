@@ -505,6 +505,18 @@ describe("interface review (stations.ui)", () => {
       for (const word of ["`ui: {}`", "verify", "review", "ZERO_HOME", ...words]) expect(part, word).toContain(word);
     }
   });
+
+  it("says each attempt has its own screenshot folder in each language and in the area file", () => {
+    for (const [[text, heading], words] of [
+      [SECTIONS[0], ["`jobs/<job>/ui/<attempt>`", "empties before the agent starts", "another attempt"]],
+      [SECTIONS[1], ["`jobs/<trabajo>/ui/<intento>`", "vacía antes de que arranque el agente", "otro intento"]],
+    ] as const) {
+      const part = subsection(text, heading);
+      for (const word of words) expect(part, word).toContain(word);
+    }
+    const entry = read("docs/agents/production-line.md").split("\n").find((l) => l.startsWith("- `src/line/ui.ts`"))!;
+    for (const word of ["ui/<attempt>", "emptied before the agent starts", "another attempt"]) expect(entry, word).toContain(word);
+  });
 });
 
 describe("screenshots of the interface review not found on disk", () => {

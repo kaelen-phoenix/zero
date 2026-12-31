@@ -37,7 +37,7 @@ async function held(opts: Setup = {}) {
   gitIn(repo, "remote", "add", "origin", "git@github.com:kaelen/demo.git");
   vi.stubEnv("GH_TOKEN", "test-token");
   vi.stubEnv("GIT_SSH_VARIANT", "simple");
-  // Forward slashes: sed reads the backslashes of a Windows path as escapes.
+  // With forward slashes: sed and the shell would eat the backslashes of a Windows path.
   vi.stubEnv("GIT_SSH_COMMAND", `f() { eval "$(printf %s "$2" | sed "s#kaelen/demo.git#${bare.replaceAll("\\", "/")}#")"; }; f`);
 
   let clock = new Date("2026-12-30T12:00:00Z").getTime();
