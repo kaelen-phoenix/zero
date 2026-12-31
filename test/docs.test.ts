@@ -484,6 +484,15 @@ describe("interface review (stations.ui)", () => {
   });
 });
 
+describe("screenshots of the interface review not found on disk", () => {
+  it("is documented in both READMEs and the area file", () => {
+    expect(subsection(en, "### Interface review (`stations.ui`)")).toContain("removes from the report the screenshots it does not find on disk and tells `review` how many");
+    expect(subsection(es, "### Revisión de interfaz (`stations.ui`)")).toContain("quita del informe las capturas que no encuentra en el disco y le dice a `review` cuántas");
+    const entry = read("docs/agents/production-line.md").split("\n").find((l) => l.startsWith("- `src/line/ui.ts`"))!;
+    expect(entry).toContain("removes from the report the screenshots it does not find on disk and tells review how many");
+  });
+});
+
 describe("learning from each change (learning)", () => {
   const SECTIONS = [[en, "### Learning from each change (`learning`)"], [es, "### Aprender de cada cambio (`learning`)"]] as const;
 
