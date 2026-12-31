@@ -20,7 +20,7 @@ import { applyAdoption, makeBranches, onlyUpdate, readAdoption, type Adoption } 
 import type { MergeApi } from "./automerge.js";
 import { jobRefsBlock, loadJobRefs, readJobRefs, saveJobRefs } from "./job-refs.js";
 import { checkoutFirstPart, migrationBranch, migrationHold, migrationRecord, restoreJobBranch, saveMigrationRecord, splitsDelivery, type MigrationHold } from "./migration-delivery.js";
-import { unsafeMigrations, type SplitParts } from "./migration-split.js";
+import { addedMigrations, unsafeMigrations, type SplitParts } from "./migration-split.js";
 import { conflictMarkers, openCloneCopy, openWorkCopy, removeWorkCopy, untrackedPaths, type MergeOutcome, type WorkCopy } from "../workspace.js";
 import { askOwner, describeDelivery, finalizeJob, LOST_TO_ANOTHER, performanceFindingsKey, pinRequest, prRefresh, recordStandingApprovals, STANDING_APPROVAL_SPAN, prRefreshKey, STOPPED_BY_YOU, type LedgerDeps, type PrRefresh } from "./finish.js";
 import { integrate } from "./integrate.js";
@@ -291,7 +291,7 @@ export async function runJob(jobId: string, deps: RunnerDeps, signal: AbortSigna
     if (released?.released && !released.merge) {
       const baseCommit = fetchBase(line, copy);
       if (!baseCommit) return askOwner(deps, job, { kind: "integration-blocked", text: `No pude traer ${line.baseBranch} de ${line.remote} para seguir con el resto del cambio.\n\nCuando esté resuelto, aprobá para reintentar, o rechazá para dejar la rama como está.` });
-      renameLike(copy, released.renamed ?? [], withTrailer(`zero(${jobId}): renumeración de migración`, lineSignature(config, line)));
+      dropDelivered(copy, baseCommit, released.migrations, withTrailer(`zero(${jobId}): la migración llega desde ${line.baseBranch}`, lineSignature(config, line)));
       const head = git(["rev-parse", "HEAD"], copy.cwd);
       const merge = copy.mergeBase(mergeMessage(deps, line, jobId, copy), head, baseCommit);
       if (merge.outcome === "refused") return await fail(`No se pudo mezclar ${copy.base}: ${merge.reason}`);
@@ -1108,7 +1108,7 @@ async function deliverMigrationFirst(
       return askOwner(deps, store.getJob(jobId)!, { kind: "integration-blocked", text: `${result.reason}\n\nCuando esté resuelto, aprobá para reintentar la integración, o rechazá para dejar la rama como está.` });
     }
     const url = result.delivery.url!;
-    const hold: MigrationHold = { url, branch, head, openedAt: nowOf(deps).toISOString() };
+    const hold: MigrationHold = { url, branch, head, migrations: addedMigrations(parts.first, line.migrations!), openedAt: nowOf(deps).toISOString() };
     log.info("migration pull request opened; job held until it is applied", { job: jobId, url });
     return store.transaction(() => {
       saveMigrationRecord(store, jobId, hold);
@@ -1132,12 +1132,16 @@ function fetchBase(line: LineConfig, copy: WorkCopy): string | undefined {
   return git(["rev-parse", ref], copy.cwd);
 }
 
-/** Renames on the job's branch what an update of the first pull request renumbered, so the merge brings no duplicate. */
-function renameLike(copy: WorkCopy, renamed: NonNullable<MigrationHold["renamed"]>, message: string): void {
-  for (const { from, to } of renamed) {
-    if (existsSync(join(copy.cwd, from))) git(["mv", "--", from, to], copy.cwd);
-  }
-  if (renamed.length) copy.commitAll(message);
+/**
+ * Takes out of the job's branch the migrations the first pull request delivered, so the merge brings them as the
+ * base has them: a person may have edited or renamed them before merging. One already merged in is left alone.
+ */
+function dropDelivered(copy: WorkCopy, baseCommit: string, migrations: string[], message: string): void {
+  const fork = git(["merge-base", "HEAD", baseCommit], copy.cwd);
+  const added = git(["--literal-pathspecs", "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", fork, "HEAD", "--", ...migrations], copy.cwd).split("\0").filter(Boolean);
+  if (!added.length) return;
+  git(["--literal-pathspecs", "rm", "-q", "--", ...added], copy.cwd);
+  copy.commitAll(message);
 }
 
 /**
@@ -1186,13 +1190,6 @@ async function updateFirstPart(
       copy.commitAll(message);
     }
     const head = git(["rev-parse", "HEAD"], copy.cwd);
-    const fields = git(["diff", "--name-status", "-z", "-M100%", hold.head, head], copy.cwd).split("\0");
-    const renamed = [...(hold.renamed ?? [])];
-    for (let i = 0; i < fields.length; i++) {
-      // A rename takes two paths, anything else one.
-      if (fields[i]!.startsWith("R")) renamed.push({ from: fields[++i]!, to: fields[++i]! });
-      else i++;
-    }
     const verified = await tracer.within("zero.migration.verify", { jobId, parentId: tracer.jobSpanId(jobId) }, (span) => verifyJobChange(deps, job, line, copy, shell, span.id, signal));
     copy.discardChanges();
     if (signal.aborted) throw new Interrupted(reasonOf(signal));
@@ -1204,7 +1201,7 @@ async function updateFirstPart(
     const push = spawnGit(["push", "-q", line.remote, `refs/heads/${hold.branch}:refs/heads/${hold.branch}`], line.repo, { timeout: 120_000 });
     if (push.status !== 0) return ask(`no se pudo subir la rama: ${(push.stderr || push.stdout).trim().slice(0, 500)}`);
     return store.transaction(() => {
-      save({ head, renamed, pushedAt: nowOf(deps).toISOString() });
+      save({ head, pushedAt: nowOf(deps).toISOString() });
       return store.updateJob(jobId, { status: "queued" });
     });
   } finally {

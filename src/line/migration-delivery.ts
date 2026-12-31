@@ -17,6 +17,8 @@ export interface MigrationHold {
   branch: string;
   /** The head zero verified and published. */
   head: string;
+  /** The migrations it delivers, as the job's branch names them. */
+  migrations: string[];
   openedAt: string;
   /** The migration is confirmed: the job goes on with the rest and is never split again. */
   released?: boolean;
@@ -27,8 +29,6 @@ export interface MigrationHold {
   updates?: number;
   /** When zero last pushed to it. */
   pushedAt?: string;
-  /** Migrations an update renumbered, to be renamed the same way on the job's branch. */
-  renamed?: { from: string; to: string }[];
   /** Cancelled runs run again so far. */
   reruns?: number;
   /** When zero first saw it merged, or the person last asked to look again, and the commit that merged it. */

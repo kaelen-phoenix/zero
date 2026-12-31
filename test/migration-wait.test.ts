@@ -292,6 +292,26 @@ describe("the second pull request", () => {
     expect(migrationRecord(t.ctx.store, t.job.id)).toBeUndefined();
   });
 
+  it.each([
+    ["edited", MIGRATION],
+    ["renamed", "db/migrations/002_apodo.sql"],
+  ])("takes the base's migration when a person %s it before merging", async (_how, path) => {
+    const t = await held();
+    const sql = "ALTER TABLE users ADD COLUMN nickname varchar(40);\n";
+    if (path === MIGRATION) t.pushMain({ [path]: sql }, t.branch);
+    // Renamed: the base gets it under the new name only, as squashing an amended pull request would.
+    else t.pushMain({ [path]: sql, "src/types.ts": "export type T = 1;\n" });
+    t.gh.pr = { merged: true, open: false, mergeCommitSha: "c0ffee" };
+    t.gh.runs = [succeeded()];
+    await t.pass();
+
+    expect(await runJob(t.job.id, t.deps)).toMatchObject({ status: "delivered" });
+
+    expect(gitIn(t.bare, "diff", "--name-only", `main...zero/${t.job.id}`, "--", "db/migrations")).toBe("");
+    expect(gitIn(t.repo, "ls-tree", "--name-only", `zero/${t.job.id}`, "db/migrations/").split("\n")).toEqual(["db/migrations/001_users.sql", path]);
+    expect(gitIn(t.repo, "show", `zero/${t.job.id}:${path}`)).toBe(sql.trim());
+  });
+
   it("builds again within maxAttempts when verify fails with the base", async () => {
     const t = await confirmed({ BROKEN: "x\n" });
 
