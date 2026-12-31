@@ -144,7 +144,8 @@ function buildTemplate(files: Record<string, string>): string {
   appendFileSync(join(repo, ".git", "config"), "[core]\n\tautocrlf = false\n");
   writeTree(repo, files);
   gitIn(repo, "add", "-A");
-  gitIn(repo, "commit", "-q", "-m", "init");
+  // Without this, commit leaves a detached `git maintenance` whose lock in .git/objects can vanish while the template is copied.
+  gitIn(repo, "-c", "maintenance.auto=false", "commit", "-q", "-m", "init");
   return repo;
 }
 

@@ -5,6 +5,7 @@ import { cleanup, gitIn, gitRepo, gitRepoStats, removeTempDir, removeTempDirs, r
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   return cleanup();
 });
 
@@ -133,6 +134,15 @@ describe("gitRepo", () => {
       expect(existsSync(join(repo, "new.txt"))).toBe(false);
       expect(git(repo, "status", "--porcelain")).toBe("");
     }
+  });
+
+  it("leaves no background git maintenance touching the template while it is copied", () => {
+    const trace = join(tempDir(), "trace.log");
+    vi.stubEnv("GIT_TRACE", trace);
+    gitRepo({ "x.txt": "no-maintenance" });
+    const log = readFileSync(trace, "utf8");
+    expect(log).toContain("commit");
+    expect(log).not.toContain("maintenance run");
   });
 
   it("cleanup removes the copy and keeps the template", () => {
