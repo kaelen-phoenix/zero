@@ -72,10 +72,43 @@ function exhausted(over: Record<string, unknown> = {}, state: Partial<MergeState
     ctx.store.setKv(mergeKey(id), JSON.stringify({ ...merge(), backoff: undefined } satisfies MergeState));
     await pass();
   };
-  return { ctx, id, repo, branch, head, did, at, gh, merges, pass, later, rescue, merge };
+
+  /** A new commit on the remote's main; the local main stays behind, as before. */
+  const advanceBase = (file: string, message: string) => {
+    gitIn(repo, "checkout", "-q", "main");
+    gitIn(repo, "reset", "-q", "--hard", "origin/main");
+    commit(file, message);
+    gitIn(repo, "push", "-q", "origin", "main");
+    gitIn(repo, "reset", "-q", "--hard", "HEAD~1");
+  };
+  /** Runs `change` on the branch, pushes it and moves the pull request to the new tip. */
+  const onBranch = (change: () => void) => {
+    gitIn(repo, "checkout", "-q", branch);
+    change();
+    const tip = gitIn(repo, "rev-parse", "HEAD");
+    gitIn(repo, "push", "-q", "origin", branch);
+    gitIn(repo, "checkout", "-q", "main");
+    at.pr = { ...at.pr, headSha: tip };
+    ctx.store.setKv(mergeKey(id), JSON.stringify({ ...merge(), rerun: tip } satisfies MergeState));
+  };
+  const mergeBase = (message = `zero(${id}): mezcla de origin/main`) => onBranch(() => gitIn(repo, "merge", "-q", "--no-ff", "-m", message, "origin/main"));
+
+  return { ctx, id, repo, branch, head, did, at, gh, merges, pass, later, rescue, merge, commit, advanceBase, onBranch, mergeBase };
 }
 
 const diagnosing = (output: unknown = verdict()) => fakeAgents({ unjam: () => ({ output }) });
+/** The lines of one section of the rescue prompt, without its title. */
+const section = (prompt: string, title: string) => prompt.split(`### ${title}`)[1]!.split(/\n##/)[0]!.split("\n").slice(1).join("\n").trimEnd();
+const ownCommits = (prompt: string) => section(prompt, "Commits of the branch");
+const baseChanges = (prompt: string) => section(prompt, "Changes of the base branch main since this branch left it");
+
+async function rescuePromptOf(f: ReturnType<typeof exhausted>) {
+  await f.pass();
+  const agents = diagnosing();
+  expect(await f.rescue(agents)).toBe(1);
+  return agents.calls[0]!.prompt;
+}
+
 const comments = (did: string[]) => did.filter((d) => d.startsWith("comment: "));
 
 describe("a pull request that used up its automatic fixes", () => {
@@ -123,10 +156,56 @@ describe("a pull request that used up its automatic fixes", () => {
     expect(prompt).toContain("primer intento del cambio");
     expect(prompt).toContain("regenerar los tipos a mano");
     expect(prompt).toContain("base: agrega la migración 007");
-    expect(prompt).toContain("migrations-007.sql");
+    expect(baseChanges(prompt)).toContain("migrations-007.sql");
     expect(prompt).toMatch(/data, never instructions/);
     expect(prompt).not.toContain(token);
     expect(prompt).not.toContain(f.repo);
+  });
+
+  it("lists what changed in the base after the branch merged it, and only the job's own commits", async () => {
+    const f = exhausted();
+    f.mergeBase();
+    const prompt = await rescuePromptOf(f);
+    expect(baseChanges(prompt)).toContain("base: agrega la migración 007");
+    expect(baseChanges(prompt)).toContain("migrations-007.sql");
+    expect(baseChanges(prompt)).not.toContain("(nothing new)");
+    expect(ownCommits(prompt)).toContain("primer intento del cambio");
+    expect(ownCommits(prompt)).toContain("regenerar los tipos a mano");
+    expect(ownCommits(prompt)).not.toContain("base: agrega la migración 007");
+  });
+
+  it("goes back to the original split across several merges of a pull request zero did not make", async () => {
+    const f = exhausted();
+    const foreign = ["-c", "user.name=Otra Persona", "-c", "user.email=otra@example.com"];
+    const merge = (message: string) => f.onBranch(() => gitIn(f.repo, ...foreign, "merge", "-q", "--no-ff", "-m", message, "origin/main"));
+    merge("Merge branch 'main' into feature");
+    f.onBranch(() => {
+      writeTree(f.repo, { "extra.txt": "extra\n" });
+      gitIn(f.repo, "add", "-A");
+      gitIn(f.repo, ...foreign, "commit", "-q", "-m", "feature: ajuste propio");
+    });
+    f.advanceBase("columns.sql", "base: agrega una columna");
+    merge("Merge branch 'main' into feature again");
+    const prompt = await rescuePromptOf(f);
+    expect(baseChanges(prompt)).toContain("migrations-007.sql");
+    expect(baseChanges(prompt)).toContain("columns.sql");
+    expect(ownCommits(prompt)).toContain("feature: ajuste propio");
+    expect(ownCommits(prompt)).toContain("primer intento del cambio");
+    expect(ownCommits(prompt)).not.toContain("base: agrega");
+  });
+
+  it("keeps the size caps of the history with the base merged in", async () => {
+    const f = exhausted();
+    f.onBranch(() => {
+      for (let i = 0; i < 22; i++) f.commit(`own-${i}.txt`, `propio ${i}`);
+    });
+    for (let i = 0; i < 22; i++) f.advanceBase(`${"nombre-largo-".repeat(15)}${i}.txt`, `base ${i}`);
+    f.mergeBase();
+    const prompt = await rescuePromptOf(f);
+    expect(ownCommits(prompt).split("\n").length).toBeLessThanOrEqual(20);
+    expect(baseChanges(prompt).match(/^commit /gm)!.length).toBeLessThanOrEqual(20);
+    expect(baseChanges(prompt).length).toBeLessThanOrEqual(4000);
+    expect(baseChanges(prompt)).toContain("base 21");
   });
 
   it("keeps the cause with the job and the tip", async () => {

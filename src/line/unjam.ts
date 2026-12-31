@@ -975,6 +975,20 @@ const RESCUE_BASE_CHARS = 4000;
 const RESCUE_TRIES = 3;
 
 /**
+ * Where the branch first left its base: the first parent of its oldest own commit along the first-parent
+ * chain. The merge base will not do, as merging the base into the branch moves it forward. A branch with no
+ * commit of its own falls back to it.
+ */
+function splitPoint(repo: string, head: string, tracking: string): string | undefined {
+  // --first-parent only limits the branch's side: what the base reaches through any parent stays excluded.
+  const own = tryGit(["rev-list", "--first-parent", "--topo-order", head, `^${tracking}`], repo);
+  if (own === undefined) return undefined;
+  const oldest = own.split("\n").filter(Boolean).at(-1);
+  if (!oldest) return tryGit(["merge-base", head, tracking], repo);
+  return tryGit(["rev-parse", "--verify", "--quiet", `${oldest}^`], repo);
+}
+
+/**
  * What the branch committed and what reached the base since it left it, read in the line's repository after
  * fetching both. Best effort: what git cannot tell is said to be unknown.
  */
@@ -983,11 +997,11 @@ function branchHistory(line: LineConfig, branch: string, base: string, head: str
   const tracking = `refs/remotes/${line.remote}/${base}`;
   if (spawnGit(["fetch", "-q", line.remote, `+refs/heads/${base}:${tracking}`], line.repo, { timeout: 120_000 }).status !== 0) return unknown;
   if (tryGit(["rev-parse", "--verify", "--quiet", `${head}^{commit}`], line.repo) === undefined) spawnGit(["fetch", "-q", line.remote, `refs/heads/${branch}`], line.repo, { timeout: 120_000 });
-  const fork = tryGit(["merge-base", head, tracking], line.repo);
+  const fork = splitPoint(line.repo, head, tracking);
   if (!fork) return unknown;
   const max = `--max-count=${RESCUE_COMMITS}`;
   return {
-    branch: tryGit(["log", max, "--format=%h %s", `${fork}..${head}`], line.repo) || "(none)",
+    branch: tryGit(["log", max, "--format=%h %s", `${tracking}..${head}`], line.repo) || "(none)",
     base: (tryGit(["log", max, "--name-status", "--format=commit %h %s", `${fork}..${tracking}`], line.repo) || "(nothing new)").slice(0, RESCUE_BASE_CHARS),
   };
 }
