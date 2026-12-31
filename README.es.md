@@ -509,9 +509,35 @@ Con `autoMerge: true` en una línea `pull-request`, la fábrica también funde s
 
 Con `deploy` en una línea `pull-request`, un issue cuenta como resuelto solo cuando el cambio llegó a producción, no cuando se funde su pull request. El pull request solo menciona el issue (`Refs #N`, sin palabra de cierre), y fundirlo no dice que está resuelto. Una vez fundido, por la fábrica o por otra persona, la fábrica avisa en el issue que el cambio está en la rama base y qué espera, y revisa cada minuto sobre el commit fundido: que la última corrida de cada workflow de `workflows` (por nombre o archivo) terminó bien, que el último deployment de cada entorno de `deployments` tiene estado `success` y que `command` sale con código 0 en el repositorio de la línea (como mucho una vez cada 5 minutos). Solo cuando todo pasa cierra el issue como completado, diciendo qué lo confirmó. Si algo falla, o pasan `timeoutMinutes` (60 por defecto) sin confirmación, el issue queda abierto con un comentario de qué falta (el comando solo con su código de salida, nunca su salida), y `zero status`, el panel y la estación de destrabe lo muestran como traba; si después, antes del plazo, sale bien, igual lo cierra. Las líneas sin `deploy` siguen como antes.
 
-Antes de dejar un pull request trabado por checks fallidos, la fábrica prueba lo que suele arreglarlo sin tocar el código. Si la rama quedó atrás de su base (los checks corrieron contra una base vieja: después llegó un arreglo a la base, o cambió un workflow), funde la base en la rama desde GitHub, nunca con rebase ni force-push, y espera los checks nuevos. Lo hace como mucho 3 veces por pull request. Si la rama está al día, vuelve a correr las corridas fallidas de GitHub Actions, una vez por commit: una corrida cancelada o un test que falló una vez sin que sea culpa del código. Empieza cualquiera de las dos con un pull request por repositorio a la vez, porque un CI que comparte un ambiente cancela las corridas que se acumulan: nunca mientras algún check de ese pull request sigue corriendo, mientras otro que actualizó o volvió a correr no terminó sus checks, ni mientras uno entregado en las últimas 2 horas espera sus primeros checks. Recién si eso no alcanza lo avisa en el pull request y lo deja abierto.
+Antes de dejar un pull request trabado por checks fallidos, la fábrica prueba lo que suele arreglarlo sin tocar el código. Si la rama quedó atrás de su base (los checks corrieron contra una base vieja: después llegó un arreglo a la base, o cambió un workflow), funde la base en la rama desde GitHub, nunca con rebase ni force-push, y espera los checks nuevos. Lo hace como mucho 3 veces por pull request. Si la rama está al día, vuelve a correr las corridas fallidas de GitHub Actions, una vez por commit: una corrida cancelada o un test que falló una vez sin que sea culpa del código. Empieza cualquiera de las dos con un pull request por repositorio a la vez, porque un CI que comparte un ambiente cancela las corridas que se acumulan: nunca mientras algún check de ese pull request sigue corriendo, mientras otro que actualizó o volvió a correr no terminó sus checks, ni mientras uno entregado en las últimas 2 horas espera sus primeros checks. Si eso no alcanza, el trabajo vuelve a arreglar los checks fallidos en su propia rama, como mucho dos veces por pull request. Cuando se agotan, la estación de destrabe busca otro camino antes de dejarlo parado: un solo diagnóstico por commit, sin cambiar código, con los registros de los checks fallidos, los intentos anteriores y qué cambió en la base. Según la causa, la fábrica trae la base, vuelve a correr los checks, espera a otro pull request o hace un último arreglo (uno por trabajo, dentro de `unjam.maxJobsPerDay`) y explica en el pull request en qué se diferencia de los anteriores. Solo te pregunta, con un comentario en el pull request que dice qué pasa, qué se probó y qué podés hacer, cuando hace falta una decisión, una credencial, un permiso o una ruta protegida, o cuando ya no le queda nada automático. Nunca funde con checks en rojo. Con `unjam: off` solo lo avisa en el pull request y lo deja abierto.
 
 Las pasadas de la fábrica cuidan el cupo de la API de GitHub de tu cuenta: repiten sus consultas de forma condicional y cuentan los pedidos de cada una. Cuando queda 20% del cupo o menos, o si GitHub responde por límite, paran hasta que el cupo se renueva, aunque reinicies la fábrica. Abrir un pull request de un trabajo terminado no para. Con 40% o menos, `zero status` muestra una línea `GitHub:` con lo que queda.
+
+### La migración antes que el código (`migrations`)
+
+Cuando tus pruebas corren contra un entorno compartido donde una migración recién se aplica al llegar a la rama base, un pull request que trae una columna nueva y el código que la lee no puede ponerse en verde nunca. Con `migrations: { deliver: first }` en una línea `pull-request`, zero entrega ese cambio en dos pull requests, en orden. Viene apagado.
+
+```yaml
+lines:
+  - name: app
+    repo: /path/to/app
+    integrate: pull-request
+    autoMerge: true
+    migrations:
+      deliver: first
+      paths: ["**/migrations/**/*.sql"]            # los archivos de migración; este es el valor por defecto
+      alongside: ["src/db/types.ts", "db/tests/**"]   # lo que viaja con ellas, como los tipos generados y sus pruebas; vacío por defecto
+      applied: { workflows: [Migraciones], timeoutMinutes: 60 }   # opcional: los workflows de GitHub Actions que confirman que la migración se aplicó; 60 minutos por defecto
+```
+
+- **Cuándo separa.** El cambio agrega un archivo que coincide con `paths` y además toca código: cualquiera fuera de `paths` y `alongside` que no sea un test, un `.md` ni esté bajo `openspec/`. zero no averigua si el código depende de verdad de la migración, así que a lo sumo separa de más. Un trabajo que actualiza o adopta un pull request existente nunca se separa.
+- **Cuándo te pregunta.** Si el cambio modifica, renombra o borra una migración que ya estaba en la rama base, o una agregada no es SQL o tiene una sentencia que zero no sabe que es aditiva, pregunta antes de abrir nada. Aditiva es: `CREATE TABLE`, `SCHEMA`, `TYPE`, `SEQUENCE`, `VIEW` (sin `OR REPLACE`), `EXTENSION` o un `INDEX` no único; un índice único, una política o row level security sobre una tabla que crea el mismo cambio; un `ADD COLUMN` que admite nulos o tiene `DEFAULT`, sin `UNIQUE`, `PRIMARY KEY`, `REFERENCES` ni `CHECK`; `COMMENT ON`; y `GRANT`. La lista es corta a propósito, así que también pregunta por algunas cosas inofensivas. Si aprobás, entrega todo en un solo pull request; si rechazás, o no contestás, el trabajo se detiene y la rama queda.
+- **Primer pull request.** Sale de la rama `zero/<id>-migracion` y tiene solo lo que coincide con `paths` y `alongside`. Antes, zero corre el `verify` de la línea sobre esa parte sola; si falla, no publica nada y te hace la misma pregunta. Menciona el issue del trabajo sin cerrarlo. zero no genera tipos: lleva los que el cambio ya trae y `alongside` indica.
+- **La espera.** El trabajo queda en cola sin frenar a los demás, y `zero status` y el panel muestran qué espera. Con `autoMerge`, zero funde el primer pull request cuando sus checks pasan, no tiene conflictos y está al día (si quedó atrás, trae la base sin force push, como mucho 3 veces); sin `autoMerge`, lo funde una persona. Después de la fusión espera que la última corrida de cada uno de `applied.workflows` (por nombre o archivo) sobre el commit fundido termine bien. Sin `applied` alcanza con la fusión, aunque aplicar la migración tarde más.
+- **Cuando no puede seguir.** Un workflow que falla o no se confirma dentro de `timeoutMinutes`, un primer pull request cerrado, con conflictos, con checks fallidos o sin fundir en 14 días: zero se detiene ahí y te pregunta, también en el issue. Si aprobás, vuelve a mirar con un plazo nuevo; si rechazás, el trabajo se detiene. Detener o descartar un trabajo no cierra el primer pull request ni revierte una migración ya fundida.
+- **Segundo pull request.** zero trae la base a la rama del trabajo, vuelve a verificar y revisar sin reconstruir si pasan, y abre el pull request con el resto. Si tiene que volver a construir o resolver un conflicto, la aprobación que diste antes de separar deja de valer.
+
+Si un pull request ya abierto, en una línea con esta opción que lo funde sola (`autoMerge` o un tren), falla sus checks y una línea del log dice que no existe una tabla o columna que él agrega, zero no gasta un arreglo automático: dice una vez en el pull request que conviene fundir primero la migración, y la separación queda a tu cargo. Una falla que no la nombra, como una prueba de punta a punta que solo se queda sin tiempo, se trata como siempre. Nada de esto depende de un proveedor de base de datos.
 
 ### Alertas de seguridad (`securityAlerts`)
 
@@ -917,6 +943,7 @@ lines:
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # opcional: issues de Jira con la etiqueta "zero"; credenciales con zero secret set
     autoMerge: false          # con pull-request: la fábrica funde cuando todos los checks pasan
     # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # opcional, con pull-request: el issue se cierra solo cuando se confirma el despliegue del commit fundido
+    # migrations: { deliver: first, applied: { workflows: [migrations.yml] } }   # opcional, con pull-request: las migraciones nuevas van en su propio pull request, antes del código que las usa
     commitAuthor: owner       # opcional: el autor de los commits de esta línea, sobre el global
     stations:                 # opcional: skills que un agente suma solo en esta línea
       build: { skills: [nextjs, shadcn] }
@@ -1488,7 +1515,7 @@ Por cada causa que se arregla con código, zero abre una sola propuesta de la in
 
 ```yaml
 unjam:                    # o `unjam: off` para apagarlo
-  maxJobsPerDay: 2        # trabajos de arreglo y reintentos que abre por día, entre todas las líneas
+  maxJobsPerDay: 2        # arreglos, reintentos y últimos arreglos de PR por día, entre todas las líneas
 stations:
   unjam: { timeoutMinutes: 15 }
 ```

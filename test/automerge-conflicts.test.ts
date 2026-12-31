@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answer, mergePullRequest, requestWork, retryJob, stop } from "../src/app.js";
+import { answer, factoryStatus, mergePullRequest, requestWork, retryJob, stop } from "../src/app.js";
 import type { AgentRequest, AgentRun } from "../src/agent.js";
 import type { QuotaReport } from "../src/engines/index.js";
 import { failedTests, MAX_CHECK_FIXES, MAX_FAILED_TESTS, MAX_REFRESHES, mergeKey, pollMerges, watchedJobs, type Check, type MergeApi, type MergeState, type PullRequestState } from "../src/line/automerge.js";
@@ -862,11 +862,11 @@ describe("a pull request whose checks fail for the change's own reasons", () => 
     await f.pass();
     expect(f.ctx.store.getJob(f.job.id)!.status).toBe("delivered");
     expect(f.merge()).toMatchObject({ status: "blocked", fixing: f.head, fixes: 1 });
-    expect(f.merge().why).toMatch(/^fallaron los checks test; falló el arreglo automático de este head/);
+    expect(f.merge().why).toMatch(/^fallaron los checks test; el destrabador busca otro camino/);
   });
 
-  it("is only told about once the fixes are used up", async () => {
-    const f = await failing({}, { fixes: MAX_CHECK_FIXES, fixing: "an-earlier-tip" });
+  it("is only told about once the fixes are used up, with the unjam station off", async () => {
+    const f = await failing({ over: { unjam: "off" } }, { fixes: MAX_CHECK_FIXES, fixing: "an-earlier-tip" });
     await f.pass();
     expect(f.ctx.store.getJob(f.job.id)!.status).toBe("delivered");
     expect(f.ctx.store.getKv(prRefreshKey(f.job.id))).toBeUndefined();
@@ -898,6 +898,78 @@ describe("a pull request whose checks fail for the change's own reasons", () => 
     await f.pass();
     expect(f.ctx.store.getJob(f.job.id)!.status).toBe("queued");
     expect(f.merge()).toMatchObject({ fixing: f.head, fixes: 1 });
+  });
+});
+
+describe("checks that fail over a migration not applied yet", () => {
+  const change = { "db/migrations/002_nick.sql": "ALTER TABLE users ADD COLUMN nickname text;\n", "src/profile.ts": "export const nick = 1;\n" };
+  const missing = "2026-12-01T10:00:00Z error: column users.nickname does not exist";
+
+  const failing = async (opts: { log?: string; off?: boolean; state?: Partial<MergeState> } = {}) => {
+    const f = await delivered({ change });
+    if (!opts.off) f.ctx.config.lines[0]!.migrations = { deliver: "first", paths: ["**/migrations/**/*.sql"], alongside: [] };
+    f.state.pr = { ...f.state.pr, mergeable: true };
+    f.state.checks = [{ name: "test", done: true, ok: false, run: 7 }];
+    f.gh.behind = async () => false;
+    const logs = { text: opts.log ?? missing, read: 0 };
+    f.gh.failedLog = async () => (logs.read++, logs.text);
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ status: "blocked", rerun: f.head, ...opts.state } satisfies MergeState));
+    const look = async () => {
+      f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ ...f.merge(), backoff: undefined } satisfies MergeState));
+      await f.pass();
+    };
+    return { ...f, logs, look };
+  };
+
+  it("proposes delivering the migration first, once, without spending a fix", async () => {
+    const f = await failing();
+    await f.pass();
+    await f.look();
+    expect(f.ctx.store.getJob(f.job.id)!.status).toBe("delivered");
+    expect(f.ctx.store.getKv(prRefreshKey(f.job.id))).toBeUndefined();
+    expect(f.merge().fixes).toBeUndefined();
+    expect(f.did).toHaveLength(1);
+    expect(f.did[0]).toMatch(/fundir primero la migración/);
+    expect(f.did[0]).toContain("`nickname`");
+    expect(f.did[0]).toContain("db/migrations/002_nick.sql");
+    expect(f.merge()).toMatchObject({ status: "blocked" });
+    expect(factoryStatus(f.ctx).merges[0]!.why).toMatch(/fundir primero la migración/);
+  });
+
+  it("says it even with the fixes used up, and not again on a later head", async () => {
+    const f = await failing({ state: { fixes: MAX_CHECK_FIXES, fixing: "an-earlier-tip" } });
+    await f.pass();
+    expect(f.merge().why).toMatch(/fundir primero la migración/);
+    expect(f.did).toHaveLength(1);
+    f.ctx.store.setKv(mergeKey(f.job.id), JSON.stringify({ ...f.merge(), reported: "checks:an-earlier-tip:test" } satisfies MergeState));
+    await f.look();
+    expect(f.did).toHaveLength(1);
+  });
+
+  it("keeps the diagnosis when the log of the same head cannot be read later", async () => {
+    const f = await failing();
+    await f.pass();
+    f.gh.failedLog = async () => {
+      throw new Error("log gone");
+    };
+    await f.look();
+    expect(f.ctx.store.getJob(f.job.id)!.status).toBe("delivered");
+    expect(f.merge().why).toMatch(/fundir primero la migración/);
+  });
+
+  it("fixes any other failure as usual, reading its log once", async () => {
+    const f = await failing({ log: "AssertionError: expected 1 to be 2" });
+    await f.pass();
+    expect(f.ctx.store.getJob(f.job.id)!.status).toBe("queued");
+    expect(f.merge()).toMatchObject({ fixes: 1, fixing: f.head });
+    expect(f.logs.read).toBe(1);
+  });
+
+  it("fixes as usual on a line without the option", async () => {
+    const f = await failing({ off: true });
+    await f.pass();
+    expect(f.ctx.store.getJob(f.job.id)!.status).toBe("queued");
+    expect(f.merge().fixes).toBe(1);
   });
 });
 

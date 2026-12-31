@@ -60,8 +60,8 @@ export interface WorkCopy {
   /** Lines added on the branch relative to the base, per file. */
   addedLines(): { path: string; text: string }[];
   commitsAhead(): number;
-  /** Makes the job's branch available in the line's repository, ready to integrate. */
-  publish(): void;
+  /** Makes the job's branch (or another one of the copy) available in the line's repository, ready to integrate. */
+  publish(branch?: string): void;
 }
 
 /** Untracked files present in a work copy, e.g. what a setup command such as `npm install` created. */
@@ -122,7 +122,7 @@ export async function openCloneCopy(repo: string, base: string, branch: string, 
   const copy = workCopyAt(path, base, branch, exclude, { author, repo });
   return {
     ...copy,
-    publish: () => void git(["fetch", "-q", path, `+refs/heads/${branch}:refs/heads/${branch}`], repo),
+    publish: (other = branch) => void git(["fetch", "-q", path, `+refs/heads/${other}:refs/heads/${other}`], repo),
   };
 }
 

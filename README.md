@@ -509,9 +509,35 @@ With `autoMerge: true` on a `pull-request` line, the factory also merges its pul
 
 With `deploy` on a `pull-request` line, an issue counts as solved only once the change reached production, not when its pull request is merged. The pull request only references the issue (`Refs #N`, without a closing keyword), and merging it does not say the change is solved. Once it is merged, by the factory or by someone else, the factory tells the issue that the change is in the base branch and what it waits for, and checks every minute on the merge commit: that the latest run of each workflow in `workflows` (by name or file) finished successfully, that the latest deployment of each environment in `deployments` has the `success` status, and that `command` exits with code 0 in the line's repository (at most once every 5 minutes). Only when everything passes does it close the issue as completed, saying what confirmed it. If something fails, or `timeoutMinutes` (60 by default) pass without confirmation, the issue stays open with one comment saying what is missing (the command only with its exit code, never its output), and `zero status`, the panel and the unjam station show it as a jam; a later success before the deadline still closes it. Lines without `deploy` work as before.
 
-Before leaving a pull request blocked by failed checks, the factory tries what usually fixes it without touching the code. If the branch is behind its base (the checks ran against an older base: a fix reached the base since, or a workflow changed), it merges the base in on GitHub, never a rebase or a forced push, and waits for the new checks. It does that at most 3 times per pull request. If the branch is up to date, it runs the failed GitHub Actions runs again, once per commit: a cancelled run or a test that failed once for no reason of the code. It starts either of them for one pull request per repository at a time, since CI that shares an environment cancels the runs that pile up: never while some checks of that pull request are still running, while another one it updated or ran again has not finished its checks, or while one delivered in the last 2 hours waits for its first checks. Only when that does not help does it say so on the pull request and leave it open.
+Before leaving a pull request blocked by failed checks, the factory tries what usually fixes it without touching the code. If the branch is behind its base (the checks ran against an older base: a fix reached the base since, or a workflow changed), it merges the base in on GitHub, never a rebase or a forced push, and waits for the new checks. It does that at most 3 times per pull request. If the branch is up to date, it runs the failed GitHub Actions runs again, once per commit: a cancelled run or a test that failed once for no reason of the code. It starts either of them for one pull request per repository at a time, since CI that shares an environment cancels the runs that pile up: never while some checks of that pull request are still running, while another one it updated or ran again has not finished its checks, or while one delivered in the last 2 hours waits for its first checks. When that does not help, the job goes back to fix the failed checks on its own branch, at most twice per pull request. Once those are used up, the unjam station looks for another way before the pull request is left stopped: one read-only diagnosis per commit, with the failed checks' logs, the earlier attempts and what changed in the base. Depending on the cause, the factory brings the base in, runs the checks once more, waits for another pull request, or makes one last fix (once per job, within `unjam.maxJobsPerDay`) and says on the pull request how it differs from the earlier ones. It asks you, with a comment on the pull request that says what happens, what was tried and what you can do, only when it needs a decision, a credential, a permission or a protected path, or when nothing automatic is left. It never merges with failed checks. With `unjam: off` it just says so on the pull request and leaves it open.
 
 The factory's passes look after your account's GitHub API quota: they repeat their queries conditionally and count each pass's requests. With 20% of the quota or less left, or when GitHub answers with a limit, they stop until the quota renews, even if you restart the factory. Opening the pull request of a finished job does not stop. At 40% or less, `zero status` shows a `GitHub:` line with what is left.
+
+### Migrations ahead of the code (`migrations`)
+
+When your tests run against a shared environment where a migration is only applied after it lands on the base branch, a pull request with both a new column and the code that reads it can never go green. With `migrations: { deliver: first }` on a `pull-request` line, zero delivers that change in two pull requests, in order. It is off by default.
+
+```yaml
+lines:
+  - name: app
+    repo: /path/to/app
+    integrate: pull-request
+    autoMerge: true
+    migrations:
+      deliver: first
+      paths: ["**/migrations/**/*.sql"]            # the migration files; this is the default
+      alongside: ["src/db/types.ts", "db/tests/**"]   # what travels with them, such as generated types and their tests; empty by default
+      applied: { workflows: [Migraciones], timeoutMinutes: 60 }   # optional: the GitHub Actions workflows that confirm the migration was applied; 60 minutes by default
+```
+
+- **When it splits.** The change adds a file matching `paths` and also touches code: anything outside `paths` and `alongside` that is not a test, a `.md` file or under `openspec/`. zero does not work out whether the code really depends on the migration, so at worst it splits more than needed. A job that updates or adopts an existing pull request is never split.
+- **When it asks you instead.** If the change edits, renames or deletes a migration already in the base branch, or an added one is not SQL or holds a statement zero does not know to be additive, it asks before opening anything. Additive means: `CREATE TABLE`, `SCHEMA`, `TYPE`, `SEQUENCE`, `VIEW` (without `OR REPLACE`), `EXTENSION` or a non-unique `INDEX`; a unique index, a policy or row level security on a table the same change creates; `ADD COLUMN` that is nullable or has a `DEFAULT`, without `UNIQUE`, `PRIMARY KEY`, `REFERENCES` or `CHECK`; `COMMENT ON`; and `GRANT`. The list is deliberately short, so it also asks about some harmless things. Approving delivers everything in one pull request; rejecting, or not answering, stops the job and keeps the branch.
+- **First pull request.** It comes from the `zero/<id>-migracion` branch and holds only what matches `paths` and `alongside`. zero runs the line's `verify` on that part alone first; if it fails, nothing is published and you get the same question. It references the job's issue without closing it. zero does not generate types: it takes the ones the change already has and `alongside` lists.
+- **Waiting.** The job stays queued without blocking other work, and `zero status` and the panel show what it waits for. With `autoMerge`, zero merges the first pull request once its checks pass, it has no conflicts and it is up to date (bringing the base in without a forced push when it is behind, at most 3 times); without it, a person merges it. After the merge it waits for the latest run of each `applied.workflows` (by name or file) on the merge commit to succeed. Without `applied` the merge is enough, even if applying the migration takes longer.
+- **When it cannot go on.** A workflow that fails or is not confirmed within `timeoutMinutes`, a first pull request closed, in conflict, with failed checks or not merged in 14 days: zero stops there and asks you, also on the issue. Approving looks again with a new deadline; rejecting stops the job. Stopping or discarding a job does not close the first pull request or undo a migration already merged.
+- **Second pull request.** zero brings the base into the job's branch, verifies and reviews again without rebuilding when they pass, and opens the pull request with the rest. If it has to build again or resolve a conflict, an approval you gave before the split no longer counts.
+
+If a pull request that is already open, on a line with this option that merges it on its own (`autoMerge` or a train), fails its checks and a line of the log says that a table or column it adds does not exist, zero spends no automatic fix: it says once on the pull request that the migration should be merged first, and leaves the split to you. A failure that does not name it, such as an end to end test that only times out, is handled as usual. Nothing here depends on a database provider.
 
 ### Security alerts (`securityAlerts`)
 
@@ -918,6 +944,7 @@ lines:
     # jira: { site: "https://acme.atlassian.net", project: ABC }   # optional: Jira issues with the "zero" label; credentials with zero secret set
     autoMerge: false          # with pull-request: the factory merges when all checks pass
     # deploy: { workflows: [deploy.yml], deployments: [production], timeoutMinutes: 60 }   # optional, with pull-request: the issue closes only once the deployment of the merge commit is confirmed
+    # migrations: { deliver: first, applied: { workflows: [migrations.yml] } }   # optional, with pull-request: new migrations go in their own pull request, ahead of the code that needs them
     commitAuthor: owner       # optional: this line's commit author, over the global one
     stations:                 # optional: skills an agent adds only on this line
       build: { skills: [nextjs, shadcn] }
@@ -1489,7 +1516,7 @@ For each cause that code can fix, zero opens a single initiative proposal on the
 
 ```yaml
 unjam:                    # or `unjam: off` to turn it off
-  maxJobsPerDay: 2        # fix jobs and retries the station opens per day, across lines
+  maxJobsPerDay: 2        # fix jobs, retries and last pull request fixes per day, across lines
 stations:
   unjam: { timeoutMinutes: 15 }
 ```

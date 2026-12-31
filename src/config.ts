@@ -394,6 +394,25 @@ export const LineSchema = z.object({
     .strict()
     .optional(),
   /**
+   * With `pull-request`: a change that adds migrations and code that needs them is delivered in two pull requests,
+   * the migrations (with `alongside`) first. `applied` names the GitHub Actions workflows that confirm, on the merge
+   * commit of the first one, that the migration was applied. Off when absent.
+   */
+  migrations: z
+    .object({
+      deliver: z.enum(["first"]),
+      /** Globs of the migration files. */
+      paths: z.array(z.string().min(1)).min(1).default(() => ["**/migrations/**/*.sql"]),
+      /** Globs of files that travel with the migrations, such as generated types and their tests. */
+      alongside: z.array(z.string().min(1)).default([]),
+      applied: z
+        .object({ workflows: z.array(z.string().min(1)).min(1), timeoutMinutes: z.number().positive().default(60) })
+        .strict()
+        .optional(),
+    })
+    .strict()
+    .optional(),
+  /**
    * Dependabot alerts of the line's GitHub repository: `off`, `notify` (only shown) or `jobs` (one job per package
    * for open alerts at or above `minSeverity`; the rest are only shown).
    */
@@ -713,6 +732,9 @@ export const FactorySchema = z
       }
       if (line.autoMerge && line.integrate !== "pull-request") {
         ctx.addIssue({ code: "custom", path: ["lines", i, "autoMerge"], message: `autoMerge needs integrate: pull-request (line "${line.name}")` });
+      }
+      if (line.migrations && line.integrate !== "pull-request") {
+        ctx.addIssue({ code: "custom", path: ["lines", i, "migrations"], message: `migrations needs integrate: pull-request (line "${line.name}")` });
       }
       if (line.deploy && line.integrate !== "pull-request") {
         ctx.addIssue({ code: "custom", path: ["lines", i, "deploy"], message: `deploy needs integrate: pull-request (line "${line.name}")` });

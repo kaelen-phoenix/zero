@@ -37,6 +37,8 @@ export interface AgentRun<T = unknown> {
   signedOut?: boolean;
   /** The engine version found when it is older than the one zero needs; the call never started. */
   outdated?: string;
+  /** True when the agent answered, with output that does not match the request's schema. */
+  invalidOutput?: boolean;
   /** Tools the engine refused to run in this call, when it reports any. */
   denied?: { tool: string; input: string }[];
 }
@@ -288,6 +290,7 @@ export function createAgentRunner(config: FactoryConfig, opts: { execute?: Engin
       if (parsed.success) run.output = parsed.data;
       else {
         run.ok = false;
+        run.invalidOutput = true;
         run.text = `invalid structured output: ${parsed.error.message}`;
       }
     }
