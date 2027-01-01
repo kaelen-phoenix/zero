@@ -87,6 +87,7 @@ import { ownStatusJob, readStatus, STATUS_DAYS } from "./coord/status.js";
 import { machineIdentity } from "./machine.js";
 import { createTownhall, resilient, type Townhall } from "./townhall/index.js";
 import { createLocalStore } from "./townhall/store.js";
+import { waitFor, type StationWait } from "./wait.js";
 
 export const DAEMON_KEY = "daemon";
 export const ANDON_KEY = "andon";
@@ -3863,12 +3864,7 @@ export async function uploadToStation(ctx: FactoryContext, ref: string, file: { 
   return { ...r, text: `Archivo ${name} (${size} bytes) guardado para ${label}. ${r.text}` };
 }
 
-export interface StationWait {
-  timeoutMs: number;
-  pollMs?: number;
-  /** Tests inject it; by default a real timer. */
-  sleep?: (ms: number) => Promise<void>;
-}
+export type { StationWait } from "./wait.js";
 
 /**
  * Waits until the daemon starts the on-demand run asked for at `requestedAt`
@@ -3877,20 +3873,14 @@ export interface StationWait {
  */
 export async function waitStationStart(ctx: FactoryContext, ref: string, requestedAt: string, wait: StationWait): Promise<{ started: boolean; text: string }> {
   const [pkg = "", name = ""] = ref.trim().split("/");
-  const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const pollMs = wait.pollMs ?? 1000;
-  let waited = 0;
-  for (;;) {
+  const answer = await waitFor(() => {
     const run = readStationRun(ctx, pkg, name);
     if (run?.requestedAt === requestedAt && run.startedAt) {
       return { started: true, text: `La corrida a demanda de ${pkg}/${name} empezó (${hourMinute(run.startedAt)}). Mirá su resultado en zero status.` };
     }
-    if (waited >= wait.timeoutMs) break;
-    const step = Math.min(pollMs, wait.timeoutMs - waited);
-    await sleep(step);
-    waited += step;
-  }
-  return { started: false, text: `La corrida a demanda de ${pkg}/${name} sigue pendiente: corre en la próxima pasada del daemon.` };
+    return undefined;
+  }, wait);
+  return answer ?? { started: false, text: `La corrida a demanda de ${pkg}/${name} sigue pendiente: corre en la próxima pasada del daemon.` };
 }
 
 /**
@@ -3913,21 +3903,15 @@ export function requestUnjam(ctx: FactoryContext, line?: string, now = new Date(
 
 /** Like `waitStationStart`, for the unjam run asked for at `requestedAt`; a run that ended without starting says why at once. */
 export async function waitUnjamStart(ctx: FactoryContext, requestedAt: string, wait: StationWait): Promise<{ started: boolean; text: string }> {
-  const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const pollMs = wait.pollMs ?? 1000;
-  let waited = 0;
-  for (;;) {
+  const answer = await waitFor(() => {
     const run = readUnjamRun(ctx.store);
     if (run?.asked === requestedAt) {
       if (run.startedAt) return { started: true, text: `El destrabador empezó (${hourMinute(run.startedAt)}). Mirá su resultado en zero status.` };
       if (run.endedAt) return { started: false, text: `El destrabador no corrió: ${run.reason ?? "sin motivo registrado"}.` };
     }
-    if (waited >= wait.timeoutMs) break;
-    const step = Math.min(pollMs, wait.timeoutMs - waited);
-    await sleep(step);
-    waited += step;
-  }
-  return { started: false, text: "La corrida del destrabador sigue pendiente: corre en la próxima pasada del daemon." };
+    return undefined;
+  }, wait);
+  return answer ?? { started: false, text: "La corrida del destrabador sigue pendiente: corre en la próxima pasada del daemon." };
 }
 
 /**
@@ -3951,22 +3935,16 @@ export function requestPerformanceAudit(ctx: FactoryContext, line: string, now =
 
 /** Like `waitStationStart`, for the audit asked for at `requestedAt`; one that already ended says how at once. */
 export async function waitPerformanceAudit(ctx: FactoryContext, requestedAt: string, wait: StationWait): Promise<{ started: boolean; text: string }> {
-  const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const pollMs = wait.pollMs ?? 1000;
-  let waited = 0;
-  for (;;) {
+  const answer = await waitFor(() => {
     const run = readPerformanceAuditRun(ctx.store);
     if (run?.asked === requestedAt) {
       if (run.endedAt && run.outcome === "ok") return { started: true, text: `La auditoría terminó con ${run.proposals} propuesta${run.proposals === 1 ? "" : "s"}${run.reason ? ` (${run.reason})` : ""}. Mirala${run.proposals === 1 ? "" : "s"} en zero proposals.` };
       if (run.endedAt) return { started: Boolean(run.startedAt), text: `La auditoría ${run.startedAt ? "no terminó" : "no corrió"}: ${run.reason ?? "sin motivo registrado"}.` };
       if (run.startedAt) return { started: true, text: `La auditoría empezó (${hourMinute(run.startedAt)}). Sus propuestas aparecen en zero proposals.` };
     }
-    if (waited >= wait.timeoutMs) break;
-    const step = Math.min(pollMs, wait.timeoutMs - waited);
-    await sleep(step);
-    waited += step;
-  }
-  return { started: false, text: "La auditoría de rendimiento sigue pendiente: corre en la próxima pasada del daemon." };
+    return undefined;
+  }, wait);
+  return answer ?? { started: false, text: "La auditoría de rendimiento sigue pendiente: corre en la próxima pasada del daemon." };
 }
 
 /**
@@ -3984,10 +3962,7 @@ export function requestUpdate(ctx: FactoryContext, now = new Date()): StationRun
 
 /** Like `waitStationStart`, until the daemon says what the update asked for at `requestedAt` found; `ok` is false only when it failed. */
 export async function waitUpdate(ctx: FactoryContext, requestedAt: string, wait: StationWait): Promise<{ ok: boolean; text: string }> {
-  const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const pollMs = wait.pollMs ?? 1000;
-  let waited = 0;
-  for (;;) {
+  const answer = await waitFor(() => {
     const run = readUpdateRun(ctx.store);
     if (run?.asked === requestedAt) {
       if (run.outcome === "failed") return { ok: false, text: `No se pudo actualizar: ${run.reason ?? "sin motivo registrado"}.` };
@@ -3998,12 +3973,9 @@ export async function waitUpdate(ctx: FactoryContext, requestedAt: string, wait:
         return { ok: true, text: `${run.outcome === "ready" ? `La versión ${version} está lista` : `Preparando la versión ${version}`}: la fábrica cambia a ella cuando no haya trabajos corriendo.` };
       }
     }
-    if (waited >= wait.timeoutMs) break;
-    const step = Math.min(pollMs, wait.timeoutMs - waited);
-    await sleep(step);
-    waited += step;
-  }
-  return { ok: true, text: "La actualización sigue pendiente: se hace en la próxima pasada del daemon." };
+    return undefined;
+  }, wait);
+  return answer ?? { ok: true, text: "La actualización sigue pendiente: se hace en la próxima pasada del daemon." };
 }
 
 /** Characters of the topic of an express research run. */
@@ -4033,17 +4005,10 @@ export function requestInvestigation(ctx: FactoryContext, topic: string, line?: 
 
 /** The record of the research run asked for at `requestedAt` once it is as `when` says, unless the limit passes first. */
 async function waitResearchRun(ctx: FactoryContext, requestedAt: string, wait: StationWait, when: (run: ResearchRunRecord) => boolean): Promise<ResearchRunRecord | undefined> {
-  const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const pollMs = wait.pollMs ?? 1000;
-  let waited = 0;
-  for (;;) {
+  return waitFor(() => {
     const run = readResearchRuns(ctx.store).find((r) => r.asked === requestedAt);
-    if (run && when(run)) return run;
-    if (waited >= wait.timeoutMs) return undefined;
-    const step = Math.min(pollMs, wait.timeoutMs - waited);
-    await sleep(step);
-    waited += step;
-  }
+    return run && when(run) ? run : undefined;
+  }, wait);
 }
 
 /** Like `waitStationStart`, for the research run asked for at `requestedAt`; a run that ended without starting (`notRun`) says why at once. */
