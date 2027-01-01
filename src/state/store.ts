@@ -293,6 +293,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS jobs_line ON jobs(line, status);
 CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at);
+CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at);
 CREATE TABLE IF NOT EXISTS spans (
   id TEXT PRIMARY KEY,
   job_id TEXT,
@@ -409,6 +410,32 @@ CREATE TABLE IF NOT EXISTS kv (
 type Row = Record<string, unknown>;
 const json = <T>(v: unknown): T | undefined => (typeof v === "string" ? (JSON.parse(v) as T) : undefined);
 const str = (v: unknown) => (v == null ? undefined : String(v));
+
+/** The first text after every one that starts with `prefix`, in SQLite's order (by code point, not by UTF-16 unit); undefined when there is none. */
+function prefixEnd(prefix: string): string | undefined {
+  const points = Array.from(prefix, (c) => c.codePointAt(0)!);
+  while (points.at(-1) === 0x10ffff) points.pop();
+  const last = points.pop();
+  if (last === undefined) return undefined;
+  // Surrogates are not characters: what follows U+D7FF is U+E000.
+  return String.fromCodePoint(...points, last === 0xd7ff ? 0xe000 : last + 1);
+}
+
+/** The WHERE of a jobs query. With `scan`, the filters use no index, so SQLite walks the one of the order asked for. */
+function jobsWhere(filter: { status?: JobStatus[]; line?: string }, scan = false): { where: string; values: string[] } {
+  const where: string[] = [];
+  const values: string[] = [];
+  const no = scan ? "+" : "";
+  if (filter.status?.length) {
+    where.push(`${no}status IN (${filter.status.map(() => "?").join(", ")})`);
+    values.push(...filter.status);
+  }
+  if (filter.line) {
+    where.push(`${no}line = ?`);
+    values.push(filter.line);
+  }
+  return { where: where.length ? `WHERE ${where.join(" AND ")}` : "", values };
+}
 
 function toJob(r: Row): Job {
   return {
@@ -720,18 +747,16 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
 
   /** Jobs oldest first, at most 1000 rows unless `limit` says otherwise; a cap drops the newest, so readers of live or recent jobs pass `-1` (no cap). */
   listJobs(filter: { status?: JobStatus[]; line?: string; limit?: number } = {}): Job[] {
-    const where: string[] = [];
-    const values: (string | number)[] = [];
-    if (filter.status?.length) {
-      where.push(`status IN (${filter.status.map(() => "?").join(", ")})`);
-      values.push(...filter.status);
-    }
-    if (filter.line) {
-      where.push("line = ?");
-      values.push(filter.line);
-    }
-    const sql = `SELECT * FROM jobs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at ASC, rowid ASC LIMIT ?`;
-    return (this.db.prepare(sql).all(...values, filter.limit ?? 1000) as Row[]).map(toJob);
+    const { where, values } = jobsWhere(filter);
+    return (this.db.prepare(`SELECT * FROM jobs ${where} ORDER BY created_at ASC, rowid ASC LIMIT ?`).all(...values, filter.limit ?? 1000) as Row[]).map(toJob);
+  }
+
+  /** The newest `limit` jobs, newest first: `listJobs` reversed and cut, without reading the rest of the history. */
+  newestJobs(filter: { status?: JobStatus[]; line?: string; limit: number }): Job[] {
+    // Live jobs are few, so their status index is the short way; finished ones are the history, already in order in jobs_created.
+    const scan = !filter.status?.length || filter.status.some((s) => FINAL_STATUSES.includes(s));
+    const { where, values } = jobsWhere(filter, scan);
+    return (this.db.prepare(`SELECT * FROM jobs ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(...values, filter.limit) as Row[]).map(toJob);
   }
 
   /** Jobs that finished since `since`. */
@@ -1066,10 +1091,21 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
       .run(e.guest, e.guest, GUEST_EVENTS_KEPT);
   }
 
-  /** Newest first, of every guest or only of those ids. */
-  listGuestEvents(guests?: string[]): GuestEvent[] {
-    const where = guests ? `WHERE guest_id IN (${guests.map(() => "?").join(", ")})` : "";
-    return (this.db.prepare(`SELECT * FROM guest_events ${where} ORDER BY seq DESC`).all(...(guests ?? [])) as Row[]).map(toGuestEvent);
+  /** Newest first, of every guest or only of those ids; `before` leaves only the events older than that `seq`, and without `limit` they are all read. */
+  listGuestEvents(guests?: string[], page: { before?: number; limit?: number } = {}): GuestEvent[] {
+    const where: string[] = [];
+    const values: (string | number)[] = [];
+    if (guests) {
+      where.push(`guest_id IN (${guests.map(() => "?").join(", ")})`);
+      values.push(...guests);
+    }
+    if (page.before !== undefined && page.before !== Infinity) {
+      where.push("seq < ?");
+      values.push(page.before);
+    }
+    if (page.limit !== undefined) values.push(page.limit);
+    const sql = `SELECT * FROM guest_events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC ${page.limit === undefined ? "" : "LIMIT ?"}`;
+    return (this.db.prepare(sql).all(...values) as Row[]).map(toGuestEvent);
   }
 
   /** Every guest with an event, also those already revoked. */
@@ -1094,8 +1130,10 @@ DELETE FROM kv WHERE key LIKE '%night-shift%';`);
     return str(row?.updated_at);
   }
 
+  /** The entries whose key starts with exactly that text, by key; a range, so the primary key's index finds them. */
   kvWithPrefix(prefix: string): [string, string][] {
-    const rows = this.db.prepare("SELECT key, value FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key").all(prefix.length, prefix) as Row[];
+    const end = prefixEnd(prefix);
+    const rows = this.db.prepare(`SELECT key, value FROM kv WHERE key >= ? ${end === undefined ? "" : "AND key < ?"} ORDER BY key`).all(prefix, ...(end === undefined ? [] : [end])) as Row[];
     return rows.map((r) => [String(r.key), String(r.value)]);
   }
 

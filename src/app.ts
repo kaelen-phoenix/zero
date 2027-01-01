@@ -1072,9 +1072,10 @@ const copyRank = (j: StatusJob): number => (j.status === "running" || j.status =
  * The jobs of the whole factory by creation: `local` and what the other machines
  * published or their panels tell now, each job once, as told by the machine that holds its claim or left
  * its closing record. undefined without the protocol, or while no other machine
- * is known: everything shows as on a single machine.
+ * is known: everything shows as on a single machine. A `local` that is costly
+ * to read goes as a function, called only when there is something to join.
  */
-export function factoryView(ctx: FactoryContext, local: Job[]): FactoryJob[] | undefined {
+export function factoryView(ctx: FactoryContext, local: Job[] | (() => Job[])): FactoryJob[] | undefined {
   if (!coordReady(ctx)) return undefined;
   const own = machineIdentity(ctx.store, ctx.config);
   const told = toldMachines(ctx);
@@ -1087,7 +1088,7 @@ export function factoryView(ctx: FactoryContext, local: Job[]): FactoryJob[] | u
   const copies = new Map<string, FactoryJob[]>();
   const add = (copy: FactoryJob) => copies.set(copy.id, [...(copies.get(copy.id) ?? []), copy]);
   const addLocal = (job: Job) => add({ ...ownStatusJob(job), machine: machine(own.id), local: job });
-  for (const job of local) addLocal(job);
+  for (const job of typeof local === "function" ? local() : local) addLocal(job);
   for (const record of [...records].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))) {
     for (const job of record.jobs) {
       const here = copies.has(job.id) ? undefined : ctx.store.getJob(job.id);
@@ -1517,7 +1518,7 @@ export function requestsView(ctx: FactoryContext, filter: { line?: string; estad
   const lines = requestLines(ctx);
   const line = filter.line && lines.includes(filter.line) ? filter.line : undefined;
   const estado: RequestFilter = filter.estado && Object.hasOwn(REQUEST_FILTERS, filter.estado) ? (filter.estado as RequestFilter) : "todos";
-  const all = factoryView(ctx, ctx.store.listJobs({ limit: -1 }));
+  const all = factoryView(ctx, () => ctx.store.listJobs({ limit: -1 }));
   if (all) {
     const shown = all
       .filter((j) => (!line || j.line === line) && (REQUEST_FILTERS[estado]?.includes(j.status) ?? true))
@@ -1528,9 +1529,7 @@ export function requestsView(ctx: FactoryContext, filter: { line?: string; estad
     return { lines, line, estado, rows, away };
   }
   const rows = ctx.store
-    .listJobs({ line, status: REQUEST_FILTERS[estado], limit: -1 })
-    .reverse()
-    .slice(0, REQUESTS_VIEW_MAX)
+    .newestJobs({ line, status: REQUEST_FILTERS[estado], limit: REQUESTS_VIEW_MAX })
     .map((job) => ({ job, age: ageText(job.createdAt, now) }));
   return { lines, line, estado, rows, away: [] };
 }
@@ -2981,7 +2980,8 @@ export function guestsView(ctx: Pick<FactoryContext, "store" | "config">, before
     });
     return [{ package: p.name, ...(scope && { scope: scope.title }), parts }];
   });
-  const events = ctx.store.listGuestEvents().filter((e) => e.seq < before);
+  // One more than the page, to know whether there are older ones.
+  const events = ctx.store.listGuestEvents(undefined, { before, limit: GUEST_LOG_PAGE + 1 });
   const log = events.slice(0, GUEST_LOG_PAGE);
   return { offers, guests: guestList(ctx), log, ...(events.length > log.length && { older: log.at(-1)!.seq }) };
 }
