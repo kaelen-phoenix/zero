@@ -308,6 +308,29 @@ describe("the view of the whole factory", () => {
     expect(requestsView(b).away.map((r) => r.job.id)).toEqual([id]);
   });
 
+  it("lists the others' jobs among its own by date, with the filters and one limit of 200 for both", async () => {
+    const { coord, a, b, id } = await shared();
+    await start(a, coord, id);
+    await pass(a, coord);
+    await pass(b, coord);
+    const own = b.store.transaction(() =>
+      Array.from({ length: 250 }, (_, i) => {
+        const job = b.store.createJob({ line: "demo", kind: "request", request: `p${i}`, budgetUsd: 1, createdAt: later(i < 150 ? -60 : 60 + Math.floor(i / 2)).toISOString() });
+        return i % 2 ? b.store.updateJob(job.id, { status: "delivered" }) : job;
+      }),
+    );
+    const newest = own.reverse();
+    const ids = (view: ReturnType<typeof requestsView>) => [view.rows.map((r) => r.job.id), view.away.map((r) => r.job.id)];
+    // 100 of its own are newer than the other machine's job, which takes one of the 200 places.
+    const all = requestsView(b);
+    expect(ids(all)).toEqual([newest.slice(0, 199).map((j) => j.id), [id]]);
+    expect(all.rows.every((r) => r.machine?.name === "pc-b")).toBe(true);
+    expect(all.away[0]!.job.machine.name).toBe("pc-a");
+    const active = newest.filter((j) => j.status === "queued").map((j) => j.id);
+    expect(ids(requestsView(b, { estado: "activos", line: "demo" }))).toEqual([active, [id]]);
+    expect(ids(requestsView(b, { estado: "terminados" }))).toEqual([newest.filter((j) => j.status === "delivered").map((j) => j.id), []]);
+  });
+
   it("shows jobs of lines this machine does not have", async () => {
     const coord = memoryCoord();
     const a = factory("pc-a", { lines: [{ name: "tienda", repo: gitRepo() }] });

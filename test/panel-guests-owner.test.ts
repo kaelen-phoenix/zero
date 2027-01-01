@@ -3,8 +3,8 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { afterEach, describe, expect, it } from "vitest";
-import { guestLog, inviteGuest, revokeGuest, type GuestInvitation } from "../src/app.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { guestLog, guestsView, inviteGuest, revokeGuest, type GuestInvitation } from "../src/app.js";
 import { factoryConfig } from "../src/packages.js";
 import { listGuests, recordGuestEvent } from "../src/panel/guests.js";
 import { panelKey, sessionFor } from "../src/panel/key.js";
@@ -289,7 +289,44 @@ describe("the log in the panel", () => {
     expect(second.match(/abrió hello/g)).toHaveLength(50);
     expect(second).toContain("acceso creado");
     expect(second).not.toContain("Ver anteriores");
-    expect(await p.html("/guests?antes=cualquiera")).toContain("pestaña-249.");
+    for (const antes of ["cualquiera", "Infinity"]) expect(await p.html(`/guests?antes=${antes}`)).toContain("pestaña-249.");
+  });
+
+  /** A factory whose guests' log has that many events, of two guests, none of them pruned. */
+  function logged(count: number) {
+    const ctx = testFactory({});
+    ctx.store.transaction(() => {
+      for (let i = 0; i < count; i++) ctx.store.addGuestEvent({ guest: i % 3 ? "g1" : "g2", name: i % 3 ? "Ana" : "Beto", kind: "run", target: `t${i}`, accepted: true });
+    });
+    return { ctx, seqs: ctx.store.listGuestEvents().map((e) => e.seq) };
+  }
+
+  it("has no older page with exactly 200 events", () => {
+    const { ctx, seqs } = logged(200);
+    const view = guestsView(ctx);
+    expect(view.log.map((e) => e.seq)).toEqual(seqs);
+    expect(view.older).toBeUndefined();
+  });
+
+  it.each([201, 400])("reaches each of %i events once, in two pages", (count) => {
+    const { ctx, seqs } = logged(count);
+    const first = guestsView(ctx);
+    expect(first.log.map((e) => e.seq)).toEqual(seqs.slice(0, 200));
+    expect(first.older).toBe(seqs[199]);
+    const second = guestsView(ctx, first.older);
+    expect(second.log.map((e) => e.seq)).toEqual(seqs.slice(200));
+    expect(second.older).toBeUndefined();
+  });
+
+  it("reads one event more than the page, while guestLog reads them all", () => {
+    const { ctx } = logged(450);
+    const read = vi.spyOn(ctx.store, "listGuestEvents");
+    guestsView(ctx);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0]![1]).toMatchObject({ limit: 201 });
+    expect(read.mock.results[0]!.value).toHaveLength(201);
+    expect(guestLog(ctx)).toHaveLength(450);
+    expect(guestLog(ctx, "Ana")).toHaveLength(300);
   });
 });
 

@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { Store } from "../src/state/store.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Store, type JobStatus } from "../src/state/store.js";
 import { computeMetrics, dailyBudgetReached, spentToday, AGENT_SPAN, APPROVAL_SPAN } from "../src/telemetry/metrics.js";
 import { deniedText, renderTrace, Tracer } from "../src/telemetry/tracer.js";
 import { cleanup, tempDir } from "./helpers.js";
@@ -9,6 +9,25 @@ import { cleanup, tempDir } from "./helpers.js";
 afterEach(cleanup);
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+/** SQLite's plan for the one query `read` runs, asked with the same text and parameters. */
+function planOf(store: Store, read: () => unknown): string {
+  const prepare = store.db.prepare.bind(store.db);
+  const ran: { sql: string; values: unknown[] }[] = [];
+  const spy = vi.spyOn(store.db, "prepare").mockImplementation((sql) => {
+    const statement = prepare(sql);
+    const all = statement.all.bind(statement) as (...values: unknown[]) => never;
+    statement.all = ((...values: unknown[]) => (ran.push({ sql, values }), all(...values))) as typeof statement.all;
+    return statement;
+  });
+  try {
+    read();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(ran).toHaveLength(1);
+  return (prepare(`EXPLAIN QUERY PLAN ${ran[0]!.sql}`).all(...(ran[0]!.values as string[])) as { detail: string }[]).map((r) => r.detail).join("\n");
+}
 
 describe("store", () => {
   it("creates, updates and finishes jobs", () => {
@@ -76,6 +95,127 @@ describe("store", () => {
     }
     expect(store.recentRejected("api", 20).map((p) => p.title)).toEqual(["a", "b"]);
     expect(store.recentRejected("api", 1).map((p) => p.title)).toEqual(["a"]);
+  });
+});
+
+describe("key prefix lookup", () => {
+  const withKeys = (...keys: string[]) => {
+    const store = new Store(":memory:");
+    for (const key of keys) store.setKv(key, `v ${key}`);
+    return { store, keys: (prefix: string) => store.kvWithPrefix(prefix).map(([k]) => k) };
+  };
+
+  it("takes %, _ and # literally", () => {
+    const { store, keys } = withKeys("axb:1", "a_b:1", "a%b:1", "issue:o/r#12", "issue:o/r2#1", "issue:o/r#1");
+    expect(store.kvWithPrefix("a%b:")).toEqual([["a%b:1", "v a%b:1"]]);
+    expect(keys("a_b:")).toEqual(["a_b:1"]);
+    expect(keys("issue:o/r#")).toEqual(["issue:o/r#1", "issue:o/r#12"]);
+  });
+
+  it("leaves the neighbouring keys out", () => {
+    const { keys } = withKeys("trainer:1", "train;a", "train;", "train:zzz", "train:a", "train:", "train");
+    expect(keys("train:")).toEqual(["train:", "train:a", "train:zzz"]);
+  });
+
+  it("finds prefixes with characters outside ASCII and outside the basic plane", () => {
+    const top = "\u{10FFFF}";
+    const { keys } = withKeys(
+      "ñandú:1", "ñandú:😀", "ñandú;", "nandu:1",
+      "línea-é", "línea-é😀", "línea-ê", "línea-e",
+      "😀:1", "😀:😀", "😀;", "😁:1",
+      "a\uD7FF", "a\uD7FFz", "a\uD7FF😀", "a\uE000", "a\uD7FE",
+      `b${top}`, `b${top}z`, `b${top}${top}`, "b\uFFFF", "c",
+      top, `${top}z`,
+    );
+    expect(keys("ñandú:")).toEqual(["ñandú:1", "ñandú:😀"]);
+    expect(keys("línea-é")).toEqual(["línea-é", "línea-é😀"]);
+    expect(keys("😀:")).toEqual(["😀:1", "😀:😀"]);
+    expect(keys("😀")).toEqual(["😀:1", "😀:😀", "😀;"]);
+    expect(keys("a\uD7FF")).toEqual(["a\uD7FF", "a\uD7FFz", "a\uD7FF😀"]);
+    expect(keys(`b${top}`)).toEqual([`b${top}`, `b${top}z`, `b${top}${top}`]);
+    expect(keys(top)).toEqual([top, `${top}z`]);
+  });
+
+  it("returns everything for an empty prefix", () => {
+    expect(withKeys("b", "ñ", "a:1", "😀", "B").keys("")).toEqual(["B", "a:1", "b", "ñ", "😀"]);
+  });
+
+  it("searches the primary key's index by range", () => {
+    const { store } = withKeys("train:a");
+    const plan = planOf(store, () => store.kvWithPrefix("train:"));
+    expect(plan).toMatch(/SEARCH kv USING INDEX sqlite_autoindex_kv_1 \(key>\? AND key<\?\)/);
+    expect(plan).not.toMatch(/SCAN|TEMP B-TREE/);
+  });
+});
+
+describe("newest jobs", () => {
+  const FINAL: JobStatus[] = ["delivered", "failed", "stopped"];
+  const STATUSES: JobStatus[] = ["queued", "running", "waiting", ...FINAL];
+
+  /** Jobs of two lines in every status, in groups of the same date, some queued with an earlier one. */
+  function fill(store: Store, count: number) {
+    store.transaction(() => {
+      for (let i = 0; i < count; i++) {
+        const minute = i % 9 === 0 ? 0 : Math.floor(i / 4);
+        const job = store.createJob({ line: i % 3 ? "api" : "web", kind: "request", request: `n${i}`, budgetUsd: 1, createdAt: new Date(Date.UTC(2030, 0, 1, 0, minute)).toISOString() });
+        store.updateJob(job.id, { status: STATUSES[i % 7 % STATUSES.length]! });
+      }
+    });
+  }
+
+  it("are those of the whole list, reversed and cut", () => {
+    const store = new Store(":memory:");
+    fill(store, 700);
+    for (const line of [undefined, "api", "web"]) {
+      for (const status of [undefined, ["queued", "running"], ["waiting"], FINAL, ["waiting", "failed"]] as (JobStatus[] | undefined)[]) {
+        const all = store.listJobs({ line, status, limit: -1 });
+        const newest = store.newestJobs({ line, status, limit: 200 });
+        expect(newest.length).toBe(Math.min(200, all.length));
+        expect(newest).toEqual(all.reverse().slice(0, 200));
+      }
+    }
+  });
+
+  it("walk the creation date index without sorting", () => {
+    const store = new Store(":memory:");
+    fill(store, 50);
+    for (const filter of [{}, { line: "api" }, { status: FINAL }, { status: FINAL, line: "api" }]) {
+      const plan = planOf(store, () => store.newestJobs({ ...filter, limit: 200 }));
+      expect(plan).toContain("jobs_created");
+      expect(plan).not.toContain("TEMP B-TREE");
+    }
+  });
+
+  it("get their index in a database made before it", () => {
+    const path = join(tempDir(), "state.db");
+    const first = new Store(path);
+    fill(first, 20);
+    const jobs = first.listJobs();
+    first.db.exec("DROP INDEX jobs_created");
+    first.close();
+    for (let i = 0; i < 2; i++) {
+      const store = new Store(path);
+      try {
+        expect(store.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'jobs_created'").get()).toMatchObject({ n: 1 });
+        expect(store.listJobs()).toEqual(jobs);
+      } finally {
+        store.close();
+      }
+    }
+  });
+});
+
+describe("guest events", () => {
+  it("are read before one of them and up to a limit, of everyone or of some guests", () => {
+    const store = new Store(":memory:");
+    for (let i = 1; i <= 12; i++) store.addGuestEvent({ guest: i % 3 ? "ana" : "beto", name: "x", kind: "view", target: `t${i}` });
+    const seqs = (...args: Parameters<Store["listGuestEvents"]>) => store.listGuestEvents(...args).map((e) => e.seq);
+    expect(seqs()).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    expect(seqs(undefined, { before: 4 })).toEqual([3, 2, 1]);
+    expect(seqs(undefined, { before: Infinity, limit: 2 })).toEqual([12, 11]);
+    expect(seqs(undefined, { before: 10, limit: 3 })).toEqual([9, 8, 7]);
+    expect(seqs(["ana"], { before: 10, limit: 3 })).toEqual([8, 7, 5]);
+    expect(seqs(["beto"], { before: 9 })).toEqual([6, 3]);
   });
 });
 

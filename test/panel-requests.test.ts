@@ -1,10 +1,11 @@
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
-import { requestsView, requestWork } from "../src/app.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { REQUEST_FILTERS, requestsView, requestWork } from "../src/app.js";
 import { askOwner } from "../src/line/finish.js";
 import { panelKey, sessionFor } from "../src/panel/key.js";
 import { createPanelServer } from "../src/panel/server.js";
+import type { JobStatus } from "../src/state/store.js";
 import { cleanup, tempDir, testFactory } from "./helpers.js";
 
 const servers: Server[] = [];
@@ -76,6 +77,44 @@ describe("requests view", () => {
     const view = requestsView(ctx);
     expect(view.rows).toHaveLength(200);
     expect(view.rows[0]!.job.request).toBe("pedido 1000");
+  });
+
+  /** A factory on one machine with 450 jobs of two lines, in every status and in groups of the same date. */
+  function busy() {
+    const ctx = testFactory({ lines: [{ name: "tienda", repo: tempDir() }, { name: "blog", repo: tempDir() }] });
+    const statuses: JobStatus[] = ["queued", "delivered", "running", "failed", "waiting", "stopped", "delivered"];
+    const made = ctx.store.transaction(() =>
+      Array.from({ length: 450 }, (_, i) => {
+        const createdAt = new Date(Date.UTC(2030, 0, 1, 0, Math.floor(i / 4))).toISOString();
+        const job = ctx.store.createJob({ line: i % 3 ? "tienda" : "blog", kind: "request", request: `pedido ${i}`, budgetUsd: 1, createdAt });
+        return ctx.store.updateJob(job.id, { status: statuses[i % statuses.length]! });
+      }),
+    );
+    return { ctx, newest: made.reverse() };
+  }
+
+  it("shows the newest 200 of each filter, those of the same date in the order they came", () => {
+    const { ctx, newest } = busy();
+    for (const line of [undefined, "tienda", "blog"]) {
+      for (const estado of [undefined, "todos", "activos", "esperando", "terminados"] as const) {
+        const view = requestsView(ctx, { line, estado });
+        const statuses = REQUEST_FILTERS[estado ?? "todos"];
+        const expected = newest.filter((j) => (!line || j.line === line) && (!statuses || statuses.includes(j.status))).slice(0, 200);
+        expect(view.rows.map((r) => r.job.id)).toEqual(expected.map((j) => j.id));
+        expect(view.away).toEqual([]);
+      }
+    }
+  });
+
+  it("does not read the whole history on a single machine", () => {
+    const { ctx } = busy();
+    const whole = vi.spyOn(ctx.store, "listJobs");
+    const newest = vi.spyOn(ctx.store, "newestJobs");
+    expect(requestsView(ctx).rows).toHaveLength(200);
+    expect(requestsView(ctx, { line: "tienda", estado: "terminados" }).rows.length).toBeGreaterThan(0);
+    expect(whole).not.toHaveBeenCalled();
+    expect(newest).toHaveBeenCalledTimes(2);
+    for (const r of newest.mock.results) expect((r.value as unknown[]).length).toBeLessThanOrEqual(200);
   });
 });
 
