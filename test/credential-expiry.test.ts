@@ -1,5 +1,4 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { quotaAttrs } from "../src/agent.js";
 import { factoryStatus } from "../src/app.js";
@@ -46,10 +45,6 @@ describe("claudeResult and credential_expires_at", () => {
 });
 
 describe("the expiry in the budget and in the status", () => {
-  // The panel reads the real clock, so the dates around NOW need it set too.
-  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
-  afterEach(() => void vi.useRealTimers());
-
   function factoryWith(...calls: { quota?: QuotaReport; at?: string }[]) {
     const ctx = testFactory({ engine: "claude" }, () => NOW);
     const tracer = new Tracer(ctx.store, () => NOW);
@@ -87,6 +82,8 @@ describe("the expiry in the budget and in the status", () => {
   });
 
   it("shows nothing at 20 days or without data", () => {
+    // The page reads the real clock.
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     for (const quota of [expiring(day(20)), plan]) {
       const ctx = factoryWith({ quota });
       const status = factoryStatus(ctx);
