@@ -906,6 +906,7 @@ level: L3                 # L0 · L1 · L2 · L3
 isolation: container      # isolation box (worktree = local copies, no box)
 box: { runtime: auto, cpus: 2, memoryGb: 4, pids: 512 }   # auto = Podman, then Docker
 panel: { port: 4848, host: 127.0.0.1 }     # port 0 = no panel · host 0.0.0.0 to publish it from a container
+# panel: { tunnel: { hostname: zero.example.com } }   # optional: a fixed address through your own Cloudflare named tunnel; its token is the secret CLOUDFLARE_TUNNEL_TOKEN (zero secret set), never this file
 egress:                   # the box's internet egress (all of it goes through zero's gate)
   mode: blocklist         # blocklist: everything goes out except what is suspicious or blocked · allowlist: only what is allowed
   allow: []               # e.g. nas.local, registry.local:8443 (a site includes its subdomains)
@@ -920,6 +921,7 @@ limits:                   # with a subscription (claude.ai, ChatGPT on Codex) th
   usdPerJob: 3            # only for pay-per-use
   protectedPaths: [".github/**", ".zero/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]
 approvals: { timeoutHours: 24, onTimeout: reject }
+townhall: { recallLimit: 30 }   # how many recent notes of the line's memory spec, build and scout receive (30 by default)
 signature:                # what the factory builds carries this signature · `signature: off` turns it off
   text: "— Hecho con [zero in the loop](https://zerointheloop.com)"   # pull requests, issues and comments
   trailer: "Built-by: zero in the loop <https://zerointheloop.com>"   # trailer of every commit
@@ -928,7 +930,8 @@ stations:                 # engine, model and time limit per station (optional)
   security: { engine: claude }   # the security review; with another engine, the look is more independent
   build: { skills: [pdf] }       # skills from your Claude Code (personal or from plugins; `plugin:skill` if the name repeats)
 engines:                  # any other agent CLI, no code needed; ending without printing anything counts as a failure
-  gemini: { command: ["gemini", "-p", "{prompt}"], writeArgs: ["--yolo"], modelArgs: ["-m", "{model}"] }
+  # a custom CLI's arguments: readArgs are added on calls that do not write, writeArgs on calls that write, modelArgs when a model is requested
+  gemini: { command: ["gemini", "-p", "{prompt}"], readArgs: [], writeArgs: ["--yolo"], modelArgs: ["-m", "{model}"] }
   opencode-acp: { command: ["opencode", "acp"], protocol: acp }   # an agent that speaks ACP: the prompt goes over the protocol
 lines:
   - name: tienda
@@ -1627,7 +1630,7 @@ It is the factory's collective memory. Each job publishes:
 - proposals for new work;
 - blockers.
 
-The `spec` and `build` stations receive the recent notes of **their own line**. Notes are stored with secrets removed and without duplicates. If the townhall fails, production carries on.
+The `spec`, `build` and `scout` stations receive the recent notes of **their own line**. Notes are stored with secrets removed and without duplicates. If the townhall fails, production carries on.
 
 ## Development
 

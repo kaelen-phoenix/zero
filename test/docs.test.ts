@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { FactorySchema, LineSchema } from "../src/config.js";
+import { CustomEngineSchema, FactorySchema, LineSchema } from "../src/config.js";
 import { packagesPass, scheduledPass } from "../src/line/packages.js";
 import { DEFAULT_UI_GLOBS } from "../src/line/ui.js";
 import { SecretStore, memoryKeyring } from "../src/keychain.js";
@@ -438,6 +438,68 @@ describe("line options", () => {
       expect(at, declaration).toBeGreaterThan(0);
       expect(lines[at - 1]!.startsWith(comment), `${declaration}: ${lines[at - 1]}`).toBe(true);
     }
+  });
+});
+
+/**
+ * The dotted path of every key of the objects a schema describes, at any depth. It goes through defaults, optionals and
+ * unions (`off` or an object), never into arrays or records.
+ */
+function keyPaths(schema: unknown, prefix = ""): string[] {
+  const def = (schema as { def: { type: string; innerType?: unknown; options?: unknown[]; shape?: Record<string, unknown> } }).def;
+  if (def.innerType) return keyPaths(def.innerType, prefix);
+  if (def.options) return def.options.flatMap((o) => keyPaths(o, prefix));
+  return Object.entries(def.shape ?? {}).flatMap(([key, value]) => [prefix + key, ...keyPaths(value, `${prefix}${key}.`)]);
+}
+
+describe("global options", () => {
+  /** Keys nobody writes by hand, by path, each with the reason it needs no documentation. */
+  const EXCEPTIONS: Record<string, string> = {};
+  const paths = [...new Set([...keyPaths(FactorySchema), ...keyPaths(CustomEngineSchema)])].filter((p) => !(p in EXCEPTIONS));
+  const missing = (text: string) => paths.filter((p) => undocumented(text, [p.split(".").at(-1)!]).length > 0);
+
+  it("come from the schema, nested ones included", () => {
+    expect(paths).toEqual(expect.arrayContaining(["townhall", "townhall.recallLimit", "limits.reservePercent", "initiative.window", "panel.tunnel.hostname", "readArgs"]));
+    // Lists and dictionaries are not entered.
+    expect(paths.filter((p) => /^(lines|agents|packages|engines)\./.test(p))).toEqual([]);
+  });
+
+  it.each([["README.md", en], ["README.es.md", es]])("are all documented in %s", (file, text) => {
+    expect(missing(text), `global options missing in ${file}`).toEqual([]);
+  });
+
+  it("reports a key a README stops naming", () => {
+    for (const text of [en, es]) expect(missing(text.replaceAll("recallLimit", ""))).toContain("townhall.recallLimit");
+  });
+});
+
+describe("global options in the README examples", () => {
+  const READMES = [[en, "## The factory ("], [es, "## La fábrica ("]] as const;
+  const example = (text: string, heading: string) => blocks(subsection(text, heading)).find((b) => b.info === "yaml")!.body;
+
+  it("show the townhall's recall limit and who receives the notes", () => {
+    for (const [text, heading] of READMES) {
+      const body = example(text, heading);
+      expect(body).toMatch(/^townhall: \{ recallLimit: 30 \} +#.*spec.*build.*scout/m);
+      expect((parse(body) as { townhall: unknown }).townhall).toEqual({ recallLimit: 30 });
+      for (const station of ["`spec`", "`build`", "`scout`"]) expect(section(text, "## Townhall")).toContain(station);
+    }
+  });
+
+  it("show when a custom engine gets each group of arguments", () => {
+    for (const [text, heading] of READMES) {
+      const body = example(text, heading);
+      const gemini = (parse(body) as { engines: { gemini: Record<string, unknown> } }).engines.gemini;
+      expect(gemini).toMatchObject({ readArgs: [], writeArgs: ["--yolo"], modelArgs: ["-m", "{model}"] });
+      for (const key of ["readArgs", "writeArgs", "modelArgs"]) expect(body).toMatch(new RegExp(`#.*\\b${key}\\b`));
+    }
+  });
+});
+
+describe("the guide for agents on README options", () => {
+  it("records the check of the global and custom engine options", () => {
+    const bullet = read("docs/agents/core.md").split("\n").find((l) => l.startsWith("- ") && l.includes("test/docs.test.ts") && l.includes("FactorySchema"));
+    expect(bullet).toContain("CustomEngineSchema");
   });
 });
 

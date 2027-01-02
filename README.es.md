@@ -905,6 +905,7 @@ level: L3                 # L0 · L1 · L2 · L3
 isolation: container      # caja de aislamiento (worktree = copias locales, sin caja)
 box: { runtime: auto, cpus: 2, memoryGb: 4, pids: 512 }   # auto = Podman, luego Docker
 panel: { port: 4848, host: 127.0.0.1 }     # puerto 0 = sin panel · host 0.0.0.0 para publicarlo desde un contenedor
+# panel: { tunnel: { hostname: zero.example.com } }   # opcional: una dirección fija por un túnel con nombre de Cloudflare propio; su token es el secreto CLOUDFLARE_TUNNEL_TOKEN (zero secret set), nunca este archivo
 egress:                   # salidas a internet de la caja (todas pasan por la puerta de zero)
   mode: blocklist         # blocklist: sale todo salvo lo sospechoso y lo bloqueado · allowlist: solo lo permitido
   allow: []               # p. ej. nas.local, registry.local:8443 (un sitio incluye sus subdominios)
@@ -919,6 +920,7 @@ limits:                   # con una suscripción (claude.ai, ChatGPT en Codex) e
   usdPerJob: 3            # solo si se paga por uso
   protectedPaths: [".github/**", ".zero/**", ".claude/**", ".agents/**", ".mcp.json", ".env", ".env.*", "**/*.pem", "**/*.key"]
 approvals: { timeoutHours: 24, onTimeout: reject }
+townhall: { recallLimit: 30 }   # cuántas notas recientes de la memoria de la línea reciben spec, build y scout (30 por defecto)
 signature:                # lo que construye la fábrica lleva esta firma · `signature: off` la apaga
   text: "— Hecho con [zero in the loop](https://zerointheloop.com)"   # pull requests, issues y comentarios
   trailer: "Built-by: zero in the loop <https://zerointheloop.com>"   # trailer de cada commit
@@ -927,7 +929,8 @@ stations:                 # motor, modelo y tiempo límite por estación (opcion
   security: { engine: claude }   # la revisión de seguridad; con otro motor, la mirada es más independiente
   build: { skills: [pdf] }       # skills de tu Claude Code (personales o de plugins; `plugin:skill` si el nombre se repite)
 engines:                  # cualquier otro CLI de agentes, sin código; terminar sin imprimir nada cuenta como fallo
-  gemini: { command: ["gemini", "-p", "{prompt}"], writeArgs: ["--yolo"], modelArgs: ["-m", "{model}"] }
+  # argumentos de un CLI propio: readArgs se agregan en las llamadas sin escritura, writeArgs en las que escriben, modelArgs cuando se pide un modelo
+  gemini: { command: ["gemini", "-p", "{prompt}"], readArgs: [], writeArgs: ["--yolo"], modelArgs: ["-m", "{model}"] }
   opencode-acp: { command: ["opencode", "acp"], protocol: acp }   # un agente que habla ACP: el pedido va por el protocolo
 lines:
   - name: tienda
@@ -1626,7 +1629,7 @@ Es la memoria colectiva de la fábrica. Cada trabajo publica:
 - las propuestas de trabajo nuevo;
 - los bloqueos.
 
-Las estaciones `spec` y `build` reciben las notas recientes de **su misma línea**. Las notas se guardan con los secretos borrados y sin duplicados. Si el townhall falla, la producción sigue igual.
+Las estaciones `spec`, `build` y `scout` reciben las notas recientes de **su misma línea**. Las notas se guardan con los secretos borrados y sin duplicados. Si el townhall falla, la producción sigue igual.
 
 ## Desarrollo
 
