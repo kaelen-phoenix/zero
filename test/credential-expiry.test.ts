@@ -82,6 +82,8 @@ describe("the expiry in the budget and in the status", () => {
   });
 
   it("shows nothing at 20 days or without data", () => {
+    // The page reads the real clock.
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     for (const quota of [expiring(day(20)), plan]) {
       const ctx = factoryWith({ quota });
       const status = factoryStatus(ctx);
