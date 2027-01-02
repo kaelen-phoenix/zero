@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AGENT_ACCESS } from "../src/agent.js";
 
@@ -29,6 +29,37 @@ describe("revisión de la línea de producción", () => {
 
   it("separa las propuestas que necesitan código", () => {
     expect(sections(report).some((s) => s.heading.includes("Propuestas"))).toBe(true);
+  });
+
+  const proposals = () => sections(report).find((s) => s.heading.includes("requieren cambios de código"))!.body;
+  const points = () => proposals().split("\n").filter((l) => /^\d+\. /.test(l));
+
+  it("dice el estado de cada propuesta y cita archivos que existen", () => {
+    const states = points().map((p) => /\*\*(aplicada en parte|aplicada|pendiente)\*\*/.exec(p)?.[1]);
+    expect(states).toEqual(["pendiente", "aplicada en parte", "pendiente", "pendiente"]);
+    for (const point of points()) {
+      const paths = [...point.matchAll(/`([\w.-]+(?:\/[\w.-]+)+)`/g)].map((m) => m[1]!);
+      expect(paths, point).not.toHaveLength(0);
+      for (const path of paths) expect(existsSync(new URL(`../${path}`, import.meta.url)), path).toBe(true);
+    }
+  });
+
+  it("explica qué parte del aviso de intento interrumpido está hecha y cuál falta", () => {
+    const point = points()[1]!;
+    for (const text of ["src/line/runner.ts", "agents/build.md", "`git status`", "`git diff`", "conflictos", "lista de archivos modificados", "otros finales anormales"]) {
+      expect(point).toContain(text);
+    }
+  });
+
+  it("no presenta todas las propuestas como sin implementar", () => {
+    expect(proposals()).not.toContain("no están implementadas");
+  });
+
+  it("remite a una sección que el README tiene", () => {
+    const scout = sections(report).find((s) => s.heading.includes("scout"))!.body;
+    expect(scout).toContain('"Iniciativa" en README.es.md');
+    expect(read("README.es.md")).toMatch(/^## Iniciativa$/m);
+    expect(report).not.toMatch(/turno nocturno/i);
   });
 });
 
