@@ -1,5 +1,5 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { quotaAttrs } from "../src/agent.js";
 import { factoryStatus } from "../src/app.js";
 import { budgetState } from "../src/budget.js";
@@ -42,6 +42,10 @@ describe("claudeResult and credential_expires_at", () => {
 });
 
 describe("the expiry in the budget and in the status", () => {
+  // The panel page reads the system clock, so it is pinned: otherwise these dates expire for real.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
+  afterEach(() => void vi.useRealTimers());
+
   function factoryWith(...calls: { quota?: QuotaReport; at?: string }[]) {
     const ctx = testFactory({ engine: "claude" }, () => NOW);
     const tracer = new Tracer(ctx.store, () => NOW);
