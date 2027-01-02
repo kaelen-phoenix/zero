@@ -1,5 +1,5 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { quotaAttrs } from "../src/agent.js";
 import { factoryStatus } from "../src/app.js";
 import { budgetState } from "../src/budget.js";
@@ -11,7 +11,10 @@ import { AGENT_SPAN } from "../src/telemetry/metrics.js";
 import { Tracer } from "../src/telemetry/tracer.js";
 import { cleanup, testFactory } from "./helpers.js";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 const NOW = new Date("2026-12-27T12:00:00Z");
 const day = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString();
@@ -68,6 +71,8 @@ describe("the expiry in the budget and in the status", () => {
     const ctx = factoryWith({ quota: expiring(day(5)) });
     const status = factoryStatus(ctx);
     expect(formatStatus(status, NOW)).toMatch(/sesión de claude\.ai .*claude.* vence el .*\/login/);
+    // The page reads the real clock.
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     expect(overviewPage(status, [], "n")).toContain("vence el");
   });
 
